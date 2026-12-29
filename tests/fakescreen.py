@@ -210,6 +210,9 @@ def matches(dump: str, selector: dict[str, Any]) -> list[ET.Element]:
 def info(node: ET.Element) -> dict[str, Any]:
     left, top, right, bottom = map(int, re.findall(r"-?\d+", node.attrib["bounds"]))
     return {
+        "className": node.attrib["class"],
+        "text": node.attrib["text"],
+        "contentDescription": node.attrib["content-desc"],
         "enabled": node.attrib["enabled"] == "true",
         "visibleBounds": {"left": left, "top": top, "right": right, "bottom": bottom},
     }

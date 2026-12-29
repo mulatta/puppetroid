@@ -39,6 +39,9 @@ class Answers(dict[str, Any]):
         return super().get(key, default)
 
 
+FRONT = "deviceInfo"
+
+
 class Then(Seen):
     async def asyncSetUp(self):
         await super().asyncSetUp()
@@ -98,7 +101,7 @@ class Owner(Then):
         self.assertEqual(
             await agent.call("input.key", key="back", seen=seen), {"outcome": "done"}
         )
-        self.assertEqual(self.methods(), ["pressKeyCode"])
+        self.assertEqual(self.methods(), [FRONT, "pressKeyCode"])
 
     async def test_a_screen_that_does_not_come_to_rest_is_read_at_the_end_of_rest(self):
         self.phone.answers[QUIET] = True
@@ -118,7 +121,7 @@ class Owner(Then):
             "input.key", key="back", seen=seen, then="read", rest=0
         )
         self.assertFalse(tapped["screen"]["rested"])
-        self.assertEqual(self.methods(), ["pressKeyCode", DUMP])
+        self.assertEqual(self.methods(), [FRONT, "pressKeyCode", DUMP])
 
     async def test_a_write_that_failed_answers_the_screen_too(self):
         agent = await self.agent()

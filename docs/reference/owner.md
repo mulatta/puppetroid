@@ -118,6 +118,7 @@ The audit rule of an argument says what the op's record keeps of it.
 | [`access.list`](#accesslist) | `cli` |  | `none` |
 | [`audit.verify`](#auditverify) | `cli` |  | `none` |
 | [`audit.find`](#auditfind) | `cli` |  | `none` |
+| [`audit.content`](#auditcontent) | `cli` |  | `none` |
 
 ### `hello`
 
@@ -969,6 +970,26 @@ The result is a JSON object of these fields:
 | --- | --- | --- | --- | --- |
 | `hash` | `string` | yes |  | The keyed hash of `value`. |
 | `found` | `integer` | yes |  | The number of records that name it. |
+
+### `audit.content`
+
+Returns the content of the record of a screen op: what the adapter sent, touched and read. Before the result, the owner sends an event `{"event": "record", "record": …}` with the record, when the files hold one with this `id`. See [The content of a screen op](../design/audit.md#the-content-of-a-screen-op).
+
+- Peers: `cli`
+- Claim: none
+- Turn: `none`
+
+| Argument | Kind | Required | Limits | Audit | Description |
+| --- | --- | --- | --- | --- | --- |
+| `record` | `integer` | yes |  | `plain` | The `id` of the record. |
+
+The result is a JSON object of these fields:
+
+| Field | Kind | Always | Limits | Description |
+| --- | --- | --- | --- | --- |
+| `found` | `boolean` | yes |  | Whether the owner still has the content, unchanged. |
+| `content` | `object` | no |  | With `found`, the content. |
+| `why` | `string` | no |  | Without `found`, why there is no content. |
 
 ## Frames
 

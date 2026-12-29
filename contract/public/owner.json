@@ -1744,6 +1744,36 @@
           "description": "The number of records that name it."
         }
       }
+    },
+    "audit.content": {
+      "description": "Returns the content of the record of a screen op: what the adapter sent, touched and read. Before the result, the owner sends an event `{\"event\": \"record\", \"record\": …}` with the record, when the files hold one with this `id`. See [The content of a screen op](../design/audit.md#the-content-of-a-screen-op).",
+      "peers": [
+        "cli"
+      ],
+      "turn": "none",
+      "args": {
+        "record": {
+          "kind": "integer",
+          "audit": "plain",
+          "required": true,
+          "description": "The `id` of the record."
+        }
+      },
+      "result": {
+        "found": {
+          "kind": "boolean",
+          "required": true,
+          "description": "Whether the owner still has the content, unchanged."
+        },
+        "content": {
+          "kind": "object",
+          "description": "With `found`, the content."
+        },
+        "why": {
+          "kind": "string",
+          "description": "Without `found`, why there is no content."
+        }
+      }
     }
   }
 }

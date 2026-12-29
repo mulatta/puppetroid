@@ -17,6 +17,7 @@ from test_lease import OnePhone
 from puppetroid.phone import Failed, Failure, Step, Unknown, server_selector
 
 DELETE = {"text": "지우기"}
+FRONT = "deviceInfo"
 SECOND_ROW = {"desc": "둘째 줄"}
 FIELD = {"class": "android.widget.EditText"}
 LIST = {"class": "android.widget.FrameLayout"}
@@ -49,7 +50,7 @@ class Ops(OnePhone):
         }
 
     def writes(self) -> list[tuple[str, list[Any]]]:
-        reads = (DUMP, IDLE, INFOS, EXIST)
+        reads = (DUMP, IDLE, INFOS, EXIST, FRONT)
         return [call for call in self.phone.calls if call[0] not in reads]
 
 
@@ -199,7 +200,7 @@ class Writes(Ops):
         self.assertEqual(
             await adapter.call("input.tap", x=30, y=40, long=True), {"outcome": "done"}
         )
-        self.assertEqual(self.phone.calls, [("click", [30, 40, 1000])])
+        self.assertEqual(self.writes(), [("click", [30, 40, 1000])])
 
     async def test_a_server_that_does_not_answer_gives_unknown(self):
         adapter = await self.leased()
@@ -212,7 +213,8 @@ class Writes(Ops):
         )
         self.assertEqual(
             self.phone.log,
-            ["start", IDLE, INFOS, "click", "stop", "start", "pressKeyCode"],
+            ["start", FRONT, IDLE, INFOS, "click", "stop"]
+            + ["start", FRONT, "pressKeyCode"],
         )
 
     async def test_an_app_start_that_does_not_end_gives_unknown(self):
@@ -322,7 +324,7 @@ class Writes(Ops):
                 self.phone.calls.clear()
                 self.assertEqual(await adapter.call(op, **args), {"outcome": "done"})
                 if call is not None:
-                    self.assertEqual(self.phone.calls, [call])
+                    self.assertEqual(self.writes(), [call])
 
 
 class Scrolls(Ops):
@@ -454,7 +456,7 @@ class Window(Ops):
             },
         )
         self.assertIsInstance(info["version"], int)
-        self.assertEqual(self.writes(), [("deviceInfo", [])])
+        self.assertEqual(self.phone.calls, [(FRONT, [])])
 
     async def test_toast_gives_the_last_toast_or_none(self):
         adapter = await self.leased()
@@ -564,7 +566,8 @@ class Reads(Ops):
                     {"met": met, "version": version},
                 )
         self.assertEqual(
-            {method for method, _ in self.phone.calls}, {DUMP, "waitForWindowUpdate"}
+            {method for method, _ in self.phone.calls},
+            {DUMP, "waitForWindowUpdate", FRONT},
         )
 
     async def test_a_screen_that_fits_no_line_is_an_error_and_the_connection_stays(

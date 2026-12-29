@@ -23,6 +23,7 @@ class Node:
     checked: bool
     selected: bool
     parent: int | None
+    password: bool = False
 
 
 class Failure(StrEnum):
@@ -134,6 +135,26 @@ def screen_json(nodes: Sequence[Node]) -> dict[str, Any]:
         "nodes": [node_json(node) for node in nodes],
         "package": nodes[0].package if nodes else "",
     }
+
+
+def kept_json(nodes: Sequence[Node]) -> dict[str, Any]:
+    app = nodes[0].package if nodes else ""
+    kept = [
+        {
+            "text": "" if node.password else node.text,
+            "desc": node.desc,
+            "res_id": node.res_id,
+            "class": node.class_name,
+            "package": "" if node.package == app else node.package,
+            "checked": node.checked,
+            "selected": node.selected,
+            "password": node.password,
+        }
+        for node in nodes
+        if node.text or node.desc or node.res_id
+    ]
+    shown = [{name: value for name, value in node.items() if value} for node in kept]
+    return {"app": app, "nodes": shown}
 
 
 def failed_json(failed: Failed) -> dict[str, Any]:

@@ -4,6 +4,8 @@ The owner records who did what to which phone, when, and with which result.
 A record holds no message text and no phone number, because the hosts' log
 stack is readable by every member of the monitoring group. What was sent
 where stays in the store of the adapter that sent it, and `ref` points there.
+What an adapter with the screen read, touched and typed is in a file of its
+own, see [The content of a screen op](#the-content-of-a-screen-op).
 
 Each record is one JSON object on one line:
 
@@ -24,7 +26,7 @@ with `event` `audio`, which is null without a call. The other fields depend on
 
 | Kind | When | Fields |
 | --- | --- | --- |
-| `op` | The owner answers a request on its socket, refuses it, or drops it because its connection closed | `peer`, `device`, `op`, `args`, `ref`, `result`, `ms`, `count`, `adb`, `run`, `claim` |
+| `op` | The owner answers a request on its socket, refuses it, or drops it because its connection closed | `peer`, `device`, `op`, `args`, `ref`, `result`, `ms`, `count`, `adb`, `run`, `claim`, `app`, `content` |
 | `maintenance` | The same, for a [maintenance op](owner.md#maintenance-ops), and for a `lease.open` that brings a `script` | The fields of `op` |
 | `lease` | A lease gets the write turn, and when that lease ends | `peer`, `device`, `event` (`opened` or `ended`), `timeout` when it opened, and `grant`, the name of the macro, when it opened with one, `why` when it ended |
 | `link` | The companion link comes up, and when a link that was up closes | `device`, `event` (`up` or `closed`), `session` when it came up, `why` when it closed |
@@ -57,7 +59,7 @@ The fields of an `op` record:
   | --- | --- | --- |
   | Plain | The value as given. A value of another kind than the argument's, or one that its `enum` does not list, is a keyed hash | Every argument not below, such as the `argv` of `device.shell` and the `script` of `lease.open`, which a person typed, and the `grant` of `lease.open` |
   | Private | `h:` and the keyed hash | The `key` of `notifications.reply` and `notifications.act`, which can hold a chat's ID, the `shortcut` of `share.send`, which is one, the `file` of `files.put`, the `address` of `sms.send`, the `url` of `app.start`, which can hold a token or the place or chat that a shared link names, and the `value` of `audit.find` |
-  | Text | The keyed hash, and the length in `<name>_len` | The `text` of `notifications.reply`, `sms.send`, and `input.text` |
+  | Text | The keyed hash, and the length in `<name>_len`. Neither is there when [a password field](#the-content-of-a-screen-op) may have got the text | The `text` of `notifications.reply`, `sms.send`, and `input.text` |
   | Selector | The selector, with `text` and `desc` at every depth as keyed hashes | The `selector` of `screen.wait`, `input.tap`, `input.text`, and `input.swipe`, the `container` and `target` of `screen.scroll`, and the `within` of `screen.read` |
   | Call | The value as given when it is the ID of a call that this run of the owner recorded, and otherwise the keyed hash | The `call` of `call.answer`, `call.end`, `call.audio` and `call.recording` |
   | Request | The value as given when it is 32 hex digits, and otherwise the keyed hash | The `request` of `call.dial` |
@@ -95,6 +97,63 @@ The fields of an `op` record:
   refused. The package is recorded in clear, as `app.start` records its
   package, because it names an app and not a person. An op for which the
   owner named no package, such as one with a stale session, has no `claim`.
+- `app` is the package of the window in front, for a phone op of an adapter
+  that has the whole screen or a list of apps. It is the answer to the owner's
+  last question before the op touched the phone, or the app that a read showed.
+  An op that ended with `outside_grant` names the app that was in its way,
+  which the adapter does not learn. An op that asked the phone nothing, such as
+  one that the gate refused, has none, and so has one whose question failed.
+- `content` is the hash of [the content](#the-content-of-a-screen-op) of the
+  same op.
+
+### The content of a screen op
+
+A selector, a link and a typed text are keyed hashes in the record. For a phone
+op of an adapter that has the whole screen or a list of apps, such as the MCP
+adapter, the owner also keeps them in clear, with what the adapter got to see:
+
+```json
+{"id":1042,"salt":"9f…","content":{"args":{"selector":{"text":"보내기"}},"touched":{"text":"보내기"},"read":{"app":"org.example.notes","nodes":[{"text":"장보기","class":"android.widget.TextView"}]}}}
+```
+
+| Field | Content |
+| --- | --- |
+| `id` | The `id` of the record |
+| `salt` | 16 random bytes. The hash of a short text would otherwise give it away |
+| `args` | The arguments that the record holds as keyed hashes. The text of `input.text` is here only when the owner saw that its field is no password field. A step of a selector has no `text` when its `class` is an input field or its whole text is the `•••` that Android shows for a password, with or without the last letter, since the length of a password is in it |
+| `touched` | The text and the description of the node that a tap, a swipe or a typed text went to. The text of an input field and a text of `•••` are left out, for the same reason. An op that names a point has none |
+| `password` | `true` when the text went to a password field |
+| `read` | The `app` and the nodes that the answer held and that have a text, a description or a resource ID. A node of another app names its `package`. A password field has no text |
+| `matches` | The nodes of an `ambiguous` or a `disabled` answer, like `read` |
+| `toast` | The text of `screen.toast` |
+
+A field without a value is left out. An op without any of them has no content,
+and neither has an op of a macro or of the CLI. The grant of a macro names what
+it touches, and the record of `lease.open` holds the script of an operator.
+
+- The line goes to `/var/lib/puppetroid/audit/content-YYYY-MM-DD.jsonl`, by the
+  day of the record in UTC. Only the owner's user can read it. It never goes to
+  journald.
+- `content` in the record is `sha256:` and the SHA-256 of the line, so the chain
+  of the records also shows a change of a line.
+- The thread that writes the records writes the line first. When it cannot,
+  the audit is unavailable, as when a record cannot be written.
+- `puppetroid.audit.contentDays` says for how many days the owner keeps a line,
+  30 without it. The owner deletes the file of a day when more days than that have
+  passed. The record stays. When the owner cannot delete a file, it logs so once and tries
+  again each minute.
+- `puppetroid audit show <id>` prints a record with its content, for root and the
+  operators. It asks the owner with `audit.content`, which checks the hash and
+  leaves a record of its own. When there is no content, it says whether the record
+  has none, the days are over, or the line was changed or is missing.
+
+Before it types for such an adapter, the owner reads the screen once more to
+learn whether the field is a password field. When it cannot tell, because no
+node or several nodes match, it keeps neither the text nor its keyed hash and its
+length. It relies on the app here: an app that does not mark its field as a
+password field, or that shows the password in another node, has it kept. So has an app that swaps the
+field for a password field between the read and the typing, when the selector
+matches both.
 
 The fields of a `call` record:
 
@@ -302,15 +361,15 @@ journal holds the missing records when journald took them.
 ## Checking the audit
 
 Only the owner's user reads the files, and the hash key is a credential of
-the owner's unit. Two ops let root and the operators check the files and
-search them through the owner, so the files and the key stay closed to
+the owner's unit. Three ops let root and the operators check the files,
+search them and read [the content of a screen op](#the-content-of-a-screen-op) through the owner, so the files and the key stay closed to
 everyone else. A group that could read them would let an operator read
 every record and the key itself, and hash numbers without a record of it.
 Through the owner, each check and each search is a record. Only a CLI peer
 gets an answer, and an adapter gets an error.
 
-[The reference of the owner's ops](../reference/owner.md) lists `audit.verify`
-and `audit.find`: who may call each, its claim, its write turn, its arguments
+[The reference of the owner's ops](../reference/owner.md) lists `audit.verify`,
+`audit.find` and `audit.content`: who may call each, its claim, its write turn, its arguments
 and its result.
 
 - `audit.verify` reads the files of the months kept, in order, up to the
@@ -340,5 +399,7 @@ and its result.
   argument of any op, so a later search for the same value lists the searches
   before it. `puppetroid audit find` reads the value on standard input, so it
   stays out of shell history and the process list.
-- Both ops read the files in a thread, and the socket goes on serving while
+- `audit.content` takes the `id` of a record. An operator finds the ids in the
+  log stack, by `peer`, `ref`, `app` or time.
+- The three ops read the files in a thread, and the socket goes on serving while
   they run.

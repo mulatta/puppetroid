@@ -346,6 +346,20 @@ def _find(args: argparse.Namespace) -> int:
     return NO_DIFF
 
 
+def _show(args: argparse.Namespace) -> int:
+    request = _request("audit.content", {"record": args.id})
+    records: list[dict[str, Any]] = []
+    response = _exchange(args.socket, request, lambda e: records.append(e["record"]))
+    if not response["ok"]:
+        raise Refused(response["error"])
+    result = response["result"]
+    if not result["found"]:
+        raise Refused(f"audit: id {args.id}: {result['why']}")
+    shown = {"record": records[0], "content": result["content"]}
+    print(json.dumps(shown, ensure_ascii=False, indent=2))
+    return NO_DIFF
+
+
 def relay(
     program: list[str], requests: IO[str], answers: IO[str], uid: int, log: IO[str]
 ) -> None:
@@ -650,7 +664,13 @@ def _parser() -> tuple[argparse.ArgumentParser, frozenset[str], list[str]]:
         help="read a number or a text on standard input and print the records"
         " that name its keyed hash",
     )
-    for sub, run in ((verify, _verify), (find, _find)):
+    show = audit.add_parser(
+        "show",
+        help="print the record of a screen op and what the adapter sent, touched"
+        " and read",
+    )
+    show.add_argument("id", type=int, help="the id of the record")
+    for sub, run in ((verify, _verify), (find, _find), (show, _show)):
         sub.add_argument("--socket", type=Path, default=OWNER_SOCKET, help=socket_help)
         sub.set_defaults(run=run)
     adapter_cli = commands.add_parser(

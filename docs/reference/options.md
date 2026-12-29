@@ -1832,6 +1832,32 @@ puppetroid.packages.x86_64-linux.puppetroid-audio
 
 
 
+## puppetroid\.audit\.contentDays
+
+
+
+For how many days the owner keeps
+[what an adapter with the screen read, touched and typed](\.\./design/audit\.md\#the-content-of-a-screen-op)\.
+The records themselves stay for as long as the audit keeps its months\.
+
+
+
+*Type:*
+integer between 1 and 3650 (both inclusive)
+
+
+
+*Default:*
+
+```nix
+30
+```
+
+*Declared by:*
+ - [nix/modules/default\.nix](../../nix/modules/default.nix)
+
+
+
 ## puppetroid\.audit\.hashKeyFile
 
 
@@ -3180,8 +3206,6 @@ false
 
 ## puppetroid\.devices\.\<name>\.serialFile
 
-
-
 A file outside the store that holds the serial of the phone, as
 ` adb devices ` prints it\. The owner’s unit loads it as the credential
 ` serial-<name> `\. Without it the device gets the finding ` NO_SERIAL `\.
@@ -3215,6 +3239,8 @@ null
 
 
 ## puppetroid\.devices\.\<name>\.serverIdle
+
+
 
 The seconds that the
 [uiautomator server](\.\./design/screen\.md\#the-uiautomator-server)
@@ -3596,7 +3622,8 @@ show what a run would change, and run reconcile now;
 ` puppetroid run ` reads and drives the screen with a script;
 ` puppetroid access ` prints the rights of the adapters;
 ` puppetroid audit verify ` and ` audit find ` check and search the
-audit\. ` puppetroid <name> `, or ` puppetroid-<name> `, runs the CLI
+audit, and ` audit show ` prints what an adapter with the screen read,
+touched and typed\. ` puppetroid <name> `, or ` puppetroid-<name> `, runs the CLI
 of such an adapter as the adapter’s user, and the adapter’s relay logs
 each command\. An adapter’s user is no operator, or evaluation fails\.
 

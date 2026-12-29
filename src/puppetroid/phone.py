@@ -22,6 +22,7 @@ from .adapter.nodes import (
 from .adapter.request import QUIET_MS, Axis, Direction, Until
 from .adapter.selector import Selector, Step
 from .adb import Adb, TimedOut, reached
+from .audit import WITNESS, is_field
 from .model import COMPANION
 from .reconcile import USER, CommandFailed
 from .uiautomator import CALL_TIMEOUT, SCROLL_TIMEOUT, MethodFailed, Unanswered
@@ -55,6 +56,7 @@ SETTLE_MS = 2000
 POLL = 0.5
 CLOSE_TIMEOUT = 5
 CLOSE_POLL = 0.1
+FRONT_TIMEOUT = 5
 
 
 @dataclass(frozen=True)
@@ -179,6 +181,7 @@ class Confined:
     def _look(self) -> Any:
         info = self._call("deviceInfo", [], CALL_TIMEOUT)
         front = info.get("currentPackageName") if isinstance(info, dict) else None
+        _in_front(front)
         self._app = self.admit(front)
         return info
 
@@ -190,6 +193,21 @@ class Confined:
             PACKAGE.server: self.admit(selector.get(PACKAGE.server, self._app)),
             "childOrSiblingSelector": inner,
         }
+
+
+def _in_front(app: object) -> None:
+    witness = WITNESS.get()
+    if witness is not None and isinstance(app, str) and app:
+        witness.app = app
+
+
+def ask_front(call: Call) -> None:
+    try:
+        info = call("deviceInfo", [], FRONT_TIMEOUT)
+    except (CommandFailed, OSError):
+        return
+    if isinstance(info, dict):
+        _in_front(info.get("currentPackageName"))
 
 
 def _node(element: ET.Element, parent: int | None) -> Node:
@@ -214,6 +232,7 @@ def _node(element: ET.Element, parent: int | None) -> Node:
         checked=flag("checked"),
         selected=flag("selected"),
         parent=parent,
+        password=element.get("password") == "true",
     )
 
 
@@ -229,7 +248,9 @@ def parse_screen(dump: object) -> list[Node]:
             places[element] = len(screen)
             screen.append(_node(element, places.get(parents[element])))
     except (ET.ParseError, KeyError, TypeError, ValueError) as e:
-        raise CommandFailed(f"the server's dump is no hierarchy: {e!r}") from e
+        raise CommandFailed(
+            f"the server's dump is no hierarchy: {type(e).__name__}"
+        ) from e
     return screen
 
 
@@ -237,6 +258,8 @@ def read_screen(call: Call) -> list[Node]:
     screen = parse_screen(
         call("dumpWindowHierarchy", [False, MAX_DEPTH, True], CALL_TIMEOUT)
     )
+    if screen:
+        _in_front(screen[0].package)
     return call.shown(screen) if isinstance(call, Confined) else screen
 
 
@@ -289,6 +312,26 @@ def _target(call: Call, selector: Selector) -> Point | Failed:
     return bounds if isinstance(bounds, Failed) else _centre(*bounds)
 
 
+def _touched(kind: object, text: object, desc: object) -> None:
+    witness = WITNESS.get()
+    if witness is not None:
+        named = {"text": None if is_field(kind, text) else text, "desc": desc}
+        witness.touched = {
+            name: value
+            for name, value in named.items()
+            if isinstance(value, str) and value
+        }
+
+
+def _types(call: Call, selector: Selector) -> None:
+    witness = WITNESS.get()
+    if witness is not None:
+        node = pick(*_matching(call, selector))
+        if isinstance(node, Node):
+            witness.typed_secretly = node.password
+            witness.typed_openly = not node.password
+
+
 def _bounds(call: Call, selector: Selector) -> Bounds | Failed:
     match call(
         "objInfoOfAllInstances", [server_selector(selector, True)], CALL_TIMEOUT
@@ -304,11 +347,17 @@ def _bounds(call: Call, selector: Selector) -> Bounds | Failed:
                     "right": int(right),
                     "bottom": int(bottom),
                 },
-            }
+            } as info
         ]:
+            _touched(
+                info.get("className"), info.get("text"), info.get("contentDescription")
+            )
             return left, top, right, bottom
     node = pick_enabled(*_matching(call, selector))
-    return node if isinstance(node, Failed) else node.bounds
+    if isinstance(node, Failed):
+        return node
+    _touched(node.class_name, None if node.password else node.text, node.desc)
+    return node.bounds
 
 
 def _write(
@@ -484,6 +533,7 @@ def window(call: Call) -> Window:
             "displayRotation": int(rotation),
             "currentPackageName": str(package),
         }:
+            _in_front(package)
             return Window(width, height, rotation, package)
         case other:
             raise CommandFailed(f"deviceInfo answered no window: {other!r}")
@@ -566,6 +616,7 @@ def tap(call: Call, target: Selector | Point, long: bool) -> Outcome:
 
 
 def set_text(call: Call, selector: Selector, text: str) -> Outcome:
+    _types(call, selector)
     point = _target(call, selector)
     if isinstance(point, Failed):
         return point

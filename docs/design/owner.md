@@ -175,7 +175,7 @@ joins.
 | `device.observe`, `device.plan`, `device.reconcile` | Reads the phone's state, reads what a run would change, and runs reconcile now, for the CLI only. See [Device ops for the CLI](#device-ops-for-the-cli) |
 | `device.shell` | Runs one command in the phone's shell, for the CLI only. See [Maintenance ops](#maintenance-ops) |
 | `access.list` | Returns the rights of each registered adapter, for the CLI only. See [The rights of the adapters](#the-rights-of-the-adapters) |
-| `audit.verify`, `audit.find` | Checks the chain of the audit files and finds the records that name a number or a text, for the CLI only. See [Checking the audit](audit.md#checking-the-audit) |
+| `audit.verify`, `audit.find`, `audit.content` | Checks the chain of the audit files, finds the records that name a number or a text, and returns what an adapter with the screen read, touched and typed in one op, for the CLI only. See [Checking the audit](audit.md#checking-the-audit) |
 | `status` | Returns a device's `status.json`. Deferred, see [Open decisions](../plan/open-decisions.md#open-decisions) |
 
 [`contract/public/owner.json`](../../contract/public/owner.json) lists each op

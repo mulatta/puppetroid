@@ -260,6 +260,7 @@ EXAMPLES: dict[str, list[dict[str, Any]]] = {
     ],
     "audit.verify": [{}],
     "audit.find": [{"value": NUMBER}],
+    "audit.content": [{"record": 1}],
     "access.list": [{}],
 }
 OTHER_KIND: dict[str, Any] = {
@@ -772,6 +773,8 @@ class Contract(Owned):
                                 self.assertEqual(kept, value)
                             case "private":
                                 self.assertEqual(kept, hashed(value))
+                            case "text" if record["result"] == "failed: stale":
+                                self.assertIsNone(kept)
                             case "text":
                                 self.assertEqual(kept, hashed(value))
                                 self.assertEqual(

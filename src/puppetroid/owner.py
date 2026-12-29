@@ -308,6 +308,7 @@ class Owner:
         self.popups = config.popups
         self.cli_lease_timeouts = config.cli_lease_timeouts
         self.server_idle = config.server_idle
+        self.audit.keep(config.content_days)
         self.config_hash = hashlib.sha256(data).hexdigest()
         self.config_error = None
         for name in self.devices.keys() - self.turns.keys():
@@ -577,7 +578,8 @@ class Owner:
     async def _leased(self, lease: Lease) -> AsyncGenerator[DeviceTurn]:
         turn = self.turns[lease.device]
         scope = SCOPE.get()
-        SCOPE.set(Scope(self.audit, lease.opened, None if scope is None else scope.ids))
+        ids, witness = (None, None) if scope is None else (scope.ids, scope.witness)
+        SCOPE.set(Scope(self.audit, lease.opened, ids, witness))
         async with lease.ops:
             turn.require(lease)
             yield turn
@@ -1331,6 +1333,7 @@ async def serve(config: Path, interval: int, adapters_group: str | None) -> int:
             while True:
                 await asyncio.sleep(FOLD_CHECK)
                 owner.audit.flush(FOLDED - FOLD_CHECK)
+                await asyncio.to_thread(owner.audit.expire)
 
         waits = {
             asyncio.create_task(stop.wait()): "stopped",
