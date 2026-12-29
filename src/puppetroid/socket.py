@@ -393,8 +393,9 @@ class Connection:
 
     def shelved(self) -> Files:
         adapter, device = self.bound(), self.owner.adapters[self.bound()].device
-        if self.files is None or self.files.device != device:
+        if self.files is None:
             self.files = Files(adapter, device)
+        self.files.device = device
         return self.files
 
     def held(self) -> Lease:

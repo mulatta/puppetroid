@@ -41,8 +41,8 @@ cut short, and the hash fitted what the phone then held.
 | --- | --- | --- | --- |
 | Arriving | The first piece | Appends the piece | Refuses with `incomplete` |
 | Ready | The piece with `last`, when the phone holds the same size and SHA-256 | Refuses with `ended` | Shares it |
-| Lost | The link broke, the phone did not answer, or it stored something else | Refuses with `lost` | Refuses with `lost` |
-| Gone | The connection closed, or the adapter left the configuration | Starts a new file | Refuses with `unknown_file` |
+| Lost | The link broke, the phone did not answer, it stored something else, or a reload took the adapter from the device | Refuses with `lost` | Refuses with `lost` |
+| Gone | The connection closed | Starts a new file | Refuses with `unknown_file` |
 
 - A piece goes over [the companion's link](companion.md) as one `piece` line.
   The companion answers the last one with the size and the SHA-256 of what it
@@ -50,8 +50,8 @@ cut short, and the hash fitted what the phone then held.
   copy of the bytes. So a piece before the last can be accepted although the
   phone could not store it, and the last one is then refused with `lost`.
 - A lost file stays lost under its ID. If the ID were free again, an
-  adapter that goes on after a broken link would start a file in its middle
-  and share it. The adapter puts the whole file again under another ID.
+  adapter that goes on after a broken link or a reload would start a file in its
+  middle and share it. The adapter puts the whole file again under another ID.
 - An ID stands for one file of the adapter. A piece for a file that another
   connection put is refused with `taken`.
 - A phone that takes none of a piece for 30 seconds loses the file, so an adapter

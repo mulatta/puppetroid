@@ -746,7 +746,7 @@
         },
         {
           "reason": "lost",
-          "description": "The phone does not hold what the adapter put, because the link broke, the phone did not answer within 30 seconds, or what it stored differs in its size or its SHA-256. The ID takes no other piece, so the adapter puts the whole file again under another ID."
+          "description": "The phone does not hold what the adapter put, because the link broke, a reload took the adapter from the device, the phone did not answer within 30 seconds, or what it stored differs in its size or its SHA-256. The ID takes no other piece, so the adapter puts the whole file again under another ID."
         },
         {
           "reason": "not_connected",

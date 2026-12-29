@@ -535,7 +535,7 @@ The owner refuses the request with an error in these cases of its own:
 | `taken` | Another connection of the adapter put a file with this ID. |
 | `ended` | The file ended with its `last` piece. |
 | `too_large` | The files of all connections of the adapter would be larger together than the device's `share.maxBytes`. The file stays as it was before the piece. |
-| `lost` | The phone does not hold what the adapter put, because the link broke, the phone did not answer within 30 seconds, or what it stored differs in its size or its SHA-256. The ID takes no other piece, so the adapter puts the whole file again under another ID. |
+| `lost` | The phone does not hold what the adapter put, because the link broke, a reload took the adapter from the device, the phone did not answer within 30 seconds, or what it stored differs in its size or its SHA-256. The ID takes no other piece, so the adapter puts the whole file again under another ID. |
 | `not_connected` | The companion link is down, and nothing was put. |
 
 ### `share.send`

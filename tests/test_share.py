@@ -551,6 +551,33 @@ class Gone(Files):
         self.phone.close()
         self.refused(await putting, "lost")
 
+    async def test_a_file_does_not_go_on_after_its_adapter_was_away(self):
+        without = CONFIG | {"adapters": {"sms": CONFIG["adapters"]["sms"]}}
+        moved = json.loads(json.dumps(CONFIG))
+        moved["devices"]["tablet"] = moved["devices"]["phone"]
+        moved["adapters"]["messenger"]["device"] = "tablet"
+        for away in (without, moved):
+            with self.subTest(devices=[*away["devices"]]):
+                adapter = await self.adapter("messenger")
+                await self.piece(adapter)
+                await self.put(adapter, "whole.png")
+                self.configure(away)
+                self.configure(CONFIG)
+                self.refused(await self.piece(adapter, last=True), "lost")
+                self.refused(await self.piece(adapter, file="whole.png"), "lost")
+                self.assertTrue((await self.piece(adapter, file="b.png"))["ok"])
+                await adapter.close()
+
+    async def test_a_file_that_moves_with_its_adapter_is_lost(self):
+        moved = json.loads(json.dumps(CONFIG))
+        moved["devices"]["tablet"] = moved["devices"]["phone"]
+        moved["adapters"]["messenger"]["device"] = "tablet"
+        adapter = await self.adapter("messenger")
+        await self.piece(adapter)
+        self.configure(moved)
+        self.owner.companions["tablet"].link = self.owner.companions["phone"].link
+        self.refused(await self.piece(adapter, last=True), "lost")
+
     async def test_a_file_outlives_the_lease_that_shared_it(self):
         putting = await self.adapter("messenger")
         await self.put(putting)

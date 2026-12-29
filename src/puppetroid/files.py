@@ -94,6 +94,11 @@ class Files:
             self.held[id] = Lost(file.link, file.stream, file.size)
         return _lost()
 
+    def lose_all(self) -> None:
+        self.held = {
+            id: Lost(None, file.stream, file.size) for id, file in self.held.items()
+        }
+
 
 @dataclass
 class Shelf:

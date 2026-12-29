@@ -590,7 +590,7 @@ class Owner:
         self.shelf.kept.discard(files)
         if files.device in self.companions:
             self.companions[files.device].clear(files)
-        files.held.clear()
+        files.lose_all()
 
     async def share(
         self,
