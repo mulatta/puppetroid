@@ -229,7 +229,9 @@ def parse_screen(dump: object) -> list[Node]:
             places[element] = len(screen)
             screen.append(_node(element, places.get(parents[element])))
     except (ET.ParseError, KeyError, TypeError, ValueError) as e:
-        raise CommandFailed(f"the server's dump is no hierarchy: {e!r}") from e
+        raise CommandFailed(
+            f"the server's dump is no hierarchy: {type(e).__name__}"
+        ) from e
     return screen
 
 

@@ -81,6 +81,12 @@ class ParseScreen(unittest.TestCase):
         [checked] = parse_screen(hierarchy(box))
         self.assertTrue(checked.checkable and checked.checked)
 
+    def test_an_error_names_no_text_of_a_dump_with_half_a_character(self):
+        dump = hierarchy(element("TextView", text="비밀 \ud83d"))
+        with self.assertRaises(CommandFailed) as raised:
+            parse_screen(dump)
+        self.assertNotIn("비밀", str(raised.exception))
+
     def test_a_dump_that_is_no_hierarchy_fails(self):
         for dump in (None, "", "<hierarchy>", hierarchy('<node bounds="[0,0]"/>')):
             with self.subTest(dump=dump), self.assertRaises(CommandFailed):
