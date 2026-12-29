@@ -632,6 +632,9 @@ An item that cannot leave does not hold back an item of another chat, so a
 higher ID can leave before a lower one. When every item can leave and all
 expire at the same moment, the last items of a backlog that is larger than
 the limit lets through fail as `expired`.
+A file that did not reach its chat waits before its next try, and files of other
+chats go meanwhile. Among the files that may go again, the one that waited longest
+goes first.
 
 The host gives each client one right to send, `none`, `listed` or `any`, with
 `serve --send <name>=<right>`. A client with `listed` or `any` queues a reply to

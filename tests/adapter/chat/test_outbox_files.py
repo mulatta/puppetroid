@@ -77,9 +77,10 @@ class FilesCase(unittest.IsolatedAsyncioTestCase):
             *(self.store, CLIENT, chat_id, payload, key, self.now_ms, LIFETIME_MS)
         )
 
-    def sender(self, sends_per_minute=None):
+    def sender(self, sends_per_minute=None, retry_s=0):
         return FileSender(
             *(self.store, self.phone, self.bodies, self.changes.append),
+            retry_s,
             sends_per_minute,
         )
 
@@ -222,6 +223,28 @@ class Claimed(FilesCase):
         with self.assertRaises(sqlite3.OperationalError):
             await self.send()
         self.assertEqual(self.shown(queued)[0], State.SENDING)
+
+
+class Waiting(FilesCase):
+    async def test_file_that_fails_waits_and_lets_files_of_other_chats_pass(self):
+        sender = self.sender(retry_s=60)
+        self.phone.before = Retry("lost")
+        failed, behind = self.file(), self.file("key-2")
+        other = self.file("key-3", "2003")
+        await sender.send_next(lambda: 0)
+        self.phone.before = None
+        await sender.send_next(lambda: 0)
+        self.assertEqual(self.shown(other), (State.EXECUTED, None))
+        self.assertIsNone(await sender.send_next(lambda: 0))
+        self.assertEqual(self.shown(failed), (State.QUEUED, "lost"))
+        self.assertEqual(self.shown(behind), (State.QUEUED, None))
+
+    async def test_file_that_waited_longest_goes_first_again(self):
+        sender = self.sender()
+        self.phone.before = Retry("lost")
+        first, second = self.file(), self.file("key-2", "2003")
+        tried = [(await sender.send_next(lambda: 0)).id for _ in range(4)]
+        self.assertEqual(tried, [first.id, second.id] * 2)
 
 
 class Stopped(FilesCase):

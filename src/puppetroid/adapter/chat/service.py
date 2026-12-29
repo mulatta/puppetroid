@@ -283,14 +283,16 @@ class Service:
 
         with contextlib.closing(Store(self.database, self.adapter.schema)) as store:
             sender = FileSender(
-                store, channel, self.bodies, changed, self.sends_per_minute
+                store,
+                channel,
+                self.bodies,
+                changed,
+                self.link.retry_s,
+                self.sends_per_minute,
             )
             while True:
-                sent = await sender.send_next(clock_ms)
-                if sent is None:
+                if await sender.send_next(clock_ms) is None:
                     await asyncio.sleep(IDLE_S)
-                elif sent.state is State.QUEUED:
-                    await asyncio.sleep(self.link.retry_s)
 
     async def _stop(self, sending: Sending | None) -> None:
         if sending is not None:
