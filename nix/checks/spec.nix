@@ -30,6 +30,12 @@ let
       quint verify shown_screen.qnt --main shown_screen_as_coded --backend tlc \
         --invariants writesOnAGottenScreen
     '';
+    screen_apps.script = ''
+      tests screen_apps_test.qnt
+      reached screen_apps.qnt screen_apps_as_coded
+      quint verify screen_apps.qnt --main screen_apps_as_coded --backend tlc \
+        --invariants touchesOnlyWhatItAskedFor showsOnlyWhatItAskedFor
+    '';
     outbox.script = ''
       tests outbox_test.qnt
       quint run outbox.qnt --main outbox_code --max-samples 20000 --max-steps 60 \

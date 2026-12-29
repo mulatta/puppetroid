@@ -568,6 +568,21 @@ The list does not stop these:
 - **Time.** An answer tells when an app that is not listed is in front, and a wait
   until `idle` hears the changes of every window.
 
+`spec/screen_apps.qnt` models an op that looks for a node, touches it and reads the
+screen, while the app in front changes at any moment and a reload changes the list.
+What the op touches and shows belongs to the app that was in front, and on the list,
+at the owner's last question. TLC checks it in 4284 distinct states with three apps.
+`spec/screen_apps_test.qnt` shows the traces that break it when the owner:
+
+- decides from the request alone,
+- asks once at the start of the op,
+- reads after a write without a question, or
+- keeps the list of the time of the request.
+
+The model takes the question and the act as one step. A last trace shows what the
+moment between them leaves open: the touch lands in an app that came in it, and the
+read after it still shows nothing.
+
 ## The uiautomator server
 
 The package `uiautomator` is an APK that holds the device-side server of
