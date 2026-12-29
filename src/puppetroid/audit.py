@@ -872,7 +872,8 @@ class Ledger:
             if not line:
                 continue
             try:
-                return json.loads(line)["id"], chained(line)
+                self.through = json.loads(line)["id"]
+                return self.through, chained(line)
             except (ValueError, KeyError, TypeError):
                 self._drop_last_line(path)
                 return self.last()

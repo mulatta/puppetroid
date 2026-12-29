@@ -6,6 +6,7 @@ import os
 import stat
 import tempfile
 import unittest
+from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 from typing import Any
 from unittest import mock
@@ -410,6 +411,13 @@ class Files(unittest.TestCase):
         old.rmdir()
         audit.expire()
         self.assertEqual(len(self.logged), 1)
+
+    def test_a_restarted_owner_checks_and_shows_before_its_first_record(self):
+        first = self.write(self.open())
+        audit = self.open()
+        with ThreadPoolExecutor(1) as pool:
+            self.assertIsInstance(pool.submit(audit.verify).result(5), Intact)
+            self.assertIsInstance(pool.submit(audit.content, first).result(5), Held)
 
     def test_the_same_content_twice_has_two_hashes(self):
         audit = self.open()
