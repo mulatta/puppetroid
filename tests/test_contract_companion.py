@@ -13,8 +13,10 @@ from unittest import mock
 from fakecompanion import FakeCompanion, Phone
 
 from puppetroid import companion
+from puppetroid.adapter.request import RequestError
 from puppetroid.adb import TimedOut
 from puppetroid.config import DialLimits, MediaLimits
+from puppetroid.files import Files
 from puppetroid.reconcile import CommandFailed
 
 CONTRACT = json.loads(
@@ -94,6 +96,15 @@ class Owner(unittest.IsolatedAsyncioTestCase):
         phone.send(**posted)
         sent.append(await received(phone))
         self.owner.limit(MediaLimits(file=1, total=2))
+        sent.append(await received(phone))
+        files = Files()
+        putting = asyncio.create_task(self.owner.put(files, "a.png", b"h", True, 1))
+        request = await received(phone)
+        sent.append(request)
+        phone.send(type="stored", id=request["id"], reason="IOException")
+        with self.assertRaises(RequestError):
+            await putting
+        self.owner.clear_files()
         sent.append(await received(phone))
         for call, outcome in (
             (self.owner.reply(SESSION, posted["key"], 0, "hi"), "executed"),

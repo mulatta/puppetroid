@@ -31,6 +31,7 @@ class Failure(StrEnum):
     DISABLED = "disabled"
     NO_LAUNCHER = "no_launcher"
     NO_HANDLER = "no_handler"
+    UNKNOWN_SHORTCUT = "unknown_shortcut"
     REJECTED = "rejected"
     OUTSIDE_GRANT = "outside_grant"
     ERROR = "error"

@@ -11,6 +11,7 @@ import subprocess
 import time
 from collections import defaultdict
 from collections.abc import (
+    AsyncGenerator,
     AsyncIterator,
     Awaitable,
     Callable,
@@ -27,7 +28,7 @@ from pathlib import Path
 from typing import Any, Literal
 
 from . import bond, credential, helper, pairing
-from .adapter.request import CLOSED, TIMED_OUT, not_free
+from .adapter.request import CLOSED, TIMED_OUT, RequestError, not_free
 from .adapter.stderr import log
 from .adb import PhoneGone, connect, reached
 from .audio import Talk
@@ -43,7 +44,7 @@ from .audit import (
     Scope,
     ServerRecord,
 )
-from .companion import LINK_WAIT, Companion, Installs, Opener, open_companion
+from .companion import LINK_WAIT, Companion, Installs, Opener, Up, open_companion
 from .config import Adapter, ConfigError, parse_config
 from .model import Desired, Finding, Package, Reason, paths
 from .peer import AdapterUser, Cli, Lookup, Peer, Peers, label, resolve, uid_of
@@ -51,10 +52,13 @@ from .phone import (
     Done,
     Failed,
     Launch,
+    Offered,
+    OpenShare,
     Popup,
     Unknown,
     View,
     await_closed,
+    open_share,
     open_url,
     shown,
     start_app,
@@ -229,6 +233,7 @@ class Owner:
         home: Home = press_home,
         launch: Launch = start_app,
         view: View = open_url,
+        open_share: OpenShare = open_share,
         boot: Boot = wait_booted,
         uid_of: Lookup = uid_of,
         audit: Audit | None = None,
@@ -243,6 +248,7 @@ class Owner:
         self.home = home
         self.launch = launch
         self.view = view
+        self.open_share = open_share
         self.boot = boot
         self.uid_of = uid_of
         self.shell = shell
@@ -254,6 +260,7 @@ class Owner:
         self.devices: dict[str, Desired] = {}
         self.adapters: dict[str, Adapter] = {}
         self.lease_timeouts: dict[str, int] = {}
+        self.share_bytes: dict[str, int] = {}
         self.popups: dict[str, tuple[Popup, ...]] = {}
         self.cli_lease_timeouts: dict[str, int] = {}
         self.server_idle: dict[str, int] = {}
@@ -294,6 +301,7 @@ class Owner:
         self.adapters = config.adapters
         self.peers = peers
         self.lease_timeouts = config.lease_timeouts
+        self.share_bytes = config.share_bytes
         self.popups = config.popups
         self.cli_lease_timeouts = config.cli_lease_timeouts
         self.server_idle = config.server_idle
@@ -551,16 +559,69 @@ class Owner:
     async def _op[T](
         self, lease: Lease, work: Callable[[Uiautomator], T], writes: bool
     ) -> tuple[T, int]:
-        turn = self.turns[lease.device]
-        scope = SCOPE.get()
-        SCOPE.set(Scope(self.audit, lease.opened, None if scope is None else scope.ids))
-        async with lease.ops:
-            turn.require(lease)
+        async with self._leased(lease) as turn:
             if not turn.serving:
                 lease.used = True
             return await self._serve(
                 lease.device, work, writes, lambda: turn.require(lease)
             )
+
+    @contextlib.asynccontextmanager
+    async def _leased(self, lease: Lease) -> AsyncGenerator[DeviceTurn]:
+        turn = self.turns[lease.device]
+        scope = SCOPE.get()
+        SCOPE.set(Scope(self.audit, lease.opened, None if scope is None else scope.ids))
+        async with lease.ops:
+            turn.require(lease)
+            yield turn
+
+    async def put_file(self, lease: Lease, name: str, data: bytes, last: bool) -> None:
+        async def put() -> None:
+            async with self._leased(lease):
+                companion = self._companion(lease.device)
+                await companion.put(
+                    lease.files, name, data, last, self.share_bytes[lease.device]
+                )
+
+        await self._to_its_end(put())
+
+    async def share(
+        self,
+        lease: Lease,
+        package: str,
+        shortcut: str,
+        files: Sequence[tuple[str, str, str]],
+    ) -> dict[str, str]:
+        device = lease.device
+
+        async def share() -> dict[str, str]:
+            async with self._leased(lease) as turn:
+                companion = self._companion(device)
+                link = companion.link
+                offered = [
+                    Offered(lease.files.ready(link, file).stream, name, mime)
+                    for file, name, mime in files
+                ]
+                assert isinstance(link, Up)
+                lease.used = True
+                if not turn.serving:
+                    await self._confirm_stop(device)
+                    turn.require(lease)
+                turn.version += 1
+                return await companion.share(
+                    link,
+                    lambda id: self._write(
+                        self.open_share, device, id, package, shortcut, offered
+                    ),
+                )
+
+        return await self._to_its_end(share())
+
+    def _companion(self, name: str) -> Companion:
+        companion = self.companions.get(name)
+        if companion is None:
+            raise RequestError("the device has no companion link", "not_connected")
+        return companion
 
     async def _start_server(self, name: str, check: Callable[[], None]) -> Uiautomator:
         turn = self.turns[name]
@@ -792,6 +853,8 @@ class Owner:
         name = lease.device
         turn = self.turns[name]
         async with lease.ops:
+            if lease.files.held and name in self.companions:
+                self.companions[name].clear_files()
             while lease.used or self._restores(name):
                 changed = self.changed
                 try:

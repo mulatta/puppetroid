@@ -3283,6 +3283,36 @@ attribute set of string
 
 
 
+## puppetroid\.devices\.\<name>\.share\.maxBytes
+
+
+
+The bytes of the files that an adapter puts on the phone in one lease,
+to share them to an app\. A piece beyond it is refused with ` too_large `\.
+The phone keeps the files until the lease ends, and the owner keeps no
+copy, so it bounds the phone’s storage and not the owner’s memory\. The
+app that gets a file may take less\. It belongs to the device, so an
+adapter that sets it in ` requires ` fails evaluation and parsing\. See
+[Files and shares](\.\./design/share\.md)\.
+
+
+
+*Type:*
+unsigned integer, meaning >=0
+
+
+
+*Default:*
+
+```nix
+104857600
+```
+
+*Declared by:*
+ - [nix/modules/device\.nix](../../nix/modules/device.nix)
+
+
+
 ## puppetroid\.devices\.\<name>\.sms
 
 

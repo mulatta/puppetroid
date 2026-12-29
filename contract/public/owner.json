@@ -703,6 +703,116 @@
       "args": {},
       "result": {}
     },
+    "files.put": {
+      "description": "Appends a piece to a file on the phone, which [`share.send`](#sharesend) can share. The file belongs to the lease of the connection, and the phone deletes it when that lease ends for any reason. See [Files and shares](../design/share.md).",
+      "peers": [
+        "screen"
+      ],
+      "turn": "lease",
+      "args": {
+        "file": {
+          "kind": "string",
+          "audit": "private",
+          "required": true,
+          "minLength": 1,
+          "description": "The ID of the file, which the adapter picks. The first piece with an ID starts a file, and each later one goes to its end, so an adapter that starts over takes another ID. The app does not get it."
+        },
+        "data": {
+          "kind": "string",
+          "audit": "count",
+          "required": true,
+          "description": "The bytes that follow those of the piece before, at most 180000 bytes, in base64."
+        },
+        "last": {
+          "kind": "boolean",
+          "audit": "plain",
+          "default": false,
+          "description": "True on the piece that ends the file."
+        }
+      },
+      "result": {},
+      "refusals": [
+        {
+          "reason": "ended",
+          "description": "The file ended with its `last` piece."
+        },
+        {
+          "reason": "too_large",
+          "description": "The files of the lease would be larger together than the device's `share.maxBytes`. The file stays as it was before the piece."
+        },
+        {
+          "reason": "lost",
+          "description": "The phone does not hold what the adapter put, because the link broke, the phone did not answer within 30 seconds, or what it stored differs in its size or its SHA-256. The ID takes no other piece in this lease, so the adapter puts the whole file again under another ID."
+        },
+        {
+          "reason": "not_connected",
+          "description": "The companion link is down, and nothing was put."
+        }
+      ]
+    },
+    "share.send": {
+      "description": "Shares files of the lease to one conversation of an app through Android's share, which brings the app to the front. The adapter waits until the app has read the files before it ends the lease. See [Files and shares](../design/share.md).",
+      "peers": [
+        "screen"
+      ],
+      "claim": "notifications",
+      "turn": "lease",
+      "args": {
+        "package": {
+          "kind": "string",
+          "audit": "plain",
+          "required": true,
+          "description": "The app. The adapter needs the claim `notifications/<package>`, because a share acts in a conversation as a reply does."
+        },
+        "shortcut": {
+          "kind": "string",
+          "audit": "private",
+          "required": true,
+          "minLength": 1,
+          "description": "The `shortcut_id` of a notification of that app, which names the conversation."
+        },
+        "files": {
+          "kind": "array",
+          "audit": "count",
+          "required": true,
+          "description": "At least one `{\"file\", \"name\", \"mime\"}`: a file that this lease put whole, the name that the app reads, and its type, such as `image/png`, without a wildcard."
+        }
+      },
+      "result": {
+        "outcome": {
+          "kind": "string",
+          "required": true,
+          "enum": [
+            "executed",
+            "failed",
+            "unknown"
+          ],
+          "description": "`executed` when Android took the share. It does not say that the app read the files or sent them. `unknown` when the companion did not say within 10 seconds whether it started the share, or the link broke. The caller does not repeat such a share, or a person may get the files twice."
+        },
+        "reason": {
+          "kind": "string",
+          "description": "With a `failed` outcome, why Android started no share: `no_handler`, `unknown_shortcut`, `locked`, `asleep`, `lost`, `rejected` or `error`. See [Files and shares](../design/share.md#outcomes)."
+        },
+        "detail": {
+          "kind": "string",
+          "description": "With the reason `rejected`, the class of the exception that Android raised. With `error`, what the phone's shell said."
+        }
+      },
+      "refusals": [
+        {
+          "reason": "unknown_file",
+          "description": "The lease put no file of such an ID. A file of another lease counts as none."
+        },
+        {
+          "reason": "incomplete",
+          "description": "A file has no `last` piece yet."
+        },
+        {
+          "reason": "lost",
+          "description": "The phone does not hold a file any more, as [`files.put`](#filesput) says."
+        }
+      ]
+    },
     "app.start": {
       "description": "With `package` alone, starts the app's launcher activity in a cleared task and brings it to the front. With `url`, opens the link with a `VIEW` intent of the category `BROWSABLE`, in the app of `package` when it is given, or else in the app that Android picks.",
       "peers": [

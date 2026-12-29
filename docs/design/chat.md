@@ -26,7 +26,7 @@ reply action whose `RemoteInput` takes text. The channel reads each message
 from the notification that the owner forwards when it arrives, and it
 answers through that notification's reply action. It never uses the screen.
 Sending through an app's share intent is a different path,
-[Files and shares](../plan/not-built.md#files-and-shares), and the core does not use it.
+[Files and shares](share.md), and the core does not use it.
 
 ```text
 client --HTTP--> adapter (App + core) --owner.sock--> owner --USB--> phone

@@ -16,4 +16,5 @@ CLAIMS: dict[object, Channel] = {
     for op, entry in OWNER["ops"].items()
     if "claim" in entry
 }
-RULES = Rules(PEERS, CLAIMS)
+PACKAGES = frozenset(op for op in CLAIMS if "package" in OWNER["ops"][op]["args"])
+RULES = Rules(PEERS, CLAIMS, PACKAGES)

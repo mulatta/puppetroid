@@ -123,7 +123,7 @@ final class Media {
         return hex(digest);
     }
 
-    private static String hex(MessageDigest digest) {
+    static String hex(MessageDigest digest) {
         StringBuilder hex = new StringBuilder();
         for (byte b : digest.digest()) {
             hex.append(String.format("%02x", b));

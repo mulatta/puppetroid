@@ -9,6 +9,24 @@
       "address": "localabstract:name"
     }
   },
+  "share": {
+    "component": "puppetroid.companion/.Share",
+    "extras": {
+      "id": "h1",
+      "share": {
+        "component": "puppetroid.testapp/.Shared",
+        "shortcut": "friend-7",
+        "mime": "image/png",
+        "files": [
+          {
+            "stream": "0123456789abcdef0123456789abcdef",
+            "name": "a.png",
+            "mime": "image/png"
+          }
+        ]
+      }
+    }
+  },
   "max_line": 262144,
   "heartbeat": { "period": 2, "silence": 6 },
   "call_grace": 30,
@@ -24,6 +42,14 @@
       "text": "hi"
     },
     { "type": "act", "id": "a1", "key": "0|none", "action": 0 },
+    {
+      "type": "piece",
+      "id": "f1",
+      "stream": "0123456789abcdef0123456789abcdef",
+      "data": "aGkh",
+      "last": true
+    },
+    { "type": "clear" },
     {
       "type": "read",
       "id": "q1",
@@ -47,7 +73,7 @@
       "type": "hello",
       "token": "token",
       "session": "s1",
-      "version": 11,
+      "version": 12,
       "dropped": 0
     },
     {
@@ -208,6 +234,22 @@
       "detail": "IllegalArgumentException"
     },
     { "type": "sent", "id": "t4", "outcome": "unknown" },
+    {
+      "type": "stored",
+      "id": "f2",
+      "size": 3,
+      "sha256": "c0ddd62c7717180e7ffb8a15bb9674d3ec92592e0b7ac7d1d5289836b4553be2"
+    },
+    { "type": "stored", "id": "f3", "reason": "FileNotFoundException" },
+    { "type": "shared", "id": "h1", "outcome": "executed" },
+    { "type": "shared", "id": "h2", "outcome": "failed", "reason": "locked" },
+    {
+      "type": "shared",
+      "id": "h3",
+      "outcome": "failed",
+      "reason": "rejected",
+      "detail": "ActivityNotFoundException"
+    },
     {
       "type": "calls",
       "calls": [

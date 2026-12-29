@@ -522,6 +522,20 @@ let
     };
   };
 
+  shareModule.options.share.maxBytes = mkOption {
+    type = types.ints.unsigned;
+    default = 100 * 1024 * 1024;
+    description = ''
+      The bytes of the files that an adapter puts on the phone in one lease,
+      to share them to an app. A piece beyond it is refused with `too_large`.
+      The phone keeps the files until the lease ends, and the owner keeps no
+      copy, so it bounds the phone's storage and not the owner's memory. The
+      app that gets a file may take less. It belongs to the device, so an
+      adapter that sets it in `requires` fails evaluation and parsing. See
+      [Files and shares](../design/share.md).
+    '';
+  };
+
   keepModule = {
     options.keepApps = mkOption {
       type = types.listOf (types.strMatching "[A-Za-z][A-Za-z0-9_]*(\\.[A-Za-z][A-Za-z0-9_]*)*(\\.\\*)?");
@@ -624,6 +638,7 @@ let
       dialModule
       leaseModule
       mediaModule
+      shareModule
       keepModule
       popupsModule
     ];

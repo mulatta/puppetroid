@@ -29,6 +29,7 @@ Start with [the overview](design/overview.md) and
 | [The write turn](design/write-turn.md) | How one party at a time writes a phone |
 | [The screen](design/screen.md) | The phone ops, the grants of a macro, and the uiautomator server |
 | [Media and SMS](design/messages.md) | The files of a notification's message, and the SMS ops |
+| [Files and shares](design/share.md) | How an adapter hands a file to an app, and what it has to wait for |
 | [Calls](design/calls.md) | The call ops, the audio of a call, and the dialer role |
 | [The audio link](design/audio-link.md) | The Bluetooth link that carries the audio of a call, and its bond |
 | [The companion](design/companion.md) | The app on the phone, and locking on unplug |

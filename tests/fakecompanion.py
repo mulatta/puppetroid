@@ -79,7 +79,7 @@ class Phone:
         session: str = "s1",
         token: str | None = None,
         dropped: int = 0,
-        version: int = 11,
+        version: int = 12,
         keys: dict[str, str] | None = None,
     ) -> None:
         self.send(
@@ -181,7 +181,9 @@ class FakeCompanion:
     async def open(self, device: str, token: str, start: Start) -> socket.socket:
         self.starts.append(start)
         ours, theirs = socket.socketpair()
-        reader, writer = await asyncio.open_connection(sock=theirs)
+        reader, writer = await asyncio.open_connection(
+            sock=theirs, limit=adapter.MAX_LINE
+        )
         self.writers.append(writer)
         await self.phones.put(Phone(token, reader, writer))
         return ours

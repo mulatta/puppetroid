@@ -99,6 +99,8 @@ The audit rule of an argument says what the op's record keeps of it.
 | [`call.recording`](#callrecording) | `calls` | `calls` | `none` |
 | [`lease.open`](#leaseopen) | `screen`, `cli` |  | `takes` |
 | [`lease.close`](#leaseclose) | `screen`, `cli` |  | `lease` |
+| [`files.put`](#filesput) | `screen` |  | `lease` |
+| [`share.send`](#sharesend) | `screen` | `notifications` | `lease` |
 | [`app.start`](#appstart) | `screen`, `cli` |  | `lease or seen` |
 | [`screen.read`](#screenread) | `screen`, `cli` |  | `lease or alone` |
 | [`screen.wait`](#screenwait) | `screen`, `cli` |  | `lease or alone` |
@@ -509,6 +511,61 @@ Gives back the device's write turn. The owner then restores the phone, and the n
 It takes no arguments.
 
 The result is `{}`.
+
+### `files.put`
+
+Appends a piece to a file on the phone, which [`share.send`](#sharesend) can share. The file belongs to the lease of the connection, and the phone deletes it when that lease ends for any reason. See [Files and shares](../design/share.md).
+
+- Peers: `screen`
+- Claim: none
+- Turn: `lease`
+
+| Argument | Kind | Required | Limits | Audit | Description |
+| --- | --- | --- | --- | --- | --- |
+| `file` | `string` | yes | at least 1 character | `private` | The ID of the file, which the adapter picks. The first piece with an ID starts a file, and each later one goes to its end, so an adapter that starts over takes another ID. The app does not get it. |
+| `data` | `string` | yes |  | `count` | The bytes that follow those of the piece before, at most 180000 bytes, in base64. |
+| `last` | `boolean` | no | false by default | `plain` | True on the piece that ends the file. |
+
+The result is `{}`.
+
+The owner refuses the request with an error in these cases of its own:
+
+| `reason` | When |
+| --- | --- |
+| `ended` | The file ended with its `last` piece. |
+| `too_large` | The files of the lease would be larger together than the device's `share.maxBytes`. The file stays as it was before the piece. |
+| `lost` | The phone does not hold what the adapter put, because the link broke, the phone did not answer within 30 seconds, or what it stored differs in its size or its SHA-256. The ID takes no other piece in this lease, so the adapter puts the whole file again under another ID. |
+| `not_connected` | The companion link is down, and nothing was put. |
+
+### `share.send`
+
+Shares files of the lease to one conversation of an app through Android's share, which brings the app to the front. The adapter waits until the app has read the files before it ends the lease. See [Files and shares](../design/share.md).
+
+- Peers: `screen`
+- Claim: `notifications`
+- Turn: `lease`
+
+| Argument | Kind | Required | Limits | Audit | Description |
+| --- | --- | --- | --- | --- | --- |
+| `package` | `string` | yes |  | `plain` | The app. The adapter needs the claim `notifications/<package>`, because a share acts in a conversation as a reply does. |
+| `shortcut` | `string` | yes | at least 1 character | `private` | The `shortcut_id` of a notification of that app, which names the conversation. |
+| `files` | `array` | yes |  | `count` | At least one `{"file", "name", "mime"}`: a file that this lease put whole, the name that the app reads, and its type, such as `image/png`, without a wildcard. |
+
+The result is a JSON object of these fields:
+
+| Field | Kind | Always | Limits | Description |
+| --- | --- | --- | --- | --- |
+| `outcome` | `string` | yes | one of `executed`, `failed`, `unknown` | `executed` when Android took the share. It does not say that the app read the files or sent them. `unknown` when the companion did not say within 10 seconds whether it started the share, or the link broke. The caller does not repeat such a share, or a person may get the files twice. |
+| `reason` | `string` | no |  | With a `failed` outcome, why Android started no share: `no_handler`, `unknown_shortcut`, `locked`, `asleep`, `lost`, `rejected` or `error`. See [Files and shares](../design/share.md#outcomes). |
+| `detail` | `string` | no |  | With the reason `rejected`, the class of the exception that Android raised. With `error`, what the phone's shell said. |
+
+The owner refuses the request with an error in these cases of its own:
+
+| `reason` | When |
+| --- | --- |
+| `unknown_file` | The lease put no file of such an ID. A file of another lease counts as none. |
+| `incomplete` | A file has no `last` piece yet. |
+| `lost` | The phone does not hold a file any more, as [`files.put`](#filesput) says. |
 
 ### `app.start`
 

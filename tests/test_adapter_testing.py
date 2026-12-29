@@ -59,6 +59,7 @@ text = ["note"]
 EMPTY = Screen(APP, View("note", clickable=True), View("save", "Save"))
 GONE = {"selector": {"text": "비밀 설정"}, "timeout": 0}
 UNLIKE = {"screen.info": ("width", "height", "rotation"), "input.text": ("screen",)}
+NOT_FAKED = {"files.put", "share.send"}
 SAVED = Screen(APP, View("list", children=(View(text="milk"),)))
 
 
@@ -125,8 +126,9 @@ class Parity(Beside):
         said = {
             op: [await self.compare(adapters, op, args) for args in rows]
             for op, rows in (*ALLOWED.items(), *REFUSED.items())
+            if op not in NOT_FAKED
         }
-        self.assertEqual(set(said), set(ALLOWED))
+        self.assertEqual(set(said), set(ALLOWED) - NOT_FAKED)
 
     async def compare(self, adapters: list[Adapter], op: str, args: Any) -> Any:
         with self.subTest(op=op, args=args):

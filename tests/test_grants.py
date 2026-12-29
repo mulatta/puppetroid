@@ -39,12 +39,23 @@ OTHER = "org.example.settings"
 SEND, FIELD, LIST = (f"{PACKAGE}:id/{name}" for name in ("send", "field", "list"))
 GRANT = Grant(PACKAGE, frozenset({SEND}), frozenset({FIELD}))
 WATCH = Grant(PACKAGE)
-MACROS = access.Adapter("macros", screen=Grants({"send": GRANT, "watch": WATCH}))
+CLAIM = f"notifications/{PACKAGE}"
+MACROS = access.Adapter(
+    "macros",
+    claims=frozenset({CLAIM}),
+    screen=Grants({"send": GRANT, "watch": WATCH}),
+)
+SHARE = {
+    "shortcut": "friend-7",
+    "files": [{"file": "a.png", "name": "a.png", "mime": "image/png"}],
+}
 SCREEN_OPS = {op for op, entry in OWNER["ops"].items() if "screen" in entry["peers"]}
 AFTER = {"then": "read", "rest": 0}
 IN_LIST = {"within": {"res_id": LIST, "index": 1}}
 FOREIGN = {"text": "우유", "package": OTHER}
 ALLOWED: dict[str, list[dict[str, Any]]] = {
+    "files.put": [{"file": "a.png", "data": "aGk=", "last": True}],
+    "share.send": [{"package": PACKAGE} | SHARE],
     "app.start": [{"package": PACKAGE}, {"package": PACKAGE, "url": None} | AFTER],
     "screen.read": [
         {},
@@ -84,6 +95,8 @@ ALLOWED: dict[str, list[dict[str, Any]]] = {
 }
 BY_POINTS = {"from": {"x": 1, "y": 2}, "to": {"x": 3, "y": 4}, "ms": 50}
 REFUSED: dict[str, list[dict[str, Any]]] = {
+    "files.put": [{"file": "a.png", "data": "aGk=", "path": "/sdcard"}],
+    "share.send": [SHARE, {"package": OTHER} | SHARE, {"package": [PACKAGE]} | SHARE],
     "app.start": [
         {},
         {"package": OTHER},
@@ -229,7 +242,7 @@ class Decide(unittest.TestCase):
 
     def test_each_row_is_allowed_or_refused(self):
         for table, answer in (
-            (ALLOWED, lambda op: Allowed()),
+            (ALLOWED, lambda op: Allowed(RULES.claims.get(op) and CLAIM)),
             (REFUSED, lambda op: Refused(UNGRANTED.format(op))),
         ):
             for op, rows in table.items():
@@ -238,6 +251,13 @@ class Decide(unittest.TestCase):
                         self.assertEqual(
                             decide(RULES, MACROS, op, args, state()), answer(op)
                         )
+
+    def test_a_grant_shares_to_its_app_only_with_the_claim_of_the_app(self):
+        unclaimed = access.Adapter("macros", screen=MACROS.screen)
+        self.assertEqual(
+            decide(RULES, unclaimed, "share.send", ALLOWED["share.send"][0], state()),
+            Refused(f"adapter 'macros' holds no claim {CLAIM}", CLAIM),
+        )
 
     def test_a_malformed_selector_is_refused_with_what_is_wrong(self):
         for op, args, error in MALFORMED:
@@ -475,8 +495,8 @@ class Requests(Granted):
 
     async def test_an_allowed_op_runs_in_the_app_in_front(self):
         adapter = await self.macro()
-        for op, rows in ALLOWED.items():
-            for args in rows:
+        for op in ALLOWED.keys() - {"files.put", "share.send"}:
+            for args in ALLOWED[op]:
                 if "index" in str(args):
                     continue
                 with self.subTest(op=op, args=args):

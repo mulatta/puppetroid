@@ -102,8 +102,8 @@ the rules exists.
 
 Any number of adapters may read a channel, but only the adapter that holds
 its claim, in [`claims`](adapters.md#adapter-options), may act on it. The ops that act
-carry `claim` in the file: `notifications.reply` and `notifications.act`
-need `notifications/<package>`, `sms.send` needs `sms`, and `call.answer`,
+carry `claim` in the file: `notifications.reply`, `notifications.act` and
+`share.send` need `notifications/<package>`, `sms.send` needs `sms`, and `call.answer`,
 `call.dial`, `call.end`, `call.audio` and `call.recording` need `calls`. After the check of the peers, the
 gate refuses such an op to an adapter that lacks the claim, with
 `adapter '<name>' holds no claim <key>`, and nothing reaches the phone. It
@@ -117,7 +117,8 @@ writes, so several adapters may share it. A claim changes nothing on the phone,
 and its rule is the opposite of the merge of `requires`, so it is an option of
 its own.
 
-For a notification the package is the one that the companion posted with
+For `share.send` the package is the one that the request names. For a
+notification it is the one that the companion posted with
 the request's `key` in its `session`. The owner keeps that package for the
 500 keys that the companion posted last, for the session of the link that is
 up, also after the notification was removed. The companion states the keys that
@@ -158,6 +159,7 @@ joins.
 | `notifications.reply` | Runs the reply action of one notification with a text. It needs no lease, because it does not touch the screen |
 | `notifications.act` | Runs an action of one notification that takes no text, such as marking a chat as read. It needs no lease, and takes [the write turn](write-turn.md#the-write-turn), because an action may open an app. See [An action in the write turn](screen.md#an-action-in-the-write-turn) |
 | `notifications.media` | Returns the bytes of a file that a message of one notification carries, a piece at a time. See [Media of a message](messages.md#media-of-a-message) |
+| `files.put`, `share.send` | Puts a file on the phone and shares it to one conversation of an app, inside a lease. See [Files and shares](share.md) |
 | `sms.read`, `sms.media`, `sms.subscribe`, `sms.send` | Reads the phone's SMS store, reads a part of an MMS a piece at a time, follows the store's new rows, and sends an SMS. They need no lease. See [SMS ops](messages.md#sms-ops) |
 | `call.subscribe`, `call.answer`, `call.dial`, `call.end`, `call.audio` | Follows the phone's calls, answers one, places one, ends or declines one, and carries the audio of one. They need no lease. See [Call ops](calls.md#call-ops) |
 | `call.recording` | Writes the hashes of a recording that the adapter keeps of a call into the audit. It reaches no phone. See [Recordings of a call](calls.md#recordings-of-a-call) |
@@ -218,7 +220,7 @@ A messenger was seen to need four of these fields:
 | --- | --- | --- |
 | `extras` in each entry of `messages` | The entry's own extras, under the same rule as the notification's | An app that lists every unread message in one notification puts each message's ID there. Without it an adapter cannot tell a repeated message from a new one |
 | `sender_key` in each entry of `messages` | The key of the sender's `Person`, or null | A display name can change, so it cannot carry a permission |
-| `shortcut_id` | The ID of the notification's conversation shortcut, or null | [A share](../plan/not-built.md#files-and-shares) names its conversation by this ID |
+| `shortcut_id` | The ID of the notification's conversation shortcut, or null | [A share](share.md) names its conversation by this ID |
 | `truncated` | The number of entries that the companion removed from the front of `messages` to keep the line under its limit | Otherwise the oldest entries go without a trace |
 
 `shortcut_id` and `shortcut_label` come from the conversation shortcut that

@@ -41,6 +41,8 @@ newline. A peer closes the link on a longer line:
 | Phone to host | `part` | `id`, and `size`, the bytes of the whole part, or `reason` and maybe `detail`. With `size` it names the stream whose name is `id`. See [SMS ops](messages.md#sms-ops) |
 | Phone to host | `row` | `table`, `id`: the newest row of a table of the SMS store, when it is newer than the last that the companion sent on this link, or when an MMS that a read left out can be read |
 | Phone to host | `sent` | `id`, `outcome`, and when it failed `reason` and maybe `detail` |
+| Phone to host | `stored` | `id`, and `size` and `sha256`, those of the file that the companion holds, or `reason`, the class of the exception |
+| Phone to host | `shared` | `id`, the one that the owner gave to the screen `.Share`, `outcome`, and when it failed `reason` and maybe `detail`. See [A share](share.md#a-share) |
 | Phone to host | `call` | `call`, `state` (`ringing`, `dialing`, `active`, `held`, or `ended`), `number` or null, `dialed`, `app`, `request` on the first call that goes out after a `dial`, on `held` `explained`, and on `ended` `cause` (`host`, `remote`, `link`, or `other`) and `ms`, the time since the call became active or null. See [What the companion reports](calls.md#what-the-companion-reports) |
 | Phone to host | `calls` | `calls`: each call that is on, with the fields of a `call` line and `answered`, which is true when the companion took an `answer` for it. Sent once on each link, after the ends that no owner has read yet |
 | Phone to host | `pong` | None. The answer to each `ping` |
@@ -54,7 +56,8 @@ newline. A peer closes the link on a longer line:
 | Host to phone | `answer`, `end` | `id`, `call`. The companion answers each with one `result` |
 | Host to phone | `dial` | `id`, `number`, `request`. The companion answers with one `result`, which says only whether Android took the request. See [Dialing](calls.md#dialing) |
 | Host to phone | `ping` | None. The first when the owner has read `calls`, then one every 2 seconds. The companion's link is up from the first one on |
-| Host to phone | `piece`, `share` | See [Files and shares](../plan/not-built.md#files-and-shares). Not built yet |
+| Host to phone | `piece` | `stream`, `data`, `last`, and on the last one `id`: bytes of a file that an adapter put. The companion answers the last one with one `stored`. See [Files and shares](share.md) |
+| Host to phone | `clear` | None. The companion deletes every file that this link brought |
 
 - The companion sends every extra whose value is a number, a boolean, or a short
   string. An adapter can then follow a format change of its app without a new
@@ -111,7 +114,13 @@ short for a file:
   close the link.
 - Streams that no message named when the link ends are thrown away.
 
-`files.put` will send the same pieces from the host to the phone.
+A file that an adapter puts crosses the link the other way, as pieces of the same
+size. Only the last one has an answer, `stored`, which carries the size and the
+hash, so the owner's `piece` has no `sha256`. The owner sends the next piece when
+the socket took most of the one before, so other lines wait for what the socket and
+adb hold and not for the file. On the Android 14 emulator a file of 95 MiB took
+about 10 seconds this way, and 15 to 19 with an answer for each piece. `adb push`
+took 1. No real phone was measured.
 
 A notification moves from the phone to the host at these times:
 
@@ -147,7 +156,7 @@ the device's apps declares `notifications`, or the device declares `sms` or
    for adb and removes the reverse then. The connection that adbd already
    passed on stays open, so while the link is up no socket of that name exists
    on the phone.
-4. The first line must be `hello` with that token and `version` 10 within
+4. The first line must be `hello` with that token and `version` 12 within
    another 15 seconds. The token is good for that one connection. A companion
    of another version fails here, and the owner logs the version. Where the
    owner holds the APK, the next reconcile run installs the companion that

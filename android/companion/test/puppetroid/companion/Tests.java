@@ -7,8 +7,12 @@ import android.telecom.Call;
 import android.telecom.PhoneAccountHandle;
 import android.telecom.Telecom;
 import android.telephony.TelephonyManager;
+import java.io.ByteArrayInputStream;
+import java.io.IOException;
+import java.io.InputStream;
 import java.net.URL;
 import java.net.URLClassLoader;
+import java.nio.charset.StandardCharsets;
 import java.util.ArrayList;
 import java.util.Arrays;
 import java.util.LinkedHashMap;
@@ -752,12 +756,46 @@ public final class Tests {
             check(last().opt("request") == null);
         });
 
+        test("lines come whole however the bytes are cut", () -> {
+            for (int read : new int[] {1, 2, 7, 100000}) {
+                LineReader lines = lines("하나\n\n" + "x".repeat(70000) + "\nhalf", 70000, read);
+                same("하나", lines.next());
+                same("", lines.next());
+                same("x".repeat(70000), lines.next());
+                check(lines.next() == null);
+            }
+        });
+
+        test("a line beyond the limit ends the link", () -> {
+            for (int read : new int[] {1, 100000}) {
+                LineReader lines = lines("abc\nabcd\n", 3, read);
+                same("abc", lines.next());
+                try {
+                    lines.next();
+                } catch (IOException e) {
+                    continue;
+                }
+                throw new AssertionError();
+            }
+        });
+
         test("a companion that is no dialer goes on and dials nothing", () -> {
             Telecom.isDialer = false;
             link();
             Handler.pass(60000);
             same("no permission", dial(REQUEST));
         });
+    }
+
+    private static LineReader lines(String sent, int longest, int read) {
+        byte[] bytes = sent.getBytes(StandardCharsets.UTF_8);
+        InputStream in = new ByteArrayInputStream(bytes) {
+            @Override
+            public synchronized int read(byte[] into, int at, int length) {
+                return super.read(into, at, Math.min(length, read));
+            }
+        };
+        return new LineReader(in, longest);
     }
 
     private static List<Object> relisted() throws JSONException {

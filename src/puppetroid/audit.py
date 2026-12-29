@@ -82,7 +82,7 @@ COMMANDS: dict[tuple[str, ...], Rules] = {
     ("cmd", "wifi", "remove-suggestion"): (PRIVATE,),
     ("am", "broadcast"): {"token": PRIVATE, "address": PRIVATE},
     ("am", "start-foreground-service"): {"token": PRIVATE, "address": PRIVATE},
-    ("am", "start"): {"-d": PRIVATE},
+    ("am", "start"): {"-d": PRIVATE, "share": PRIVATE},
     ("cmd", "package", "resolve-activity"): {"-d": PRIVATE},
 }
 
@@ -468,7 +468,7 @@ class Audit:
                 case Arg.SELECTOR:
                     kept[name] = self._selector(value)
                 case Arg.COUNT:
-                    kept[name] = len(value) if isinstance(value, list) else None
+                    kept[name] = len(value) if isinstance(value, list | str) else None
                 case Arg.DIGEST:
                     whole = isinstance(value, str) and SHA256.fullmatch(value)
                     kept[name] = value if whole else self.hash(value)
