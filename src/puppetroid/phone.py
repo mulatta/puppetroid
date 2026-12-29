@@ -3,7 +3,7 @@ import re
 import time
 import xml.etree.ElementTree as ET
 from collections.abc import Callable, Sequence
-from dataclasses import asdict, dataclass
+from dataclasses import asdict, dataclass, replace
 from enum import IntEnum
 from typing import Any, NamedTuple
 
@@ -14,7 +14,7 @@ from .adapter.nodes import (
     Node,
     find,
     forest,
-    of_app,
+    of_apps,
     pick,
     pick_enabled,
     readable,
@@ -124,15 +124,18 @@ class OutsideGrant(Exception):
 
 
 class Confined:
-    def __init__(self, call: Call, app: str, front: bool):
-        self.app = app
+    def __init__(self, call: Call, apps: Callable[[], frozenset[str]], front: bool):
         self._call = call
+        self._apps = apps
         self._front = front
+        self._app: str | None = None
+        if not front and len(listed := apps()) == 1:
+            [self._app] = listed
 
     def __call__(self, method: str, params: list[Any], timeout: float) -> Any:
         if method == "deviceInfo":
             return self._look()
-        if self._front:
+        if self._front and method != "dumpWindowHierarchy":
             try:
                 self._look()
             except Unanswered as e:
@@ -146,11 +149,27 @@ class Confined:
             timeout,
         )
 
+    def admit(self, app: object) -> str:
+        if not isinstance(app, str) or app not in self._apps():
+            raise OutsideGrant
+        return app
+
+    def shown(self, screen: list[Node]) -> list[Node]:
+        if self._front:
+            self._app = self.admit(screen[0].package if screen else None)
+        return of_apps(screen, self._apps())
+
+    def bound(self, selector: Selector) -> Selector:
+        return tuple(
+            replace(step, package=self.admit(step.package or self._app))
+            for step in selector
+        )
+
     def _look(self) -> Any:
-        match info := self._ask("deviceInfo", [], CALL_TIMEOUT):
-            case {"currentPackageName": front} if front == self.app:
-                return info
-        raise OutsideGrant
+        info = self._ask("deviceInfo", [], CALL_TIMEOUT)
+        front = info.get("currentPackageName") if isinstance(info, dict) else None
+        self._app = self.admit(front)
+        return info
 
     def _ask(self, method: str, params: list[Any], timeout: float) -> Any:
         try:
@@ -164,7 +183,7 @@ class Confined:
         return {
             **selector,
             "mask": selector["mask"] | PACKAGE.mask,
-            PACKAGE.server: self.app,
+            PACKAGE.server: self.admit(selector.get(PACKAGE.server, self._app)),
             "childOrSiblingSelector": inner,
         }
 
@@ -214,9 +233,12 @@ def read_screen(call: Call) -> list[Node]:
     screen = parse_screen(
         call("dumpWindowHierarchy", [False, MAX_DEPTH, True], CALL_TIMEOUT)
     )
-    if isinstance(call, Confined):
-        return of_app(screen, call.app)
-    return screen
+    return call.shown(screen) if isinstance(call, Confined) else screen
+
+
+def _matching(call: Call, selector: Selector) -> tuple[list[Node], Selector]:
+    screen = read_screen(call)
+    return screen, call.bound(selector) if isinstance(call, Confined) else selector
 
 
 def _wanted(step: Step) -> list[tuple[Attribute, str]]:
@@ -281,7 +303,7 @@ def _bounds(call: Call, selector: Selector) -> Bounds | Failed:
             }
         ]:
             return left, top, right, bottom
-    node = pick_enabled(read_screen(call), selector)
+    node = pick_enabled(*_matching(call, selector))
     return node if isinstance(node, Failed) else node.bounds
 
 
@@ -445,7 +467,9 @@ def _started(phone: Adb, *intent: str) -> Outcome:
 
 
 def read(call: Call, within: Selector | None, every: bool) -> list[Node]:
-    return readable(read_screen(call), within, every)
+    if within is None:
+        return readable(read_screen(call), None, every)
+    return readable(*_matching(call, within), every)
 
 
 def window(call: Call) -> Window:
@@ -480,8 +504,10 @@ def wait(call: Call, selector: Selector, until: Until, timeout: float) -> Waited
         time.sleep(min(POLL, left))
     if until is Until.ABSENT:
         return Waited(met, None)
-    screen = read_screen(call) if met else []
-    nodes = forest(screen, find(screen, selector))
+    if not met:
+        return Waited(False, [])
+    screen, named = _matching(call, selector)
+    nodes = forest(screen, find(screen, named))
     return Waited(bool(nodes), nodes)
 
 
@@ -545,7 +571,7 @@ def set_text(call: Call, selector: Selector, text: str) -> Outcome:
 def scroll(
     call: Call, container: Selector, target: Selector, axis: Axis
 ) -> Scrolled | Failed | Unknown:
-    node = pick(read_screen(call), container)
+    node = pick(*_matching(call, container))
     if isinstance(node, Failed):
         return node
     match _write(

@@ -20,7 +20,7 @@ from .nodes import (
     find,
     forest,
     node_json,
-    of_app,
+    of_apps,
     pick,
     pick_enabled,
     readable,
@@ -447,7 +447,7 @@ class FakeOwner:
         }
 
     def _nodes(self, app: str) -> list[Node]:
-        return of_app(self.shown.nodes, app)
+        return of_apps(self.shown.nodes, {app})
 
     async def _wait(self, lease: _Lease, args: Message) -> Message:
         until, wanted, timeout = awaited(args, lambda: lease.timeout)

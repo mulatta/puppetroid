@@ -174,7 +174,8 @@ def _point(value: object, name: str) -> Point:
 def _reach(server: Uiautomator, macro: Macro | None, front: bool) -> Call:
     if macro is None:
         return server.call
-    return Confined(server.call, macro.grant.app, front)
+    apps = frozenset({macro.grant.app})
+    return Confined(server.call, lambda: apps, front)
 
 
 def _look(rest: int, macro: Macro | None, server: Uiautomator) -> Message:

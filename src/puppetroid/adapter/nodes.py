@@ -1,4 +1,4 @@
-from collections.abc import Sequence
+from collections.abc import Container, Sequence
 from dataclasses import dataclass, replace
 from enum import StrEnum
 from typing import Any
@@ -83,8 +83,8 @@ def forest(screen: Sequence[Node], picked: Sequence[Node]) -> list[Node]:
     return [replace(node, parent=nearest(node)) for node in picked]
 
 
-def of_app(screen: Sequence[Node], app: str) -> list[Node]:
-    return forest(screen, [node for node in screen if node.package == app])
+def of_apps(screen: Sequence[Node], apps: Container[str]) -> list[Node]:
+    return forest(screen, [node for node in screen if node.package in apps])
 
 
 def readable(
