@@ -7,6 +7,15 @@
   devshell,
   formatting,
 }:
+let
+  adapterLibrary = packages.puppetroid-adapter.overridePythonAttrs (old: {
+    src = old.passthru.librarySrc;
+    pythonImportsCheck = [
+      "puppetroid.adapter"
+      "puppetroid.adapter.testing"
+    ];
+  });
+in
 {
   inherit formatting;
   inherit (packages)
@@ -118,26 +127,31 @@
 // lib.optionalAttrs (pkgs.stdenv.hostPlatform.system == "x86_64-linux") {
   audio-bond = androidPkgs.callPackage ./vm/audio-bond.nix {
     module = nixosModules.default;
-    inherit (packages) companion-test puppetroid-adapter;
+    inherit (packages) companion-test;
+    puppetroid-adapter = adapterLibrary;
   };
   audio-link = pkgs.callPackage ./vm/audio-link.nix {
     module = nixosModules.default;
-    inherit (packages) puppetroid puppetroid-adapter;
+    inherit (packages) puppetroid;
+    puppetroid-adapter = adapterLibrary;
     part = "calls";
   };
   audio-link-classic-bus = pkgs.callPackage ./vm/audio-link.nix {
     module = nixosModules.default;
-    inherit (packages) puppetroid puppetroid-adapter;
+    inherit (packages) puppetroid;
+    puppetroid-adapter = adapterLibrary;
     part = "classic";
   };
   audio-link-faults = pkgs.callPackage ./vm/audio-link.nix {
     module = nixosModules.default;
-    inherit (packages) puppetroid puppetroid-adapter;
+    inherit (packages) puppetroid;
+    puppetroid-adapter = adapterLibrary;
     part = "faults";
   };
   audio-link-waits = pkgs.callPackage ./vm/audio-link.nix {
     module = nixosModules.default;
-    inherit (packages) puppetroid puppetroid-adapter;
+    inherit (packages) puppetroid;
+    puppetroid-adapter = adapterLibrary;
     part = "waits";
   };
   serve = androidPkgs.callPackage ./vm/serve.nix {
@@ -149,7 +163,8 @@
   };
   notifications = androidPkgs.callPackage ./vm/notifications.nix {
     module = nixosModules.default;
-    inherit (packages) companion-test puppetroid-adapter;
+    inherit (packages) companion-test;
+    puppetroid-adapter = adapterLibrary;
   };
   sms = androidPkgs.callPackage ./vm/sms.nix {
     module = nixosModules.default;
@@ -163,11 +178,13 @@
   calls = androidPkgs.callPackage ./vm/calls.nix {
     module = nixosModules.default;
     callsModule = nixosModules.calls;
-    inherit (packages) companion-test puppetroid-adapter;
+    inherit (packages) companion-test;
+    puppetroid-adapter = adapterLibrary;
   };
   lock = androidPkgs.callPackage ./vm/lock.nix {
     module = nixosModules.default;
-    inherit (packages) companion-test puppetroid-adapter;
+    inherit (packages) companion-test;
+    puppetroid-adapter = adapterLibrary;
   };
   uiautomator = androidPkgs.callPackage ./vm/uiautomator.nix {
     inherit (packages) companion-test uiautomator;
@@ -190,14 +207,17 @@
   };
   mcp = androidPkgs.callPackage ./vm/mcp.nix {
     module = nixosModules.default;
-    inherit (packages) companion-test puppetroid-adapter;
+    inherit (packages) companion-test;
+    puppetroid-adapter = adapterLibrary;
   };
   share = androidPkgs.callPackage ./vm/share.nix {
     module = nixosModules.default;
-    inherit (packages) companion-test puppetroid-adapter;
+    inherit (packages) companion-test;
+    puppetroid-adapter = adapterLibrary;
   };
   lease = androidPkgs.callPackage ./vm/lease.nix {
     module = nixosModules.default;
-    inherit (packages) companion-test puppetroid puppetroid-adapter;
+    inherit (packages) companion-test puppetroid;
+    puppetroid-adapter = adapterLibrary;
   };
 }

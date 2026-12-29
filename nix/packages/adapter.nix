@@ -21,18 +21,25 @@ let
     tool.setuptools.package-data.puppetroid = [ "owner.json" ];
   };
 
-  runtime = lib.fileset.unions [
+  library = lib.fileset.unions [
     ../../LICENSE
     ../../contract/public/owner.json
     ../../src/puppetroid/__init__.py
     (lib.fileset.difference ../../src/puppetroid/adapter (
       lib.fileset.unions [
         ../../src/puppetroid/adapter/call_service
-        ../../src/puppetroid/adapter/kakaotalk/README.md
+        ../../src/puppetroid/adapter/chat
+        ../../src/puppetroid/adapter/kakaotalk
       ]
     ))
     ../../src/puppetroid/contract.py
     ../../src/puppetroid/owner.json
+  ];
+
+  runtime = lib.fileset.unions [
+    library
+    ../../src/puppetroid/adapter/chat
+    (lib.fileset.difference ../../src/puppetroid/adapter/kakaotalk ../../src/puppetroid/adapter/kakaotalk/README.md)
   ];
 in
 python3Packages.buildPythonPackage {
@@ -43,6 +50,11 @@ python3Packages.buildPythonPackage {
   src = lib.fileset.toSource {
     root = ../../.;
     fileset = runtime;
+  };
+
+  passthru.librarySrc = lib.fileset.toSource {
+    root = ../../.;
+    fileset = library;
   };
 
   passthru.checkSrc = lib.fileset.toSource {
