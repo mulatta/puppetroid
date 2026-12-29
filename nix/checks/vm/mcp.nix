@@ -502,8 +502,10 @@ testers.runNixOSTest {
         assert in_front() == (settings, texts), (texts, in_front())
         made = calls("adapter:limited")[before:]
         assert [r["result"] for r in made] == ["failed: outside_grant"] * len(behind), made
+        assert [r.get("app") for r in made] == [settings] * len(behind), made
+        assert settings not in json.dumps(behind, ensure_ascii=False), behind
         told = json.dumps([behind, made], ensure_ascii=False)
-        assert settings not in told and not [text for text in texts if len(text) > 3 and text in told], (texts, told)
+        assert not [text for text in texts if len(text) > 3 and text in told], (texts, told)
 
         _, away, back = limited(
             ["nodes", {}],
@@ -513,6 +515,15 @@ testers.runNixOSTest {
         assert not away["isError"] and unnamed(away).startswith(f"done. Screen NAME after it: {hidden}"), away
         assert not back["isError"] and 'button "보내기" [' in back["text"], back
         print(f"settings: {len(texts)} texts on the screen, none told")
+
+    with subtest("an operator reads what the agent saw and typed, and the journal holds none of it"):
+        kept = [json.loads(line) for line in ledger(machine)]
+        typed = next(r for r in kept if r.get("op") == "input.text" and r["peer"] == "adapter:agent" and r["result"] == "done" and r["args"].get("text_len") == len(korean))
+        assert typed["app"] == "${testPackage}", typed
+        content = json.loads(machine.succeed(f"puppetroid audit show {typed['id']}"))["content"]
+        assert content["args"]["text"] == korean, content
+        assert korean in [node.get("text") for node in content["read"]["nodes"]], content
+        assert machine.succeed("stat -c %a:%U /var/lib/puppetroid/audit/content-*").split() == ["600:puppetroid"] * len(machine.succeed("ls /var/lib/puppetroid/audit/content-*").split())
 
     with subtest("the audit holds one record per tool call that reached the owner, and its chain verifies"):
         def reached(answer):

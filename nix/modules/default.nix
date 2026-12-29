@@ -179,6 +179,7 @@ let
       }
     ) cfg.adapters;
     inherit (cfg) operators;
+    audit = { inherit (cfg.audit) contentDays; };
   };
 in
 {
@@ -289,6 +290,15 @@ in
         that start.
       '';
     };
+    audit.contentDays = mkOption {
+      type = types.ints.between 1 3650;
+      default = 30;
+      description = ''
+        For how many days the owner keeps
+        [what an adapter with the screen read, touched and typed](../design/audit.md#the-content-of-a-screen-op).
+        The records themselves stay for as long as the audit keeps its months.
+      '';
+    };
     operators = mkOption {
       type = types.listOf types.str;
       default = [ ];
@@ -308,7 +318,8 @@ in
         `puppetroid run` reads and drives the screen with a script;
         `puppetroid access` prints the rights of the adapters;
         `puppetroid audit verify` and `audit find` check and search the
-        audit. `puppetroid <name>`, or `puppetroid-<name>`, runs the CLI
+        audit, and `audit show` prints what an adapter with the screen read,
+        touched and typed. `puppetroid <name>`, or `puppetroid-<name>`, runs the CLI
         of such an adapter as the adapter's user, and the adapter's relay logs
         each command. An adapter's user is no operator, or evaluation fails.
       '';
