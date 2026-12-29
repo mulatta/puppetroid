@@ -1,10 +1,9 @@
 import asyncio
 import logging
-import math
 import sqlite3
 import time
 from collections.abc import Callable, Sequence
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 
 from puppetroid.adapter import Refused
 from puppetroid.adapter.chat.channel import (
@@ -268,6 +267,7 @@ def remove_ended(store: Store, bodies: Files) -> None:
 @dataclass(slots=True)
 class Turn:
     file: int | None = None
+    ready_at: dict[int, float] = field(default_factory=dict)
 
 
 class Sender:
@@ -347,7 +347,6 @@ class FileSender:
         self._retry_s = retry_s
         self._turn = turn
         self._sends_per_minute = sends_per_minute
-        self._tried_at: dict[int, float] = {}
 
     async def send_next(self, clock: Callable[[], int]) -> Item | None:
         now_ms = clock()
@@ -366,18 +365,20 @@ class FileSender:
             raise
         finally:
             self._turn.file = None
-            self._tried_at[row["id"]] = time.monotonic()
+            self._turn.ready_at[row["id"]] = time.monotonic() + self._retry_s
             if carrying.done() and not carrying.cancelled():
                 self._end(row["id"], claim, _outcome(carrying, claim.made))
         return self._found(row["id"], clock())
 
     def _next(self, now_ms: int) -> sqlite3.Row | None:
         waiting = {row["id"] for row in _leaving(self._store.db, "file", now_ms, None)}
-        self._tried_at = {id: at for id, at in self._tried_at.items() if id in waiting}
-        ready = time.monotonic() - self._retry_s
-        due = [id for id in waiting if self._tried_at.get(id, -math.inf) <= ready]
+        now = time.monotonic()
+        ready_at = {id: self._turn.ready_at.get(id, now) for id in waiting}
+        self._turn.ready_at = ready_at
         self._turn.file = min(
-            due, key=lambda id: (self._tried_at.get(id, -math.inf), id), default=None
+            (id for id, at in ready_at.items() if at <= now),
+            key=lambda id: (ready_at[id], id),
+            default=None,
         )
         if self._turn.file is None:
             return None

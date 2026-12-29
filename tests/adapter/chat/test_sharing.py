@@ -223,6 +223,19 @@ class Beside(SharingCase):
         await self.ended(self.file("key-2"), EXECUTED)
         self.assertEqual(len(self.owner.shares), 2)
 
+    async def test_file_that_breaks_each_link_lets_one_of_another_chat_pass(self):
+        def break_link(data, last):
+            if data == b"breaks":
+                self.owner.hang_up()
+
+        self.owner.on_put = break_link
+        self.serve(retry_s=0.05)
+        await self.live()
+        await self.live(2, 3002, "2003")
+        breaks = self.file("key-1", data=b"breaks")
+        await self.ended(self.file("key-2", "2003"), EXECUTED)
+        self.assertEqual(self.shown(breaks)[0], State.QUEUED)
+
     async def test_service_ends_with_the_error_that_ended_the_sender_of_files(self):
         error = sqlite3.OperationalError("invented failure of the store")
         with (

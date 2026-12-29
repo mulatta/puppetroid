@@ -5,7 +5,7 @@ import logging
 import threading
 from collections import Counter
 from collections.abc import AsyncGenerator, Callable
-from dataclasses import dataclass, replace
+from dataclasses import dataclass, field, replace
 from pathlib import Path
 
 from puppetroid.adapter.chat.channel import (
@@ -89,6 +89,7 @@ class Service:
     limits: Limits
     sends_per_minute: int | None = None
     lifetime_ms: int = LIFETIME_S * 1000
+    turn: Turn = field(default_factory=Turn)
 
     async def run(self) -> None:
         store = Store(self.database, self.adapter.schema)
@@ -257,7 +258,6 @@ class Service:
 
     def _start(self, channel: Channel, lost: threading.Event) -> Sending:
         task = asyncio.current_task()
-        turn = Turn()
         texts = asyncio.get_running_loop().run_in_executor(
             None,
             send_until_lost,
@@ -270,16 +270,16 @@ class Service:
             self.link.retry_s,
             self.sends_per_minute,
             self.lifetime_ms,
-            turn,
+            self.turn,
         )
         texts.add_done_callback(_cancel_on_failure(task))
         if not isinstance(channel, FileChannel):
             return Sending(lost, texts, None)
-        files = asyncio.create_task(self._send_files(channel, turn))
+        files = asyncio.create_task(self._send_files(channel))
         files.add_done_callback(_cancel_on_failure(task))
         return Sending(lost, texts, files)
 
-    async def _send_files(self, channel: FileChannel, turn: Turn) -> None:
+    async def _send_files(self, channel: FileChannel) -> None:
         def changed(item: Item) -> None:
             self.feed.publish(item.seq)
             self.wake.set()
@@ -291,7 +291,7 @@ class Service:
                 self.bodies,
                 changed,
                 self.link.retry_s,
-                turn,
+                self.turn,
                 self.sends_per_minute,
             )
             while True:

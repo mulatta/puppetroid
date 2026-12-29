@@ -252,6 +252,22 @@ class Waiting(FilesCase):
         tried = [(await sender.send_next(lambda: 0)).id for _ in range(4)]
         self.assertEqual(tried, [first.id, second.id] * 2)
 
+    async def test_file_that_failed_goes_before_one_that_came_after_its_wait(self):
+        sender = self.sender()
+        self.phone.before = Retry("lost")
+        first = self.file()
+        await sender.send_next(lambda: 0)
+        self.file("key-2", "2003")
+        self.assertEqual((await sender.send_next(lambda: 0)).id, first.id)
+
+    async def test_file_that_failed_keeps_its_wait_over_a_new_link(self):
+        self.phone.before = Retry("lost")
+        self.file()
+        second = self.file("key-2", "2003")
+        await self.sender(retry_s=60).send_next(lambda: 0)
+        sent = await self.sender(retry_s=60).send_next(lambda: 0)
+        self.assertEqual(sent.id, second.id)
+
 
 class Limited(FilesCase):
     def setUp(self):

@@ -633,8 +633,9 @@ higher ID can leave before a lower one. When every item can leave and all
 expire at the same moment, the last items of a backlog that is larger than
 the limit lets through fail as `expired`.
 A file that did not reach its chat waits before its next try, and files of other
-chats go meanwhile. Among the files that may go again, the one that waited longest
-goes first.
+chats go meanwhile. The file that could go for the longest time goes first: a new one
+since it came, and one that failed since the end of its wait. A new link to the owner
+does not change that.
 With a limit of sends, a file counts toward it only at its claim, which comes after
 the upload. So a text with a higher ID than the file whose turn it is leaves one
 send of the limit to it, also while the limit is used up, as long as that file is
