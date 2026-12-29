@@ -13,7 +13,7 @@ This page is generated from [`contract/public/mcp.json`](../../contract/public/m
 
 `server/discover` and `initialize` both carry this text for the agent:
 
-> Drive one Android phone. Read the screen with nodes first. An answer that shows a screen names it with five letters after the word Screen. Each write has the argument screen: give it the name of the newest screen you got. The write runs only when no other write ran on the phone after that screen. Its answer shows the screen after it comes to rest under a new name, for your next write: only the lines that changed since the screen you named when they are few, or the whole screen. When the answer to a write never came, repeat it with the same screen: two writes never run on one screen. Name the node of a write by its ref, the number in brackets on a screen you read, or by a selector.
+> Drive one Android phone. Read the screen with nodes first. An answer that shows a screen names it with five letters after the word Screen. Each write has the argument screen: give it the name of the newest screen you got. The write runs only when no other write ran on the phone after that screen. Its answer shows the screen after it comes to rest under a new name, for your next write: only the lines that changed since the screen you named when they are few, or the whole screen. When the answer to a write never came, repeat it with the same screen: two writes never run on one screen. Name the node of a write by its ref, the number in brackets on a screen you read, or by a selector. The host may let you use some apps only. While another app is in front, an answer names a screen and shows nothing of the app: press home or start an app that you may use.
 
 ## Tools
 
@@ -247,7 +247,7 @@ The result of a call that worked holds one text. A name in braces in that text s
 | `height` | `integer` |  | The height of the window in pixels. |
 | `rotation` | `integer` |  | The rotation of the window in quarter turns. |
 | `package` | `string` |  | The package of the app in front. |
-| `after` | [`same`](#part-same) or [`changed`](#part-changed) or [`shown`](#part-shown) or [`too_large`](#part-too_large) or [`unread`](#part-unread) |  | The screen after the write. Each write tool sends `then` `read`, so the owner reads the screen inside the write, and the answer names it for the next write. |
+| `after` | [`same`](#part-same) or [`changed`](#part-changed) or [`shown`](#part-shown) or [`too_large`](#part-too_large) or [`unread`](#part-unread) or [`hidden`](#part-hidden) |  | The screen after the write. Each write tool sends `then` `read`, so the owner reads the screen inside the write, and the answer names it for the next write. |
 | `given` | `string` |  | The name of the screen that the write named in `screen`. |
 | `unchanged` | `integer` |  | The number of lines of the screen after the write that the screen before it had too. |
 | `changes` | `lines` |  | A line that starts with `- ` for each line that is gone, and one that starts with `+ ` for each new line, in the order of the screens. |
@@ -299,3 +299,11 @@ The screen after it was not read. Read it with nodes before the next write.
 ```
 
 The write ran, and the owner could not read the screen after it. The answer names no screen, so the next write needs a read.
+
+### Part `hidden`
+
+```text
+Screen {screen} after it: an app is in front that you may not use, so nothing of it is shown. Go on from this screen with press and home, or with app_start and an app that you may use.
+```
+
+The write ran, and an app is in front that the host does not let the adapter use. The answer does not say which app it is. It names a screen without lines, which `press` with `home` and `app_start` take.

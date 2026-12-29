@@ -26,7 +26,7 @@ from fakescreen import (
     row,
 )
 from test_popups import CLOSE, WRITE, cover
-from test_seen import Seen
+from test_seen import DECLARED, Seen
 
 from puppetroid import cli, mcp
 from puppetroid import socket as socket_module
@@ -87,6 +87,7 @@ WRITES = {
     "press",
     "app_start",
 }
+WRITTEN = {"click", "setText", "scrollTo", "swipe", "pressKeyCode"}
 LIST = {"className": "android.widget.FrameLayout"}
 SHOWN = re.compile(r"^(?:.*\. )?Screen (\w+)[: ]", re.MULTILINE)
 READ = "Screen NEW:\n"
@@ -1425,6 +1426,124 @@ class Tools(Served):
         answer = await self.rpc("tools/call", name="click", arguments={"label": "x"})
         self.assertTrue("error" in answer or answer["result"]["isError"])
         self.assertEqual(self.clicks(), [])
+
+
+HIDDEN = (
+    "an app is in front that you may not use, so nothing of it is shown. Go on"
+    " from this screen with press and home, or with app_start and an app that you"
+    " may use."
+)
+ELSEWHERE = "org.example.settings"
+SECRET = "비밀 설정"
+
+
+class Limited(Served):
+    async def asyncSetUp(self):
+        await super().asyncSetUp()
+        declared = json.loads(json.dumps(DECLARED))
+        declared["adapters"]["agent"] = {
+            "device": "phone",
+            "user": "agent",
+            "apps": [PACKAGE],
+        }
+        self.config.write_text(json.dumps(declared))
+        self.assertTrue(self.owner.load(), self.owner.config_error)
+        self.listed()
+
+    def show(self, dump: str, package: str) -> None:
+        self.phone.answers |= {
+            DUMP: dump,
+            "deviceInfo": INFO | {"currentPackageName": package},
+        }
+
+    def listed(self) -> None:
+        self.show(NOTES, PACKAGE)
+
+    def behind(self) -> None:
+        button = element("Button", text=SECRET, package=ELSEWHERE, clickable="true")
+        self.show(hierarchy(button), ELSEWHERE)
+
+    async def test_an_agent_behind_another_app_goes_home_or_opens_one_of_its_own(self):
+        self.behind()
+        self.assertEqual(await self.tool("nodes"), (True, f"Screen NEW: {HIDDEN}"))
+        self.assertEqual(
+            await self.tool("press", key="home"),
+            (False, f"done. Screen NEW after it: {HIDDEN}"),
+        )
+        launch = self.phone.launch
+
+        def launched(package: str) -> Any:
+            self.listed()
+            return launch(package)
+
+        self.owner.launch = lambda name, package: launched(package)
+        self.assertEqual(
+            await self.tool("app_start", package_name=PACKAGE),
+            (False, f"done. {AT_REST}"),
+        )
+
+    async def test_no_tool_tells_of_another_app_or_touches_it(self):
+        for name, arguments in (
+            ("nodes", {}),
+            ("nodes", {"within": ROW}),
+            ("wait", {**ROW, "timeout": 0}),
+            ("wait", {**ROW, "exists": False, "timeout": 0}),
+            ("wait_idle", {"timeout": 1}),
+            ("info", {}),
+        ):
+            self.behind()
+            with self.subTest(tool=name, arguments=arguments):
+                self.assertEqual(
+                    await self.tool(name, **arguments), (True, f"Screen NEW: {HIDDEN}")
+                )
+        for name, arguments, op in (
+            ("click", ROW, "input.tap"),
+            ("set_text", {"className": "x", "text": "달걀"}, "input.text"),
+            ("scroll", {"container": LIST, **ROW}, "screen.scroll"),
+            ("swipe", {**LIST, "direction": "up"}, "input.swipe"),
+            ("press", {"key": "back"}, "input.key"),
+        ):
+            with self.subTest(tool=name):
+                self.assertEqual(
+                    await self.tool(name, **arguments),
+                    (
+                        True,
+                        f"{op} failed: outside_grant\nScreen NEW after it: {HIDDEN}",
+                    ),
+                )
+        self.assertFalse(WRITTEN & {method for method, _ in self.phone.calls})
+
+    async def test_a_refused_write_whose_screen_was_not_read_says_so(self):
+        await self.tool("nodes")
+        self.behind()
+        self.phone.fails = {"waitForWindowUpdate"}
+        error, text = await self.tool("press", key="back")
+        self.assertTrue(error)
+        self.assertEqual(
+            text,
+            "input.key failed: outside_grant\nThe screen after it was not read."
+            " Read it with nodes before the next write.",
+        )
+
+    async def test_an_app_that_is_not_allowed_is_refused_with_those_that_are(self):
+        await self.tool("nodes")
+        for arguments in (
+            {"package_name": ELSEWHERE},
+            {"url": "https://example.org/a"},
+        ):
+            with self.subTest(arguments=arguments):
+                error, text = await self.tool("app_start", **arguments)
+                self.assertTrue(error)
+                self.assertIn(f"may use only {PACKAGE}", text)
+
+    async def test_the_screen_after_another_app_is_shown_whole(self):
+        await self.tool("nodes")
+        self.behind()
+        await self.tool("press", key="home")
+        self.listed()
+        self.assertEqual(
+            await self.tool("press", key="home"), (False, f"done. {AT_REST}")
+        )
 
 
 class Command(unittest.TestCase):

@@ -39,7 +39,8 @@ none, see [Phone ops](screen.md#phone-ops).
 
 Each write tool, `click`, `long_click`, `set_text`, `scroll`, `swipe`, `press`
 and `app_start`, sends `then` `read`, and its answer is `done`, or `in view` or
-`not in view` for `scroll`, then the screen after it. The whole screen is
+`not in view` for `scroll`, then the screen after it. When that screen is of an
+app that the agent may not use, see [below](#the-apps-of-an-agent). The whole screen is
 `Screen <name> after it, at rest:` or `Screen <name> after it, still
 changing:` and the lines of `nodes`. A write that failed shows its reason and then the
 whole screen. The tools have no way to turn the read off. An agent reads
@@ -327,3 +328,28 @@ These were not chosen:
 - stdio over SSH, a process per session that the agent's host starts. It
   needs an SSH login for each agent, starts an owner connection per session,
   and has no service that the module declares, unlike the chat adapters.
+
+## The apps of an agent
+
+The owner holds the adapter to [its list of apps](screen.md#the-apps-of-an-adapter),
+and the adapter checks nothing itself. While an app is in front that the list
+lacks, `nodes`, `wait`, `wait_idle` and `info` fail with this text:
+
+```text
+Screen gvkqt: an app is in front that you may not use, so nothing of it is shown. Go on from this screen with press and home, or with app_start and an app that you may use.
+```
+
+A write that led to such an app worked, so its answer is `done. Screen gvkqt after
+it: ` and the same text. A write that the owner refused there says
+`outside_grant` first. The name stands for the owner's `version`, which the owner
+gives with the refusal. Without a name the agent could press no key and start no
+app, because each write takes one, and the launcher is such an app on most hosts. The
+text does not name the app.
+
+The refusal of `app_start` for an app that the list lacks, or for a `url` without
+`package_name`, names the packages of the list. The instructions tell the agent that a
+list may exist, and not what is on it, because the adapter does not read the
+host's config.
+
+After such a screen the next answer shows the whole screen, because there are no
+lines to compare with.
