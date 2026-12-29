@@ -2,12 +2,13 @@ import threading
 from collections.abc import AsyncGenerator, Awaitable, Callable
 from dataclasses import dataclass
 from pathlib import Path
-from typing import Protocol
+from typing import BinaryIO, Protocol, runtime_checkable
 
 from puppetroid.adapter.chat.model import Missing, Offered, Parsed, ParseFailure
 from puppetroid.adapter.chat.status import Finding
 from puppetroid.adapter.chat.store import Schema, Store, Write
 
+type Claim = Callable[[], bool]
 type Read = Callable[[Offered], Awaitable[bytes | Missing]]
 
 
@@ -88,6 +89,19 @@ class Channel(Sends, Protocol):
     async def report(self, findings: list[Finding]) -> None: ...
 
 
+@runtime_checkable
+class FileChannel(Channel, Protocol):
+    async def send_file(
+        self,
+        store: Store,
+        chat_id: str,
+        name: str,
+        body: BinaryIO,
+        ref: str,
+        claim: Claim,
+    ) -> SendResult | None: ...
+
+
 class Adapter(Protocol):
     @property
     def name(self) -> str: ...
@@ -105,3 +119,11 @@ class Adapter(Protocol):
     def truncated(self) -> Callable[[str], bool]: ...
 
     def channel(self, link: Link) -> Channel: ...
+
+
+@runtime_checkable
+class FileAdapter(Adapter, Protocol):
+    @property
+    def refuses(self) -> Callable[[str], bool]: ...
+
+    def channel(self, link: Link) -> FileChannel: ...

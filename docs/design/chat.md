@@ -24,9 +24,10 @@ notifications. A conversation notification uses `MessagingStyle` and is tied
 to a conversation shortcut. It carries the recent messages of one chat and a
 reply action whose `RemoteInput` takes text. The channel reads each message
 from the notification that the owner forwards when it arrives, and it
-answers through that notification's reply action. It never uses the screen.
-Sending through an app's share intent is a different path,
-[Files and shares](share.md), and the core does not use it.
+answers through that notification's reply action. It sends a text without the
+screen. It sends a file only for [an app that takes files](#an-app-that-takes-files),
+through [Android's share](share.md), and has the screen from just before the share
+until the app shows the file.
 
 ```text
 client --HTTP--> adapter (App + core) --owner.sock--> owner --USB--> phone
@@ -67,6 +68,27 @@ takes an input, `actions` lists the actions, and `offered_file` reads the
 the core's terms, for `Parsed.files`. The channel finds the reply target
 itself, so a parser does not return it.
 
+### An app that takes files
+
+`puppetroid.adapter.chat.notification.SharingApp` has the fields of `App` and two
+more. An app that gives a plain `App` takes no files. Neither adapter in this
+repository gives a `SharingApp`.
+
+| Field | Is |
+| --- | --- |
+| `refuses` | Tells from a file's name whether the app never takes such a file |
+| `shows` | Looks once at the screen and tells whether the file of this name shows in the conversation. It is `async`, and it gets the `d` of [a macro](adapters.md#a-macro) and the name. A `Failed` of the screen counts as a file that does not show yet |
+
+The rest is the same for every app. The channel finds the MIME type by the name,
+the package by the grant, and the conversation by the `shortcut_id` of the chat's
+newest notification that has one. A chat without any holds its files back with
+`no_share_target`. The host gives the adapter a grant of the name `share` for the
+app, which needs neither `tap` nor `text` unless `shows` does:
+
+```nix
+puppetroid.adapters.messenger.grants.share.app = "com.example.messenger";
+```
+
 An adapter's entry point is one line:
 
 ```python
@@ -77,8 +99,9 @@ def main(argv=None):
 ## The service
 
 `puppetroid-<name> serve` runs three things in one process. The service
-reads what its channel receives and stores it. A thread sends the outbox
-through the channel. The API serves the clients. With `chat.notification`,
+reads what its channel receives and stores it. A thread sends the texts of the
+outbox through the channel, and a task sends the files, so a file on its way holds
+up no text of another chat. The API serves the clients. With `chat.notification`,
 the channel connects to the owner, waits for the device, subscribes to
 notifications, and sends through the owner's `notifications.reply`.
 
@@ -126,10 +149,10 @@ class Channel(Protocol):
 | --- | --- |
 | `Connected` | Marks the owner link up |
 | `Ready` | Marks the device ready and reports its findings with `report`, before the channel subscribes |
-| `Open(lost)` | Starts the thread that sends, until the channel sets `lost` |
+| `Open(lost)` | Starts the thread that sends texts, until the channel sets `lost`, and the task that sends files, for a channel that carries them |
 | `Batch(parsed, write, read)` | Reads the offered files through `read`, then stores `parsed` and runs `write`, the channel's own rows such as its cursor, in one transaction. A message of another account writes neither. When `read` raises `ConnectionError`, the core stores neither this batch nor a later one until the next `Connected` |
 | `Lost(count)` | Counts messages that the channel's source lost |
-| `Disconnected` | Stops the thread that sends and marks the owner link down |
+| `Disconnected` | Stops the thread and the task that send, and marks the owner link down |
 
 After it stored a `Batch` or `Lost`, the core calls `committed`,
 and `chat.notification` acknowledges its cursor to the owner there.
@@ -156,6 +179,23 @@ that session, and with `no_reply_target` when the chat lost its target after
 the reply left the queue or the owner answered `unknown_key`. In the last case
 it forgets the target first, unless a notification was stored while the reply
 was on its way, because that one may have renewed the target.
+
+A channel that carries files is a `FileChannel`, which has one function more:
+
+```python
+class FileChannel(Channel, Protocol):
+    async def send_file(
+        self, store: Store, chat_id: str, name: str, body: BinaryIO, ref: str, claim: Claim
+    ) -> SendResult | None: ...
+```
+
+It does everything that a person cannot see yet, such as the upload, then calls
+`claim()`, and goes on only when that returns true. `claim()` checks in one
+transaction that the file may still leave, and writes `sending`. When it returns
+false, the function returns `None`. [A file](#a-file) says what an outcome before
+and after the claim means. The core keeps that rule, so a channel lets an exception
+pass and returns `Retry` after the claim only when the owner or the phone said that
+nothing was shared.
 
 A channel gives `Failed` with `refused` when the owner refuses the request,
 with `too_long` when the request does not fit on a line of the socket, and
@@ -613,6 +653,39 @@ through `GET /v1/outbox/<id>` and the stream, because an item holds what the
 client sent and nothing that arrived in the chat. A chat that comes back does
 not send a failed reply. An item of the operator's `send` is bound to no
 client and no allowlist, so none of these changes fails it.
+
+### A file
+
+An item is a text or a file. A file has the states of a text, and it keeps the
+order of its chat with the texts. A text behind a file waits for the end of the
+file.
+
+A person must not get a file twice, whatever crashes on the way.
+[`spec/outbox_file.qnt`](../../spec/outbox_file.qnt) is the model of the way, with
+the simpler designs that fail. The way of one file is:
+
+1. The bytes are on the disk of the service, and then the item is in the store.
+2. The file goes to the phone. That needs no screen, and texts of other chats leave
+   meanwhile. The item is `queued`.
+3. The channel opens the lease of the screen.
+4. The claim: one transaction checks again that the item is the first of its chat,
+   that its client may send there, and that its lifetime and the limit of sends
+   allow it, and writes `sending`.
+5. The share. The channel looks at the screen for up to 30 seconds until the app
+   shows the file, and leaves the conversation.
+6. The outcome is written.
+
+| What happened | Item |
+| --- | --- |
+| Anything went wrong before the claim: the upload broke, the service crashed, the owner was away | `queued`. The file goes again from step 2, after the wait of the service's other retries |
+| The owner refused the share, or the phone shared nothing for a reason that can pass: `locked`, `asleep` or `lost` | `queued` with the reason. The file goes again from step 2 |
+| The phone shared nothing for another reason, such as `no_handler` or `unknown_shortcut` | `failed` with the reason |
+| The app shows the file | `executed`. The app may still upload it, or fail to |
+| Anything else after the claim: a crash, a broken link, a file that did not show in time | `unknown`, and the service never sends it again |
+
+A share that Android runs after a crash finds no file, because the phone deletes the
+file with the connection that put it. A chat that is denied during the upload gets
+nothing: the item fails as `chat_not_allowed`, and the claim does not take it.
 
 ### Two clients that send to one chat
 

@@ -1,0 +1,252 @@
+import asyncio
+import sqlite3
+import tempfile
+import unittest
+from pathlib import Path
+
+from invented import SCHEMA, ingest, posted, rights
+
+from puppetroid.adapter import Refused
+from puppetroid.adapter.chat import outbox
+from puppetroid.adapter.chat.channel import Executed, Failed, Retry, Unknown
+from puppetroid.adapter.chat.files import Files
+from puppetroid.adapter.chat.model import State
+from puppetroid.adapter.chat.outbox import FileSender, Sender
+from puppetroid.adapter.chat.payload import File, Text
+from puppetroid.adapter.chat.store import Store
+
+CLIENT = "first"
+LIFETIME_MS = 600_000
+
+
+class Phone:
+    def __init__(self):
+        self.before = None
+        self.after = Executed()
+        self.shared = []
+        self.claims = []
+        self.uploads = 0
+        self.takes = 0
+        self.at_upload = self.at_share = lambda: None
+
+    async def send_file(self, store, chat_id, name, body, ref, claim):
+        self.uploads += 1
+        self.at_upload()
+        await asyncio.sleep(self.takes)
+        if isinstance(self.before, BaseException):
+            raise self.before
+        if self.before is not None:
+            return self.before
+        self.claims.append(claim())
+        if not self.claims[-1]:
+            return None
+        self.shared.append((chat_id, name, body.read(), ref))
+        self.at_share()
+        await asyncio.sleep(self.takes)
+        if isinstance(self.after, BaseException):
+            raise self.after
+        return self.after
+
+    def send(self, store, chat_id, text, ref):
+        self.shared.append((chat_id, text))
+        return Executed()
+
+
+class FilesCase(unittest.IsolatedAsyncioTestCase):
+    def setUp(self):
+        self.path = Path(self.enterContext(tempfile.TemporaryDirectory())) / "db"
+        self.bodies = Files(self.path.with_name("outgoing"))
+        self.store = Store(self.path, SCHEMA)
+        self.addCleanup(self.store.close)
+        self.store.declare(rights(CLIENT))
+        for seq, chat_id in enumerate(("2002", "2003"), 1):
+            ingest(self.store, posted(seq, 3000 + seq, chat_id))
+            self.store.allow(chat_id)
+            self.store.assign(chat_id, CLIENT)
+        self.phone = Phone()
+        self.changes = []
+        self.now_ms = 0
+
+    def file(self, key="key-1", chat_id="2002", name="a.png"):
+        data = f"invented {key}".encode()
+        sha256 = self.bodies.write(f"body-{key}", (data,))
+        return self.queue(File(name, sha256, f"body-{key}"), key, chat_id)
+
+    def queue(self, payload, key, chat_id="2002"):
+        return outbox.enqueue(
+            *(self.store, CLIENT, chat_id, payload, key, self.now_ms, LIFETIME_MS)
+        )
+
+    def sender(self, sends_per_minute=None):
+        return FileSender(
+            *(self.store, self.phone, self.bodies, self.changes.append),
+            sends_per_minute,
+        )
+
+    async def send(self, sends_per_minute=None):
+        return await self.sender(sends_per_minute).send_next(lambda: self.now_ms)
+
+    def shown(self, queued):
+        found = outbox.item(self.store, CLIENT, queued.id, self.now_ms)
+        assert found is not None
+        return found.state, found.reason
+
+
+class Claimed(FilesCase):
+    async def test_file_is_sending_on_disk_before_it_is_shared(self):
+        queued = self.file()
+        seen = []
+
+        def look():
+            with sqlite3.connect(self.path) as other:
+                seen.append(other.execute("SELECT state FROM outbox").fetchone()[0])
+
+        self.phone.at_upload = self.phone.at_share = look
+        sent = await self.send()
+        self.assertEqual(seen, ["queued", "sending"])
+        self.assertEqual(sent.state, State.EXECUTED)
+        self.assertEqual(
+            self.phone.shared,
+            [("2002", "a.png", b"invented key-1", f"outbox:{queued.id}")],
+        )
+        self.assertEqual([item.state for item in self.changes], [State.EXECUTED])
+
+    async def test_what_goes_wrong_before_the_claim_leaves_the_file_queued(self):
+        for number, (before, reason) in enumerate(
+            (
+                (Retry("lost"), "lost"),
+                (Failed("invented"), "invented"),
+                (Refused("no link", "not_connected"), "not_connected"),
+                (Refused("no grant"), "refused"),
+                (ConnectionResetError(), "not_connected"),
+                (TimeoutError(), "not_connected"),
+                (RuntimeError(), "error"),
+            )
+        ):
+            with self.subTest(before=before):
+                self.phone.before = before
+                queued = self.file(f"key-{number}")
+                sent = await self.send()
+                self.assertEqual((sent.id, sent.state), (queued.id, State.QUEUED))
+                self.assertEqual(self.shown(queued), (State.QUEUED, reason))
+                self.phone.before = None
+                self.assertEqual((await self.send()).state, State.EXECUTED)
+        self.assertEqual(self.phone.shared[0][2], b"invented key-0")
+
+    async def test_what_goes_wrong_after_the_claim_ends_the_file(self):
+        for number, (after, shown) in enumerate(
+            (
+                (Failed("no_handler"), (State.FAILED, "no_handler")),
+                (Unknown(), (State.UNKNOWN, None)),
+                (None, (State.UNKNOWN, None)),
+                (Refused("no link", "not_connected"), (State.UNKNOWN, None)),
+                (ConnectionResetError(), (State.UNKNOWN, None)),
+                (RuntimeError(), (State.UNKNOWN, None)),
+            )
+        ):
+            with self.subTest(after=after):
+                self.phone.after = after
+                queued = self.file(f"key-{number}")
+                await self.send()
+                self.assertEqual(self.shown(queued), shown)
+                self.assertIsNone(await self.send())
+        self.assertEqual(len(self.phone.shared), 6)
+
+    async def test_file_that_was_not_shared_goes_again_from_the_start(self):
+        self.phone.after = Retry("locked")
+        queued = self.file()
+        await self.send()
+        self.assertEqual(self.shown(queued), (State.QUEUED, "locked"))
+        self.phone.after = Executed()
+        await self.send()
+        self.assertEqual(self.shown(queued), (State.EXECUTED, None))
+        self.assertEqual(self.phone.uploads, 2)
+
+    async def test_the_same_reason_is_told_once(self):
+        self.phone.before = Retry("lost")
+        self.file()
+        seqs = [(await self.send()).seq for _ in range(3)]
+        self.assertEqual(len(set(seqs)), 1)
+
+    async def test_file_that_ran_out_of_its_lifetime_in_the_upload_is_not_shared(self):
+        def pass_time():
+            self.now_ms = LIFETIME_MS
+
+        self.phone.at_upload = pass_time
+        queued = self.file()
+        await self.send()
+        self.assertEqual(self.phone.shared, [])
+        self.assertEqual(self.shown(queued), (State.FAILED, "expired"))
+
+    async def test_chat_denied_in_the_upload_gets_no_file(self):
+        self.phone.at_upload = lambda: self.store.deny("2002")
+        queued = self.file()
+        await self.send()
+        self.assertEqual((self.phone.claims, self.phone.shared), ([False], []))
+        self.assertEqual(self.shown(queued), (State.FAILED, "chat_not_allowed"))
+
+    async def test_text_that_took_the_last_send_of_a_minute_holds_the_file_back(self):
+        def send_text():
+            self.queue(Text("invented"), "key-2", "2003")
+            Sender(self.store, self.phone, 1).send_next(lambda: self.now_ms)
+
+        self.phone.at_upload = send_text
+        queued = self.file()
+        await self.send(1)
+        self.assertEqual(self.phone.shared, [("2003", "invented")])
+        self.assertEqual(self.shown(queued), (State.QUEUED, None))
+        self.assertIsNone(await self.send(1))
+        self.assertEqual(self.phone.uploads, 1)
+        self.now_ms = 60_000
+        await self.send(1)
+        self.assertEqual(self.shown(queued), (State.EXECUTED, None))
+
+    async def test_file_waits_behind_the_text_before_it(self):
+        self.queue(Text("invented"), "key-1")
+        queued = self.file("key-2")
+        self.assertIsNone(await self.send())
+        Sender(self.store, self.phone).send_next(lambda: 0)
+        await self.send()
+        self.assertEqual(self.shown(queued), (State.EXECUTED, None))
+
+    async def test_file_whose_chat_was_denied_after_a_share_of_nothing_fails(self):
+        self.phone.after = Retry("locked")
+        self.phone.at_share = lambda: self.store.deny("2002")
+        queued = self.file()
+        await self.send()
+        self.assertEqual(self.shown(queued), (State.FAILED, "chat_not_allowed"))
+
+    async def test_error_of_the_store_is_not_an_outcome(self):
+        self.phone.after = sqlite3.OperationalError("invented failure")
+        queued = self.file()
+        with self.assertRaises(sqlite3.OperationalError):
+            await self.send()
+        self.assertEqual(self.shown(queued)[0], State.SENDING)
+
+
+class Stopped(FilesCase):
+    async def stop_at(self, moment):
+        reached = asyncio.Event()
+        self.phone.takes = 0.02
+        setattr(self.phone, moment, reached.set)
+        sending = asyncio.create_task(self.send())
+        await reached.wait()
+        sending.cancel()
+        with self.assertRaises(asyncio.CancelledError):
+            await sending
+
+    async def test_sender_that_stops_in_the_upload_leaves_the_file_queued(self):
+        queued = self.file()
+        await self.stop_at("at_upload")
+        self.assertEqual(self.phone.shared, [])
+        self.assertEqual(self.shown(queued), (State.QUEUED, None))
+
+    async def test_sender_that_stops_after_the_claim_waits_for_the_outcome(self):
+        queued = self.file()
+        await self.stop_at("at_share")
+        self.assertEqual(self.shown(queued), (State.EXECUTED, None))
+        self.assertEqual([item.state for item in self.changes], [State.EXECUTED])
+
+
+if __name__ == "__main__":
+    unittest.main()

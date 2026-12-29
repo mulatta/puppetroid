@@ -15,9 +15,15 @@ from puppetroid.adapter.chat.model import (
 from puppetroid.adapter.chat.model import (
     Message as Said,
 )
-from puppetroid.adapter.chat.notification import App, offered_file, record
+from puppetroid.adapter.chat.notification import (
+    App,
+    SharingApp,
+    offered_file,
+    record,
+)
 from puppetroid.adapter.chat.store import Store
 from puppetroid.adapter.notifications import Posted, mapping, whole
+from puppetroid.adapter.screen import Device
 
 type Message = dict[str, Any]
 
@@ -103,7 +109,16 @@ def truncated(text: str) -> bool:
     return len(text) >= CUT_AT
 
 
-APP = App("invented", "Sample", parse, kind, truncated)
+def refuses(name: str) -> bool:
+    return name.endswith(".exe")
+
+
+async def shows(screen: Device, name: str) -> bool:
+    return name in await screen(resourceId="shown").get_text()
+
+
+APP = SharingApp("invented", "Sample", parse, kind, truncated, refuses, shows)
+TEXTS_ONLY = App("invented", "Sample", parse, kind, truncated)
 
 
 SCHEMA = APP.schema
@@ -169,6 +184,7 @@ def posted(
         "seq": seq,
         "package": "invented.app",
         "key": f"invented-key-{chat_id}",
+        "shortcut_id": f"invented-shortcut-{chat_id}",
         "post_time": seq,
         "title": "Invented Sender",
         "text": text,

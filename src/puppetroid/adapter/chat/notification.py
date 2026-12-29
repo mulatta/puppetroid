@@ -1,16 +1,19 @@
 import asyncio
 import concurrent.futures
 import contextlib
+import mimetypes
 import sqlite3
 import threading
-from collections.abc import AsyncGenerator, Callable, Mapping, Sequence
+import time
+from collections.abc import AsyncGenerator, Awaitable, Callable, Mapping, Sequence
 from dataclasses import dataclass
 from types import MappingProxyType
-from typing import Protocol
+from typing import BinaryIO, Protocol
 
-from puppetroid.adapter import Mismatch, NotSent, Refused, notifications
+from puppetroid.adapter import Mismatch, NotSent, Refused, connect, notifications
 from puppetroid.adapter.chat.channel import (
     Batch,
+    Claim,
     Connected,
     Disconnected,
     Executed,
@@ -50,6 +53,8 @@ from puppetroid.adapter.notifications import (
     reply_target,
     share_target,
 )
+from puppetroid.adapter.screen import Device, SharedFile
+from puppetroid.adapter.screen import Failed as NotDone
 
 NO_REPLY_TARGET = "no_reply_target"
 NOT_CONNECTED = "not_connected"
@@ -57,6 +62,11 @@ SESSION_ENDED = "session_ended"
 UNKNOWN_KEY = "unknown_key"
 REFUSED = "refused"
 TOO_LONG = "too_long"
+SHARE = "share"
+PASSING = frozenset({"locked", "asleep", "lost"})
+TYPES = mimetypes.MimeTypes()
+LOOK_S = 30.0
+LOOK_AGAIN_S = 0.5
 
 TARGETS = """
 CREATE TABLE notification_targets (
@@ -238,6 +248,78 @@ class NotificationChannel:
                 return Missing.MISMATCH
 
         return Batch(parsed, _rows(posted, parsed), read)
+
+
+@dataclass(frozen=True, slots=True)
+class SharingApp(App):
+    refuses: Callable[[str], bool]
+    shows: Callable[[Device, str], Awaitable[bool]]
+
+    def channel(self, link: Link) -> "SharingChannel":
+        source = Notifications(link.adapter, link.socket, link.retry_s)
+        return SharingChannel(self, source, link)
+
+
+class SharingChannel(NotificationChannel):
+    def __init__(self, app: SharingApp, source: Source, link: Link) -> None:
+        super().__init__(app, source)
+        self._shows = app.shows
+        self._link = link
+
+    async def send_file(
+        self,
+        store: Store,
+        chat_id: str,
+        name: str,
+        body: BinaryIO,
+        ref: str,
+        claim: Claim,
+    ) -> SendResult | None:
+        shortcut = store.db.execute(
+            "SELECT shortcut FROM notification_shortcuts WHERE chat_id = ?", (chat_id,)
+        ).fetchone()["shortcut"]
+        mime, packed = TYPES.guess_type(name)
+        if mime is None or packed is not None:
+            mime = "application/octet-stream"
+        phone = await connect(self._link.adapter, self._link.socket)
+        try:
+            async with (
+                phone.put_file(name, mime, body) as file,
+                phone.screen(SHARE) as screen,
+            ):
+                if not claim():
+                    return None
+                return await self._share(screen, shortcut, file, name, ref)
+        finally:
+            await phone.close()
+
+    async def _share(
+        self, screen: Device, shortcut: str, file: SharedFile, name: str, ref: str
+    ) -> SendResult:
+        try:
+            shared = await screen.share(shortcut, [file], ref)
+        except Refused as e:
+            return Retry(e.reason or REFUSED)
+        match shared:
+            case {"outcome": "failed", "reason": reason} if reason in PASSING:
+                return Retry(reason)
+            case {"outcome": "failed"}:
+                return Failed(shared.get("reason"))
+        try:
+            seen = shared["outcome"] == "executed" and await self._seen(screen, name)
+        finally:
+            with contextlib.suppress(Refused, ConnectionError, NotDone):
+                await screen.press("home")
+        return Executed() if seen else Unknown()
+
+    async def _seen(self, screen: Device, name: str) -> bool:
+        ends = time.monotonic() + LOOK_S
+        while time.monotonic() < ends:
+            with contextlib.suppress(NotDone):
+                if await self._shows(screen, name):
+                    return True
+            await asyncio.sleep(LOOK_AGAIN_S)
+        return False
 
 
 def record(

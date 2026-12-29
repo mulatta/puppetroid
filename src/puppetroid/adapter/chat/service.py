@@ -14,6 +14,7 @@ from puppetroid.adapter.chat.channel import (
     Channel,
     Connected,
     Disconnected,
+    FileChannel,
     Link,
     Lost,
     News,
@@ -31,6 +32,7 @@ from puppetroid.adapter.chat.files import (
 )
 from puppetroid.adapter.chat.model import (
     File,
+    Item,
     Kept,
     Missing,
     NotKept,
@@ -42,6 +44,7 @@ from puppetroid.adapter.chat.model import (
 )
 from puppetroid.adapter.chat.outbox import (
     LIFETIME_S,
+    FileSender,
     Sender,
     clock_ms,
     remove_ended,
@@ -68,7 +71,8 @@ class Limits:
 @dataclass(frozen=True, slots=True)
 class Sending:
     lost: threading.Event
-    done: asyncio.Future[None]
+    texts: asyncio.Future[None]
+    files: asyncio.Task[None] | None
 
 
 @dataclass(frozen=True, slots=True)
@@ -251,7 +255,8 @@ class Service:
         return Kept(sha256, mime, size)
 
     def _start(self, channel: Channel, lost: threading.Event) -> Sending:
-        done = asyncio.get_running_loop().run_in_executor(
+        task = asyncio.current_task()
+        texts = asyncio.get_running_loop().run_in_executor(
             None,
             send_until_lost,
             self.database,
@@ -264,14 +269,38 @@ class Service:
             self.sends_per_minute,
             self.lifetime_ms,
         )
-        done.add_done_callback(_cancel_on_failure(asyncio.current_task()))
-        return Sending(lost, done)
+        texts.add_done_callback(_cancel_on_failure(task))
+        if not isinstance(channel, FileChannel):
+            return Sending(lost, texts, None)
+        files = asyncio.create_task(self._send_files(channel))
+        files.add_done_callback(_cancel_on_failure(task))
+        return Sending(lost, texts, files)
+
+    async def _send_files(self, channel: FileChannel) -> None:
+        def changed(item: Item) -> None:
+            self.feed.publish(item.seq)
+            self.wake.set()
+
+        with contextlib.closing(Store(self.database, self.adapter.schema)) as store:
+            sender = FileSender(
+                store, channel, self.bodies, changed, self.sends_per_minute
+            )
+            while True:
+                sent = await sender.send_next(clock_ms)
+                if sent is None:
+                    await asyncio.sleep(IDLE_S)
+                elif sent.state is State.QUEUED:
+                    await asyncio.sleep(self.link.retry_s)
 
     async def _stop(self, sending: Sending | None) -> None:
         if sending is not None:
             sending.lost.set()
             self.wake.set()
-            await _ended(sending.done)
+            if sending.files is None:
+                await _ended(sending.texts)
+            else:
+                sending.files.cancel()
+                await _ended(sending.texts, sending.files)
 
 
 def _cancel_on_failure(

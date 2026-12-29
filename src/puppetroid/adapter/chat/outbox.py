@@ -1,10 +1,15 @@
+import asyncio
+import logging
 import sqlite3
 import time
 from collections.abc import Callable, Sequence
+from dataclasses import dataclass
 
+from puppetroid.adapter import Refused
 from puppetroid.adapter.chat.channel import (
     Executed,
     Failed,
+    FileChannel,
     Retry,
     SendResult,
     Sends,
@@ -30,6 +35,8 @@ from puppetroid.adapter.chat.store import (
     next_seq,
 )
 
+log = logging.getLogger(__name__)
+
 MAX_SENDS_PER_WINDOW = 60_000
 WINDOW_MS = 60_000
 LIFETIME_S = 600
@@ -37,6 +44,9 @@ LIFETIME_S = 600
 PAST_ITS_LIFETIME = f"o.state = '{State.QUEUED.value}' AND o.expires_at_ms <= :now"
 
 NO_SHARE_TARGET = "no_share_target"
+NOT_CONNECTED = "not_connected"
+REFUSED = "refused"
+ERROR = "error"
 KIND = "iif(o.text IS NULL, 'file', 'text')"
 PAYLOAD = "o.text, o.file_name, o.file_sha256, o.file_body"
 
@@ -55,6 +65,7 @@ SELECT o.id, o.chat_id, {PAYLOAD}
 FROM outbox o
 WHERE o.state = :queued
     AND {KIND} = :kind
+    AND (:id IS NULL OR o.id = :id)
     AND (o.chat_id, {KIND}) IN (SELECT chat_id, payload FROM sendable)
     AND (
         o.client = '{OPERATOR}'
@@ -264,27 +275,14 @@ class Sender:
     def send_next(self, clock: Callable[[], int]) -> Item | None:
         with self._store.transaction() as db:
             now_ms = clock()
-            _expire(db, now_ms)
-            row = db.execute(
-                NEXT,
-                {
-                    "kind": "text",
-                    "queued": State.QUEUED.value,
-                    "sending": State.SENDING.value,
-                    "window_start": now_ms - WINDOW_MS,
-                    "limit": self._sends_per_minute,
-                },
-            ).fetchone()
-            if row is None:
-                return None
-            _move(db, row["id"], State.QUEUED, State.SENDING, sending_at_ms=now_ms)
+            row = _claim(db, "text", now_ms, self._sends_per_minute)
+        if row is None:
+            return None
         result = self._channel.send(
             self._store, row["chat_id"], row["text"], f"outbox:{row['id']}"
         )
-        state, reason = _settled(result)
         with self._store.transaction() as db:
-            _move(db, row["id"], State.SENDING, state, reason=reason)
-            if state is State.EXECUTED:
+            if _settle(db, row["id"], result) is State.EXECUTED:
                 db.execute(
                     "UPDATE outbox SET expires_at_ms = ? WHERE predecessor_id = ?",
                     (now_ms + self._lifetime_ms, row["id"]),
@@ -293,6 +291,153 @@ class Sender:
         sent = held(self._store, row["id"], now_ms)
         assert sent is not None
         return sent[1]
+
+
+@dataclass(slots=True)
+class _FileClaim:
+    store: Store
+    item_id: int
+    clock: Callable[[], int]
+    sends_per_minute: int | None
+    made: bool = False
+
+    def __call__(self) -> bool:
+        with self.store.transaction() as db:
+            claimed = _claim(
+                db, "file", self.clock(), self.sends_per_minute, self.item_id
+            )
+        self.made = self.made or claimed is not None
+        return claimed is not None
+
+
+class FileSender:
+    def __init__(
+        self,
+        store: Store,
+        channel: FileChannel,
+        bodies: Files,
+        changed: Callable[[Item], None],
+        sends_per_minute: int | None = None,
+    ) -> None:
+        self._store = store
+        self._channel = channel
+        self._bodies = bodies
+        self._changed = changed
+        self._sends_per_minute = sends_per_minute
+
+    async def send_next(self, clock: Callable[[], int]) -> Item | None:
+        now_ms = clock()
+        expire(self._store, now_ms)
+        row = _next(self._store.db, "file", now_ms, self._sends_per_minute)
+        if row is None:
+            return None
+        claim = _FileClaim(self._store, row["id"], clock, self._sends_per_minute)
+        carrying = asyncio.create_task(self._carry(row, claim))
+        try:
+            await asyncio.wait([carrying])
+        except asyncio.CancelledError:
+            if not claim.made:
+                carrying.cancel()
+            await asyncio.wait([carrying])
+            raise
+        finally:
+            if carrying.done() and not carrying.cancelled():
+                self._end(row["id"], claim, _outcome(carrying, claim.made))
+        return self._found(row["id"], clock())
+
+    async def _carry(self, row: sqlite3.Row, claim: _FileClaim) -> SendResult | None:
+        with self._bodies.open(row["file_body"]) as body:
+            return await self._channel.send_file(
+                self._store,
+                row["chat_id"],
+                row["file_name"],
+                body,
+                f"outbox:{row['id']}",
+                claim,
+            )
+
+    def _end(self, item_id: int, claim: _FileClaim, result: SendResult | None) -> None:
+        with self._store.transaction() as db:
+            if claim.made:
+                _settle(db, item_id, Unknown() if result is None else result)
+                fail_unserved(db)
+            elif isinstance(result, Retry | Failed):
+                _put_off(db, item_id, result.reason)
+        self._changed(self._found(item_id, claim.clock()))
+
+    def _found(self, item_id: int, now_ms: int) -> Item:
+        found = held(self._store, item_id, now_ms)
+        assert found is not None
+        return found[1]
+
+
+def _outcome(
+    carrying: asyncio.Task[SendResult | None], claimed: bool
+) -> SendResult | None:
+    error = carrying.exception()
+    if error is None:
+        return carrying.result()
+    if not isinstance(error, Exception) or isinstance(error, sqlite3.Error):
+        raise error
+    log.warning("a file did not reach its chat: %s", type(error).__name__)
+    return Unknown() if claimed else Retry(_why(error))
+
+
+def _why(error: Exception) -> str:
+    match error:
+        case Refused(reason=reason):
+            return reason or REFUSED
+        case OSError():
+            return NOT_CONNECTED
+    return ERROR
+
+
+def _next(
+    db: sqlite3.Connection,
+    kind: str,
+    now_ms: int,
+    sends_per_minute: int | None,
+    item_id: int | None = None,
+) -> sqlite3.Row | None:
+    return db.execute(
+        NEXT,
+        {
+            "kind": kind,
+            "id": item_id,
+            "queued": State.QUEUED.value,
+            "sending": State.SENDING.value,
+            "window_start": now_ms - WINDOW_MS,
+            "limit": sends_per_minute,
+        },
+    ).fetchone()
+
+
+def _claim(
+    db: sqlite3.Connection,
+    kind: str,
+    now_ms: int,
+    sends_per_minute: int | None,
+    item_id: int | None = None,
+) -> sqlite3.Row | None:
+    _expire(db, now_ms)
+    row = _next(db, kind, now_ms, sends_per_minute, item_id)
+    if row is not None:
+        _move(db, row["id"], State.QUEUED, State.SENDING, sending_at_ms=now_ms)
+    return row
+
+
+def _settle(db: sqlite3.Connection, item_id: int, result: SendResult) -> State:
+    state, reason = _settled(result)
+    _move(db, item_id, State.SENDING, state, reason=reason)
+    return state
+
+
+def _put_off(db: sqlite3.Connection, item_id: int, reason: str | None) -> None:
+    db.execute(
+        "UPDATE outbox SET reason = ?, seq = ?"
+        " WHERE id = ? AND state = ? AND reason IS NOT ?",
+        (reason, next_seq(db), item_id, State.QUEUED.value, reason),
+    )
 
 
 def _settled(result: SendResult) -> tuple[State, str | None]:
