@@ -2,6 +2,7 @@ module outbox_file {
   type Key = str
   type Content = str
   type Chat = str
+  type Kind = str
 
   const KEYS: Set[Key]
   const FILES: Set[Content]
@@ -43,7 +44,7 @@ module outbox_file {
     served: Set[Chat],
     up: bool,
     upload: Upload,
-    sender: Sender,
+    senders: Kind -> Sender,
     phoneFiles: Set[int],
     shares: Set[int],
   }
@@ -51,15 +52,22 @@ module outbox_file {
   var s: World
 
   pure val NOTHING: int = -1
+  pure val KINDS: Set[Kind] = Set("text", "file")
   pure val NO_UPLOAD: Upload = { phase: "idle", id: NOTHING }
   pure val NO_SENDER: Sender = { phase: "idle", id: NOTHING, result: "" }
+  pure val NO_SENDERS: Kind -> Sender = Map("text" -> NO_SENDER, "file" -> NO_SENDER)
 
   pure def ids(w: World): Set[int] = 0.to(w.count - 1)
   pure def isFile(r: Row): bool = FILES.contains(r.content)
+  pure def kind(r: Row): Kind = if (r.isFile()) "file" else "text"
   pure def settled(r: Row): bool = Set("executed", "failed", "unknown").contains(r.state)
   pure def withRow(w: World, i: int, r: Row): World = { ...w, rows: w.rows.set(i, r) }
   pure def moved(w: World, i: int, state: str): World =
     w.withRow(i, { ...w.rows.get(i), state: state })
+  pure def withSender(w: World, k: Kind, sender: Sender): World =
+    { ...w, senders: w.senders.set(k, sender) }
+  pure def senderOf(w: World, i: int): Sender = w.senders.get(w.rows.get(i).kind())
+  pure def held(w: World, i: int): bool = w.senderOf(i).id == i
 
   pure def nameOf(content: Content, n: int): int =
     if (BODY_PER_REQUEST) n else FILES.filter(f => f == content).size() - 1
@@ -88,7 +96,7 @@ module outbox_file {
     served: CHATS,
     up: true,
     upload: NO_UPLOAD,
-    sender: NO_SENDER,
+    senders: NO_SENDERS,
     phoneFiles: Set(),
     shares: Set(),
   }
@@ -152,7 +160,7 @@ module outbox_file {
 
   action uploadFails: bool = all {
     s.upload.phase != "idle",
-    s.sender.id != s.upload.id,
+    not(s.held(s.upload.id)),
     val w = { ...s,
       upload: NO_UPLOAD,
       phoneFiles: s.phoneFiles.exclude(Set(s.upload.id)),
@@ -162,15 +170,15 @@ module outbox_file {
 
   action claim(i: int): bool = all {
     s.up,
-    s.sender.phase == "idle",
     s.ids().contains(i),
     val r = s.rows.get(i)
     all {
+      s.senderOf(i).phase == "idle",
       r.isFile() implies (s.upload == { phase: "whole", id: i }),
       if (r.isFile() and not(CLAIM_AFTER_UPLOAD)) r.state == "sending"
       else if (r.isFile() and not(CHECK_AGAIN_AT_CLAIM)) true
       else s.sendable(i),
-      val w = { ...s, sender: { phase: "claimed", id: i, result: "" } }
+      val w = s.withSender(r.kind(), { phase: "claimed", id: i, result: "" })
       s' = if (CLAIM_STORED) w.withRow(i, { ...r, state: "sending", claimed: true })
         else w.withRow(i, { ...r, claimed: true }),
     },
@@ -178,7 +186,7 @@ module outbox_file {
 
   action dropUpload: bool = all {
     s.upload.phase == "whole",
-    s.sender.id != s.upload.id,
+    not(s.held(s.upload.id)),
     CLAIM_AFTER_UPLOAD,
     not(s.sendable(s.upload.id)),
     s' = { ...s,
@@ -187,17 +195,21 @@ module outbox_file {
     },
   }
 
-  action askPhone: bool = all {
-    s.sender.phase == "claimed",
-    s' = { ...s,
-      sender: { ...s.sender, phase: "waiting" },
-      shares: s.shares.union(Set(s.sender.id)),
-    },
+  action askPhone(k: Kind): bool = {
+    val sender = s.senders.get(k)
+    all {
+      sender.phase == "claimed",
+      s' = { ...s.withSender(k, { ...sender, phase: "waiting" }),
+        shares: s.shares.union(Set(sender.id)) },
+    }
   }
 
-  action refusedBefore: bool = all {
-    s.sender.phase == "claimed",
-    s' = { ...s, sender: { ...s.sender, phase: "result", result: "nothing went" } },
+  action refusedBefore(k: Kind): bool = {
+    val sender = s.senders.get(k)
+    all {
+      sender.phase == "claimed",
+      s' = s.withSender(k, { ...sender, phase: "result", result: "nothing went" }),
+    }
   }
 
   action phoneActs(i: int): bool = all {
@@ -206,33 +218,43 @@ module outbox_file {
     val runs = r.isFile() implies s.phoneFiles.contains(i)
     val w = { ...s.withRow(i, { ...r, arrived: if (runs) r.arrived + 1 else r.arrived }),
       shares: s.shares.exclude(Set(i)) }
-    s' = if (s.sender.phase == "waiting" and s.sender.id == i)
-        { ...w, sender: { ...w.sender,
+    val sender = s.senderOf(i)
+    s' = if (sender.phase == "waiting" and sender.id == i)
+        w.withSender(r.kind(), { ...sender,
           phase: if (runs and r.isFile()) "looking" else "result",
-          result: if (runs) "arrived" else "nothing went" } }
+          result: if (runs) "arrived" else "nothing went" })
       else w,
   }
 
-  action seen: bool = all {
-    s.sender.phase == "looking",
-    s' = { ...s, sender: { ...s.sender, phase: "result", result: "arrived" } },
+  action seen: bool = {
+    val sender = s.senders.get("file")
+    all {
+      sender.phase == "looking",
+      s' = s.withSender("file", { ...sender, phase: "result", result: "arrived" }),
+    }
   }
 
-  action notSeen: bool = all {
-    Set("waiting", "looking").contains(s.sender.phase),
-    s' = { ...s, sender: { ...s.sender, phase: "result", result: "nobody knows" } },
+  action notSeen(k: Kind): bool = {
+    val sender = s.senders.get(k)
+    all {
+      Set("waiting", "looking").contains(sender.phase),
+      s' = s.withSender(k, { ...sender, phase: "result", result: "nobody knows" }),
+    }
   }
 
-  action commit: bool = all {
-    s.sender.phase == "result",
-    val i = s.sender.id
+  action commit(k: Kind): bool = {
+    val sender = s.senders.get(k)
+    val i = sender.id
     val state =
-      if (s.sender.result == "arrived") "executed"
-      else if (s.sender.result == "nothing went" or not(UNKNOWN_IS_FINAL)) "queued"
+      if (sender.result == "arrived") "executed"
+      else if (sender.result == "nothing went" or not(UNKNOWN_IS_FINAL)) "queued"
       else "unknown"
-    val w = { ...s.moved(i, state), sender: NO_SENDER }
-    s' = if (s.upload.id != i) w
-      else { ...w, upload: NO_UPLOAD, phoneFiles: w.phoneFiles.exclude(Set(i)) },
+    all {
+      sender.phase == "result",
+      val w = s.moved(i, state).withSender(k, NO_SENDER)
+      s' = if (s.upload.id != i) w
+        else { ...w, upload: NO_UPLOAD, phoneFiles: w.phoneFiles.exclude(Set(i)) },
+    }
   }
 
   action removeBody(body: int): bool = all {
@@ -248,7 +270,7 @@ module outbox_file {
     s.up,
     s.ids().contains(i),
     s.rows.get(i).state == "queued",
-    s.sender.id != i,
+    not(s.held(i)),
     s' = s.moved(i, "failed"),
   }
 
@@ -267,7 +289,7 @@ module outbox_file {
 
   action crash: bool = all {
     s.up,
-    s' = { ...s, up: false, upload: NO_UPLOAD, sender: NO_SENDER, phoneFiles: Set(), requests: Set() },
+    s' = { ...s, up: false, upload: NO_UPLOAD, senders: NO_SENDERS, phoneFiles: Set(), requests: Set() },
   }
 
   action start: bool = all {
@@ -293,6 +315,7 @@ module outbox_file {
     nondet k = KEYS.oneOf()
     nondet ch = CHATS.oneOf()
     nondet c = FILES.union(TEXTS).oneOf()
+    nondet kind = KINDS.oneOf()
     nondet i = 0.to(MAX_ROWS - 1).oneOf()
     nondet body = 0.to(MAX_BODIES - 1).oneOf()
     any {
@@ -304,12 +327,12 @@ module outbox_file {
       uploadFails,
       claim(i),
       dropUpload,
-      askPhone,
-      refusedBefore,
+      askPhone(kind),
+      refusedBefore(kind),
       phoneActs(i),
       seen,
-      notSeen,
-      commit,
+      notSeen(kind),
+      commit(kind),
       removeBody(body),
       giveUp(i),
       deny(ch),
@@ -328,7 +351,7 @@ module outbox_file {
     val r = s.rows.get(i)
     and {
       r.state == "executed" implies r.arrived == 1,
-      Set("failed", "queued").contains(r.state) and s.sender.id != i implies
+      Set("failed", "queued").contains(r.state) and not(s.held(i)) implies
         and { r.arrived == 0, not(s.shares.contains(i) and (r.isFile() implies s.phoneFiles.contains(i))) },
       r.toldFailed implies r.arrived == 0,
       r.toldExecuted implies r.arrived == 1,
@@ -364,9 +387,9 @@ module outbox_file {
 
   temporal fairness = and {
     weakFair(start, s),
-    weakFair(commit, s),
-    weakFair(notSeen, s),
-    weakFair(askPhone, s),
+    KINDS.forall(k => weakFair(commit(k), s)),
+    KINDS.forall(k => weakFair(notSeen(k), s)),
+    KINDS.forall(k => weakFair(askPhone(k), s)),
     0.to(MAX_ROWS - 1).forall(i => strongFair(giveUp(i), s)),
     0.to(MAX_BODIES - 1).forall(b => strongFair(removeBody(b), s)),
   }
@@ -404,6 +427,23 @@ module outbox_file_settles {
     TEXTS = Set("text"),
     CHATS = Set("x1"),
     MAX_ROWS = 1,
+    MAX_BODIES = 2,
+    CLAIM_AFTER_UPLOAD = true,
+    CLAIM_STORED = true,
+    UNKNOWN_IS_FINAL = true,
+    BODY_BEFORE_ROW = true,
+    BODY_PER_REQUEST = true,
+    CHECK_AGAIN_AT_CLAIM = true,
+  ).*
+}
+
+module outbox_file_two_chats {
+  import outbox_file(
+    KEYS = Set("k1", "k2"),
+    FILES = Set("file"),
+    TEXTS = Set("text"),
+    CHATS = Set("x1", "x2"),
+    MAX_ROWS = 2,
     MAX_BODIES = 2,
     CLAIM_AFTER_UPLOAD = true,
     CLAIM_STORED = true,

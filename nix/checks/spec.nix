@@ -53,13 +53,25 @@ runCommand "spec" { nativeBuildInputs = [ quint ]; } ''
       --invariants oncePerClientKey itemHoldsItsRequest restFailsAfterAFailure lostChatNamesTheFirstPieceThatWaits noPieceWithoutTheOneBefore noPieceExpiresBeforeItsTurn handedAtMostOnce outcomeMatchesPhone toldTruth failedHasReason noSessionEndedFailure noQueuedItemThatCannotGo orderWithinChat windowIsKept replyStaysInItsSession noReplyRefusedForAKeyTheCompanionHolds heldKeyIsATarget
   done
   quint verify outbox.qnt --main outbox_settles --step anyStep --backend tlc --temporal itemsSettle
-  for m in claim_before_upload claim_in_memory unknown_goes_again row_before_body body_by_content no_second_look designed; do
+  for m in claim_before_upload claim_in_memory unknown_goes_again row_before_body body_by_content no_second_look designed two_chats; do
     quint test outbox_file_test.qnt --main $m
   done
-  quint verify outbox_file.qnt --main outbox_file_designed --backend tlc \
-    --invariants arrivesAtMostOnce aKeyArrivesAtMostOnce stateIsTrue unknownOnlyFromTheShareOn waitingFileIsOnDisk orderWithinChat phoneHoldsOnlyTheUpload
+  for m in designed two_chats; do
+    quint verify outbox_file.qnt --main outbox_file_$m --backend tlc \
+      --invariants arrivesAtMostOnce aKeyArrivesAtMostOnce stateIsTrue unknownOnlyFromTheShareOn waitingFileIsOnDisk orderWithinChat phoneHoldsOnlyTheUpload
+  done
   for t in rowsSettle bodiesGo; do
     quint verify outbox_file.qnt --main outbox_file_settles --backend tlc --temporal $t
+  done
+  for m in texts_take_each_slot ended_file_keeps_its_slot tries_are_forgotten_at_a_full_limit designed; do
+    quint test outbox_lanes_test.qnt --main $m
+  done
+  for m in one_send two_sends; do
+    quint verify outbox_lanes.qnt --main outbox_lanes_$m --backend tlc \
+      --invariants limitIsKept orderWithinChat onlyAWaitingFileHoldsASlot
+    for t in filesGetTheirClaim textsGetTheirClaim; do
+      quint verify outbox_lanes.qnt --main outbox_lanes_$m --backend tlc --temporal $t
+    done
   done
   for m in two_reads one_snapshot; do
     quint test stream_test.qnt --main $m

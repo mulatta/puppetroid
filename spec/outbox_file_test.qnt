@@ -23,10 +23,10 @@ module designed {
       .then(beginUpload(0))
       .then(uploadArrives)
       .then(claim(0))
-      .then(askPhone)
+      .then(askPhone("file"))
       .then(phoneActs(0))
       .then(seen)
-      .then(commit)
+      .then(commit("file"))
       .then(removeBody(0))
       .expect(and { s.rows.get(0).state == "executed", s.rows.get(0).arrived == 1, s.disk == Set(), s.phoneFiles == Set(), safety })
 
@@ -39,10 +39,10 @@ module designed {
       .then(beginUpload(0))
       .then(uploadArrives)
       .then(claim(0))
-      .then(askPhone)
+      .then(askPhone("file"))
       .then(phoneActs(0))
       .then(seen)
-      .then(commit)
+      .then(commit("file"))
       .then(storeBody("k1", "x1", "file"))
       .then(insertRow(ask("k1", "file", 2)))
       .expect(and { s.count == 1, s.rows.get(0).arrived == 1, s.disk == Set(0), safety })
@@ -57,10 +57,10 @@ module designed {
       .then(beginUpload(0))
       .then(uploadArrives)
       .then(claim(0))
-      .then(askPhone)
+      .then(askPhone("file"))
       .then(phoneActs(0))
       .then(seen)
-      .then(commit)
+      .then(commit("file"))
       .expect(and { s.rows.get(0).state == "executed", s.rows.get(0).arrived == 1, safety })
 
   run linkThatBreaksInTheUploadSendsItAgainTest =
@@ -73,10 +73,10 @@ module designed {
       .then(beginUpload(0))
       .then(uploadArrives)
       .then(claim(0))
-      .then(askPhone)
+      .then(askPhone("file"))
       .then(phoneActs(0))
       .then(seen)
-      .then(commit)
+      .then(commit("file"))
       .expect(and { s.rows.get(0).state == "executed", s.rows.get(0).arrived == 1, safety })
 
   run phoneThatSharesNothingGetsItAgainTest =
@@ -86,15 +86,15 @@ module designed {
       .then(beginUpload(0))
       .then(uploadArrives)
       .then(claim(0))
-      .then(refusedBefore)
-      .then(commit)
+      .then(refusedBefore("file"))
+      .then(commit("file"))
       .then(beginUpload(0))
       .then(uploadArrives)
       .then(claim(0))
-      .then(askPhone)
+      .then(askPhone("file"))
       .then(phoneActs(0))
       .then(seen)
-      .then(commit)
+      .then(commit("file"))
       .expect(and { s.rows.get(0).state == "executed", s.rows.get(0).arrived == 1, safety })
 
   run crashAfterTheShareIsUnknownAndFinalTest =
@@ -104,7 +104,7 @@ module designed {
       .then(beginUpload(0))
       .then(uploadArrives)
       .then(claim(0))
-      .then(askPhone)
+      .then(askPhone("file"))
       .then(phoneActs(0))
       .then(crash)
       .then(start)
@@ -119,10 +119,10 @@ module designed {
       .then(beginUpload(0))
       .then(uploadArrives)
       .then(claim(0))
-      .then(askPhone)
+      .then(askPhone("file"))
       .then(phoneActs(0))
-      .then(notSeen)
-      .then(commit)
+      .then(notSeen("file"))
+      .then(commit("file"))
       .expect(and { s.rows.get(0).state == "unknown", s.rows.get(0).arrived == 1, safety })
 
   run shareThatRunsAfterTheCrashFindsNoFileTest =
@@ -132,7 +132,7 @@ module designed {
       .then(beginUpload(0))
       .then(uploadArrives)
       .then(claim(0))
-      .then(askPhone)
+      .then(askPhone("file"))
       .then(crash)
       .then(start)
       .then(phoneActs(0))
@@ -168,14 +168,14 @@ module designed {
       .then(beginUpload(0))
       .then(uploadArrives)
       .then(claim(0))
-      .then(askPhone)
+      .then(askPhone("file"))
       .then(phoneActs(0))
       .then(seen)
-      .then(commit)
+      .then(commit("file"))
       .then(claim(1))
-      .then(askPhone)
+      .then(askPhone("text"))
       .then(phoneActs(1))
-      .then(commit)
+      .then(commit("text"))
       .expect(and { s.rows.get(1).state == "executed", s.rows.get(1).arrived == 1, safety })
 }
 
@@ -232,14 +232,14 @@ module claim_in_memory {
       .then(beginUpload(0))
       .then(uploadArrives)
       .then(claim(0))
-      .then(askPhone)
+      .then(askPhone("file"))
       .then(phoneActs(0))
       .then(crash)
       .then(start)
       .then(beginUpload(0))
       .then(uploadArrives)
       .then(claim(0))
-      .then(askPhone)
+      .then(askPhone("file"))
       .then(phoneActs(0))
       .expect(and { s.rows.get(0).arrived == 2, not(arrivesAtMostOnce) })
 }
@@ -269,14 +269,14 @@ module unknown_goes_again {
       .then(beginUpload(0))
       .then(uploadArrives)
       .then(claim(0))
-      .then(askPhone)
+      .then(askPhone("file"))
       .then(phoneActs(0))
-      .then(notSeen)
-      .then(commit)
+      .then(notSeen("file"))
+      .then(commit("file"))
       .then(beginUpload(0))
       .then(uploadArrives)
       .then(claim(0))
-      .then(askPhone)
+      .then(askPhone("file"))
       .then(phoneActs(0))
       .expect(and { s.rows.get(0).arrived == 2, not(arrivesAtMostOnce) })
 }
@@ -334,10 +334,10 @@ module body_by_content {
       .then(beginUpload(0))
       .then(uploadArrives)
       .then(claim(0))
-      .then(askPhone)
+      .then(askPhone("file"))
       .then(phoneActs(0))
       .then(seen)
-      .then(commit)
+      .then(commit("file"))
       .then(removeBody(0))
       .then(insertRow(ask("k2", "file", 0)))
       .expect(and { s.rows.get(1).state == "queued", s.disk == Set(), not(waitingFileIsOnDisk) })
@@ -370,7 +370,43 @@ module no_second_look {
       .then(uploadArrives)
       .then(read(0))
       .then(claim(0))
-      .then(askPhone)
+      .then(askPhone("file"))
       .then(phoneActs(0))
       .expect(and { s.rows.get(0).toldFailed, s.rows.get(0).arrived == 1, not(stateIsTrue) })
+}
+
+module two_chats {
+  import outbox_file(
+    KEYS = Set("k1", "k2"),
+    FILES = Set("file"),
+    TEXTS = Set("text"),
+    CHATS = Set("x1", "x2"),
+    MAX_ROWS = 2,
+    MAX_BODIES = 2,
+    CLAIM_AFTER_UPLOAD = true,
+    CLAIM_STORED = true,
+    UNKNOWN_IS_FINAL = true,
+    BODY_BEFORE_ROW = true,
+    BODY_PER_REQUEST = true,
+    CHECK_AGAIN_AT_CLAIM = true,
+  ).* from "./outbox_file"
+
+  run bothSendersAreInterruptedAtOnceTest =
+    init
+      .then(storeBody("k1", "x1", "file"))
+      .then(insertRow({ key: "k1", chat: "x1", content: "file", body: 0 }))
+      .then(storeBody("k2", "x2", "text"))
+      .then(insertRow({ key: "k2", chat: "x2", content: "text", body: 1 }))
+      .then(beginUpload(0))
+      .then(uploadArrives)
+      .then(claim(0))
+      .then(claim(1))
+      .then(askPhone("file"))
+      .then(askPhone("text"))
+      .expect(and { s.rows.get(0).state == "sending", s.rows.get(1).state == "sending", s.shares == Set(0, 1), safety })
+      .then(crash)
+      .then(start)
+      .then(phoneActs(0))
+      .then(phoneActs(1))
+      .expect(and { s.rows.get(0).state == "unknown", s.rows.get(1).state == "unknown", s.rows.get(0).arrived == 0, s.rows.get(1).arrived == 1, safety })
 }

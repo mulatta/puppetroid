@@ -687,7 +687,7 @@ with the texts, so a text behind a file waits for the end of the file.
 
 A person must not get a file twice, whatever crashes on the way.
 [`spec/outbox_file.qnt`](../../spec/outbox_file.qnt) is the model of the way, with
-the simpler designs that fail. The way of one file is:
+the simpler designs that fail in `spec/outbox_file_test.qnt`. The way of one file is:
 
 1. The bytes are on the disk of the service, and then the item is in the store.
 2. The file goes to the phone. That needs no screen, and texts of other chats leave
@@ -711,6 +711,29 @@ the simpler designs that fail. The way of one file is:
 A share that Android runs after a crash finds no file, because the phone deletes the
 file with the connection that put it. A chat that is denied during the upload gets
 nothing: the item fails as `chat_not_allowed`, and the claim does not take it.
+
+Two models cover the outbox with files. TLC went through every state of each setting,
+and the numbers are the distinct states.
+
+- [`spec/outbox_file.qnt`](../../spec/outbox_file.qnt) has the bodies and the crashes,
+  with one sender for texts and one for files that run at once. It checks that no item
+  goes twice, that each state is true, that a chat keeps its order, and that a file that
+  waits has its body. It has two items in one chat (343,466) and in two chats (260,136).
+  With one item (1,248), each item ends and its body goes.
+- [`spec/outbox_lanes.qnt`](../../spec/outbox_lanes.qnt) has the two senders and the
+  limit of sends that they share, without bodies and crashes. It has two files and two
+  texts, with a limit of one send (9,263) and of two (17,259). It checks that no more
+  sends than the limit count at once, that a chat keeps its order, and that only a
+  `queued` file holds a send back from a later text. A text that can leave gets its
+  claim, also when a file fails each time. So does a file whose tries reach the claim,
+  also when later texts keep coming and another file fails each time. This assumes that
+  each try ends, and that a text which goes again and again has an outcome at last.
+
+`spec/outbox_lanes_test.qnt` shows how the simpler designs fail: texts take each send,
+a file that ended keeps its send, and the file that fails goes first for ever. The model
+of the limit leaves two cases out. A link that comes back starts with no record of the
+tries. A file that was not tried yet goes before one that failed, so new files that keep
+coming can hold that one back until it expires.
 
 ### Two clients that send to one chat
 
