@@ -33,7 +33,8 @@ async def put(connection, ids, file, size):
     data = random.Random(size).randbytes(size)
     started = time.monotonic()
     device = Device(connection.call)
-    ids[file] = (await device.put_file(file, "image/png", io.BytesIO(data)))["file"]
+    entry = await device.put_file(file, "image/png", io.BytesIO(data))
+    ids[file] = entry["file"]
     return {
         "seconds": time.monotonic() - started,
         "sha256": hashlib.sha256(data).hexdigest(),
