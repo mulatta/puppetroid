@@ -1,3 +1,4 @@
+import hashlib
 import os
 from collections.abc import Collection, Iterable
 from dataclasses import dataclass
@@ -27,30 +28,45 @@ def picture_type(data: bytes) -> str | None:
 class Files:
     directory: Path
 
-    def write(self, sha256: str, data: bytes) -> None:
-        self.directory.mkdir(exist_ok=True)
-        partial = self.directory / f"{sha256}.partial"
-        with partial.open("wb") as file:
-            file.write(data)
-            file.flush()
-            os.fsync(file.fileno())
-        os.replace(partial, self.directory / sha256)
-        held = os.open(self.directory, os.O_RDONLY)
-        try:
-            os.fsync(held)
-        finally:
-            os.close(held)
-
-    def open(self, sha256: str) -> BinaryIO:
-        return (self.directory / sha256).open("rb")
-
-    def remove(self, sha256s: Iterable[str]) -> None:
-        for sha256 in sha256s:
-            (self.directory / sha256).unlink(missing_ok=True)
-
-    def keep_only(self, sha256s: Collection[str]) -> None:
+    def write(self, name: str, pieces: Iterable[bytes]) -> str:
         if not self.directory.exists():
-            return
-        for path in self.directory.iterdir():
-            if path.name not in sha256s:
-                path.unlink()
+            self.directory.mkdir(exist_ok=True)
+            _sync(self.directory.parent)
+        digest = hashlib.sha256()
+        partial = self.directory / f"{name}.partial"
+        try:
+            with partial.open("wb") as file:
+                for piece in pieces:
+                    digest.update(piece)
+                    file.write(piece)
+                file.flush()
+                os.fsync(file.fileno())
+        except BaseException:
+            partial.unlink(missing_ok=True)
+            raise
+        os.replace(partial, self.directory / name)
+        _sync(self.directory)
+        return digest.hexdigest()
+
+    def open(self, name: str) -> BinaryIO:
+        return (self.directory / name).open("rb")
+
+    def names(self) -> list[str]:
+        if not self.directory.exists():
+            return []
+        return [path.name for path in self.directory.iterdir()]
+
+    def remove(self, names: Iterable[str]) -> None:
+        for name in names:
+            (self.directory / name).unlink(missing_ok=True)
+
+    def keep_only(self, names: Collection[str]) -> None:
+        self.remove(set(self.names()).difference(names))
+
+
+def _sync(directory: Path) -> None:
+    held = os.open(directory, os.O_RDONLY)
+    try:
+        os.fsync(held)
+    finally:
+        os.close(held)

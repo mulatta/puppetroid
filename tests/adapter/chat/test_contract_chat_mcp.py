@@ -52,8 +52,8 @@ class Contract(McpCase):
     def test_each_answer_has_the_shape_the_contract_lists(self):
         picture = Kept(hashlib.sha256(JPEG).hexdigest(), "image/jpeg", len(JPEG))
         notes = Kept(hashlib.sha256(b"notes").hexdigest(), "text/plain", 5, "notes")
-        self.files.write(picture.sha256, JPEG)
-        self.files.write(notes.sha256, b"notes")
+        self.files.write(picture.sha256, (JPEG,))
+        self.files.write(notes.sha256, (b"notes",))
         lost = NotKept(Missing.NOT_CARRIED, name="report.pdf")
         stored = self.notify(files=[picture, notes, lost], text=PICTURE)[0]
         image, text, _ = (file.id for file in stored.files)
@@ -98,7 +98,7 @@ class Limits(McpCase):
         super().setUp()
         self.store.declare(rights(CLIENT, none=[OTHER]))
         picture = Kept(hashlib.sha256(JPEG).hexdigest(), "image/jpeg", len(JPEG))
-        self.files.write(picture.sha256, JPEG)
+        self.files.write(picture.sha256, (JPEG,))
         stored = self.notify(files=[picture], text=PICTURE)[0]
         sent = {"chat": "2002", "text": "invented answer", "after": stored.seq}
         self.given = {

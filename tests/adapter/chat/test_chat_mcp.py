@@ -404,7 +404,7 @@ class Messages(McpCase):
 class FileTool(McpCase):
     def kept(self, data, mime, name=None):
         kept = Kept(hashlib.sha256(data).hexdigest(), mime, len(data), name)
-        self.files.write(kept.sha256, data)
+        self.files.write(kept.sha256, (data,))
         return self.notify(files=[kept], text=PICTURE)[0].files[0].id
 
     def test_a_picture_comes_as_an_image_after_its_name(self):

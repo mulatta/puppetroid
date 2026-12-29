@@ -10,6 +10,7 @@ from invented import rights
 
 from puppetroid.adapter.chat import outbox
 from puppetroid.adapter.chat.channel import Executed, Failed, Retry, Unknown
+from puppetroid.adapter.chat.files import Files
 from puppetroid.adapter.chat.model import (
     Message,
     NotServed,
@@ -90,6 +91,7 @@ class FakeChannel:
 class OutboxCase(unittest.TestCase):
     def setUp(self):
         self.path = Path(self.enterContext(tempfile.TemporaryDirectory())) / "db"
+        self.bodies = Files(self.path.with_name("outgoing"))
         self.store = self.open()
         self.store.declare(rights(CLIENT, OTHER))
         self.store.assign("2002", CLIENT)
@@ -99,6 +101,11 @@ class OutboxCase(unittest.TestCase):
         store = Store(self.path, SCHEMA)
         self.addCleanup(store.close)
         return store
+
+    def start_again(self):
+        self.store.close()
+        self.store = self.open()
+        outbox.recover(self.store, self.bodies)
 
     def notify(self, chat_id="2002", account_id="1001", reply=True):
         self.message_id += 1
@@ -353,13 +360,11 @@ class Restart(OutboxCase):
         with self.assertRaises(Crash):
             Sender(self.store, FakeChannel(Crash())).send_next(lambda: 0)
         self.assertEqual(self.state(queued), State.SENDING)
-        self.store.close()
-        self.store = self.open()
+        self.start_again()
         return queued
 
     def test_item_found_in_sending_at_start_becomes_unknown(self):
         queued = self.crash_while_sending()
-        Sender(self.store, FakeChannel())
         self.assertEqual(self.state(queued), State.UNKNOWN)
 
     def test_unknown_item_is_never_sent_again(self):
@@ -367,7 +372,7 @@ class Restart(OutboxCase):
         owner = FakeChannel()
         sender = Sender(self.store, owner)
         self.assertIsNone(sender.send_next(lambda: 0))
-        Sender(self.store, owner)
+        outbox.recover(self.store, self.bodies)
         self.assertIsNone(sender.send_next(lambda: 0))
         self.assertEqual(owner.calls, [])
 
@@ -381,8 +386,7 @@ class Restart(OutboxCase):
     def test_queued_item_leaves_after_a_restart(self):
         self.live("2002")
         queued = enqueue(self.store, "2002", "invented answer", "key-1")
-        self.store.close()
-        self.store = self.open()
+        self.start_again()
         Sender(self.store, FakeChannel()).send_next(lambda: 0)
         self.assertEqual(self.state(queued), State.EXECUTED)
 
@@ -390,8 +394,40 @@ class Restart(OutboxCase):
         self.live("2002")
         queued = enqueue(self.store, "2002", "invented answer", "key-1")
         Sender(self.store, FakeChannel()).send_next(lambda: 0)
-        Sender(self.store, FakeChannel())
+        self.start_again()
         self.assertEqual(self.state(queued), State.EXECUTED)
+
+
+class Bodies(OutboxCase):
+    def queue(self, chat_id, key, state="queued"):
+        self.bodies.write(key, (b"invented",))
+        queued = enqueue(self.store, chat_id, File("a.png", "a" * 64, key), key)
+        self.store.db.execute(
+            "UPDATE outbox SET state = ? WHERE id = ?", (state, queued.id)
+        )
+        return queued
+
+    def test_start_keeps_the_bodies_of_the_files_that_wait_and_no_other(self):
+        self.live("2002")
+        self.queue("2002", "waits")
+        sending = self.queue("2002", "sending", "sending")
+        for state in ("executed", "failed", "unknown"):
+            self.queue("2002", state, state)
+        self.bodies.write("nameless", (b"invented",))
+        (self.bodies.directory / "broken.partial").write_bytes(b"inv")
+        outbox.recover(self.store, self.bodies)
+        self.assertEqual(self.bodies.names(), ["waits"])
+        self.assertEqual(self.state(sending), State.UNKNOWN)
+
+    def test_body_goes_with_the_end_of_its_file_and_not_before_it_has_a_row(self):
+        self.live("2002")
+        for state in ("queued", "sending", "executed", "failed", "unknown"):
+            self.queue("2002", state, state)
+        self.bodies.write("before-its-row", (b"invented",))
+        outbox.remove_ended(self.store, self.bodies)
+        self.assertEqual(
+            sorted(self.bodies.names()), ["before-its-row", "queued", "sending"]
+        )
 
 
 class Order(OutboxCase):
@@ -606,6 +642,7 @@ class Expiry(OutboxCase):
         on_its_way = enqueue(self.store, "2002", "invented first", "key-1")
         with self.assertRaises(Crash):
             Sender(self.store, FakeChannel(Crash())).send_next(lambda: 0)
+        self.start_again()
         sent = enqueue(self.store, "2003", "invented second", "key-2")
         Sender(self.store, FakeChannel()).send_next(lambda: 0)
         late = 5 * LIFETIME_MS
@@ -1133,8 +1170,7 @@ class Pieces(OutboxCase):
         queued = pieces(self.store, "2002", [FIRST, SECOND, THIRD], "key-1")
         with self.assertRaises(Crash):
             Sender(self.store, FakeChannel(Crash())).send_next(lambda: 0)
-        self.store.close()
-        self.store = self.open()
+        self.start_again()
         owner = FakeChannel()
         self.sent(Sender(self.store, owner))
         self.assertEqual(owner.calls, [])

@@ -11,7 +11,7 @@ from unittest import mock
 from invented import APP, ingest, parse, posted, rights
 
 from puppetroid.adapter import COMMAND_FD
-from puppetroid.adapter.chat.cli import command, database, files, main, parser
+from puppetroid.adapter.chat.cli import bodies, command, database, files, main, parser
 from puppetroid.adapter.chat.model import (
     AccountMismatch,
     Arrived,
@@ -613,7 +613,7 @@ class Reset(unittest.TestCase):
 
     def test_reset_removes_the_files(self):
         kept = Kept("a" * 64, "image/jpeg", 9)
-        files(self.state).write(kept.sha256, b"invented")
+        files(self.state).write(kept.sha256, (b"invented",))
         event = posted(3, 3003, "2002")
         parsed = parse(event)
         assert not isinstance(parsed, ParseFailure)
@@ -623,6 +623,11 @@ class Reset(unittest.TestCase):
         self.assertEqual(self.reset()[0], 0)
         self.assertEqual(list((self.state / "files").iterdir()), [])
         self.assertEqual(self.store.kept_hashes(), set())
+
+    def test_reset_removes_the_bodies_of_the_files_that_waited(self):
+        bodies(self.state).write("invented-body", (b"invented",))
+        self.assertEqual(self.reset()[0], 0)
+        self.assertEqual(bodies(self.state).names(), [])
 
     def test_reset_clears_another_account_and_takes_the_next_one(self):
         other = posted(3, 3003, "2005", account_id="1009")

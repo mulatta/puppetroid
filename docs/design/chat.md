@@ -816,6 +816,11 @@ The service writes a file as `<hash>.partial`, syncs it, and renames it before i
 stores the message. At its start it removes every file that no message names, so a
 crash leaves no half file and no message whose file is still to come.
 
+The bodies of the files in the outbox are in `outgoing`, beside `files`. Before it
+serves, the service turns each item that a crash left in `sending` into `unknown`,
+and removes every body that no `queued` item names. While it runs, it removes the
+body of an item within a second after the item ended.
+
 | Table | Holds |
 | --- | --- |
 | `store` | The generation, which `account reset` changes |

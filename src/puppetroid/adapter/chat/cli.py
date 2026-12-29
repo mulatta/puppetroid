@@ -1,5 +1,6 @@
 import argparse
 import asyncio
+import contextlib
 import json
 import logging
 import os
@@ -41,6 +42,7 @@ from puppetroid.adapter.chat.outbox import (
     clock_ms,
     enqueue,
     held,
+    recover,
 )
 from puppetroid.adapter.chat.payload import File, Text
 from puppetroid.adapter.chat.service import Limits, Service
@@ -73,6 +75,10 @@ def database(state_dir: Path) -> Path:
 
 def files(state_dir: Path) -> Files:
     return Files(state_dir / "files")
+
+
+def bodies(state_dir: Path) -> Files:
+    return Files(state_dir / "outgoing")
 
 
 def parser(app: Adapter) -> argparse.ArgumentParser:
@@ -714,6 +720,7 @@ def _reset(state_dir: Path, schema: Schema) -> int:
         finally:
             store.close()
         files(state_dir).keep_only(())
+        bodies(state_dir).keep_only(())
     if allowed:
         print(*allowed, sep="\n")
         print(
@@ -742,6 +749,9 @@ def _serve(app: Adapter, args: argparse.Namespace) -> int:
                 for name, send in args.senders
             },
         )
+        sent = bodies(args.state_dir)
+        with contextlib.closing(Store(path, app.schema)) as store:
+            recover(store, sent)
         feed, wake = Feed(), threading.Event()
         board = Board(Status(Down(clock_ms())))
         kept = files(args.state_dir)
@@ -766,6 +776,7 @@ def _serve(app: Adapter, args: argparse.Namespace) -> int:
             wake,
             board,
             kept,
+            sent,
             Limits(args.max_file_bytes, args.max_total_bytes),
             args.sends_per_minute,
             args.reply_lifetime * 1000,

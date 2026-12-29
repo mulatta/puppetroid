@@ -334,6 +334,7 @@ class Attached(unittest.IsolatedAsyncioTestCase):
             threading.Event(),
             Board(Status(Down(1))),
             Files(self.root / "files"),
+            Files(self.root / "outgoing"),
             limits or Limits(),
         )
         task = asyncio.create_task(service.run())

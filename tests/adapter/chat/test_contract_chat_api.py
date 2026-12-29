@@ -122,7 +122,7 @@ class Answers(ApiCase):
         super().setUp()
         self.board.post(Status(Up(NOW_MS - 60_000, True)))
         kept = Kept(hashlib.sha256(JPEG).hexdigest(), "image/jpeg", len(JPEG))
-        self.files.write(kept.sha256, JPEG)
+        self.files.write(kept.sha256, (JPEG,))
         self.notify(text="invented text")
         self.file_id = self.notify(files=[kept], text=PICTURE)[0].files[0].id
         self.notify(files=[NotKept(Missing.NOT_CARRIED, name="report.pdf")])

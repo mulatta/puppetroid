@@ -1,3 +1,4 @@
+import hashlib
 import tempfile
 import unittest
 from pathlib import Path
@@ -43,29 +44,44 @@ class Kept(unittest.TestCase):
             return file.read()
 
     def test_written_file_is_read_back_under_its_hash(self):
-        self.files.write(ONE, JPEG)
+        self.files.write(ONE, (JPEG,))
         self.assertEqual(self.read(ONE), JPEG)
         self.assertEqual(self.names(), [ONE])
 
     def test_file_written_again_is_the_same_one(self):
-        self.files.write(ONE, JPEG)
-        self.files.write(ONE, JPEG)
+        self.files.write(ONE, (JPEG,))
+        self.files.write(ONE, (JPEG,))
         self.assertEqual((self.names(), self.read(ONE)), ([ONE], JPEG))
+
+    def test_file_is_written_in_pieces_and_tells_its_hash(self):
+        told = self.files.write(ONE, iter((JPEG[:5], JPEG[5:])))
+        self.assertEqual(told, hashlib.sha256(JPEG).hexdigest())
+        self.assertEqual(self.read(ONE), JPEG)
+
+    def test_file_whose_pieces_break_off_leaves_nothing(self):
+        def pieces():
+            yield JPEG
+            self.assertEqual(self.names(), [f"{ONE}.partial"])
+            raise ConnectionResetError
+
+        with self.assertRaises(ConnectionResetError):
+            self.files.write(ONE, pieces())
+        self.assertEqual(self.names(), [])
 
     def test_file_that_was_never_written_is_not_found(self):
         with self.assertRaises(FileNotFoundError):
             self.files.open(ONE)
 
     def test_removed_file_is_gone_and_removing_it_again_is_no_error(self):
-        self.files.write(ONE, JPEG)
-        self.files.write(TWO, JPEG)
+        self.files.write(ONE, (JPEG,))
+        self.files.write(TWO, (JPEG,))
         self.files.remove([ONE])
         self.files.remove([ONE])
         self.assertEqual(self.names(), [TWO])
 
     def test_only_the_named_files_stay(self):
-        self.files.write(ONE, JPEG)
-        self.files.write(TWO, JPEG)
+        self.files.write(ONE, (JPEG,))
+        self.files.write(TWO, (JPEG,))
         (self.directory / f"{ONE}.partial").write_bytes(JPEG[:5])
         self.files.keep_only({TWO})
         self.assertEqual(self.names(), [TWO])

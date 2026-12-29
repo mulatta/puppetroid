@@ -27,6 +27,7 @@ from invented import (
     unready,
 )
 
+from puppetroid.adapter.chat import service
 from puppetroid.adapter.chat.api import Api, Server
 from puppetroid.adapter.chat.channel import Link
 from puppetroid.adapter.chat.feed import Feed
@@ -43,7 +44,7 @@ from puppetroid.adapter.chat.model import (
 )
 from puppetroid.adapter.chat.notification import SCHEMA
 from puppetroid.adapter.chat.outbox import Sender, clock_ms, enqueue, item
-from puppetroid.adapter.chat.payload import Text
+from puppetroid.adapter.chat.payload import File, Text
 from puppetroid.adapter.chat.service import Limits, Service
 from puppetroid.adapter.chat.status import Board, Down, Status, Up
 from puppetroid.adapter.chat.store import Store
@@ -63,6 +64,7 @@ class ServiceCase(unittest.IsolatedAsyncioTestCase):
         root = Path(self.enterContext(tempfile.TemporaryDirectory()))
         self.database = root / "db"
         self.files = Files(root / "files")
+        self.bodies = Files(root / "outgoing")
         self.store = Store(self.database, SCHEMA)
         self.addCleanup(self.store.close)
         self.store.declare(rights("first"))
@@ -87,6 +89,7 @@ class ServiceCase(unittest.IsolatedAsyncioTestCase):
             self.wake,
             self.board,
             self.files,
+            self.bodies,
             limits or Limits(),
         )
 
@@ -516,7 +519,7 @@ class Pictures(ServiceCase):
         first.cancel()
         await asyncio.wait([first])
         orphan = "c" * 64
-        self.files.write(orphan, picture())
+        self.files.write(orphan, (picture(),))
         (self.files.directory / f"{orphan}.partial").write_bytes(b"invented")
         self.serve(limits=Limits(max_file=50, max_total=50))
         await self.eventually(lambda: set(self.on_disk()) == {self.kept(new).sha256})
@@ -632,6 +635,31 @@ class Sending(ServiceCase):
         await self.eventually(lambda: self.shown(failed)[0] is State.FAILED)
         self.assertEqual(self.shown(failed), (State.FAILED, "too_long"))
         self.assertEqual(self.owner.replies, [])
+
+
+class Bodies(ServiceCase):
+    async def test_body_of_a_file_that_ended_goes_also_without_the_owner(self):
+        await self.owner.stop()
+        self.store.allow("2002")
+        self.bodies.write("body-1", (b"invented",))
+        sent = File("a.png", "a" * 64, "body-1")
+        enqueue(self.store, "first", "2002", sent, "key-1", clock_ms(), 60_000)
+        self.serve()
+        await asyncio.sleep(0.05)
+        self.assertEqual(self.bodies.names(), ["body-1"])
+        self.store.deny("2002")
+        await self.eventually(lambda: self.bodies.names() == [])
+        await self.owner.start()
+
+    async def test_service_ends_with_the_error_that_ended_the_sweep(self):
+        error = sqlite3.OperationalError("invented failure of the store")
+        with (
+            mock.patch.object(service, "remove_ended", side_effect=error),
+            self.assertRaises(sqlite3.OperationalError) as raised,
+        ):
+            async with asyncio.timeout(WAIT):
+                await self.service().run()
+        self.assertIs(raised.exception, error)
 
 
 class Stop(ServiceCase):

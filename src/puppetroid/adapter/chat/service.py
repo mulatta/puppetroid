@@ -4,7 +4,7 @@ import hashlib
 import logging
 import threading
 from collections import Counter
-from collections.abc import AsyncGenerator
+from collections.abc import AsyncGenerator, Callable
 from dataclasses import dataclass, replace
 from pathlib import Path
 
@@ -40,7 +40,12 @@ from puppetroid.adapter.chat.model import (
     State,
     Stored,
 )
-from puppetroid.adapter.chat.outbox import LIFETIME_S, Sender, clock_ms
+from puppetroid.adapter.chat.outbox import (
+    LIFETIME_S,
+    Sender,
+    clock_ms,
+    remove_ended,
+)
 from puppetroid.adapter.chat.status import Board, Down, Finding, Status, Up
 from puppetroid.adapter.chat.store import Schema, Store
 
@@ -75,6 +80,7 @@ class Service:
     wake: threading.Event
     board: Board
     files: Files
+    bodies: Files
     limits: Limits
     sends_per_minute: int | None = None
     lifetime_ms: int = LIFETIME_S * 1000
@@ -82,13 +88,24 @@ class Service:
     async def run(self) -> None:
         store = Store(self.database, self.adapter.schema)
         channel = self.adapter.channel(self.link)
+        sweeping = asyncio.create_task(self._sweep(store))
+        sweeping.add_done_callback(_cancel_on_failure(asyncio.current_task()))
         try:
             store.evict(self.limits.max_total)
             self.files.keep_only(store.kept_hashes())
             async with contextlib.aclosing(channel.receive(store)) as received:
                 await self._attend(store, channel, received)
         finally:
-            store.close()
+            sweeping.cancel()
+            try:
+                await _ended(sweeping)
+            finally:
+                store.close()
+
+    async def _sweep(self, store: Store) -> None:
+        while True:
+            remove_ended(store, self.bodies)
+            await asyncio.sleep(IDLE_S)
 
     async def _attend(
         self, store: Store, channel: Channel, received: AsyncGenerator[News]
@@ -230,11 +247,10 @@ class Service:
         if mime is None:
             return NotKept(Missing.UNSUPPORTED_TYPE, file.mime, size)
         sha256 = file.sha256 or hashlib.sha256(data).hexdigest()
-        await asyncio.to_thread(self.files.write, sha256, data)
+        await asyncio.to_thread(self.files.write, sha256, (data,))
         return Kept(sha256, mime, size)
 
     def _start(self, channel: Channel, lost: threading.Event) -> Sending:
-        task = asyncio.current_task()
         done = asyncio.get_running_loop().run_in_executor(
             None,
             send_until_lost,
@@ -248,21 +264,31 @@ class Service:
             self.sends_per_minute,
             self.lifetime_ms,
         )
-        done.add_done_callback(lambda ended: _cancel_on_failure(ended, task))
+        done.add_done_callback(_cancel_on_failure(asyncio.current_task()))
         return Sending(lost, done)
 
     async def _stop(self, sending: Sending | None) -> None:
         if sending is not None:
             sending.lost.set()
             self.wake.set()
-            await sending.done
+            await _ended(sending.done)
 
 
 def _cancel_on_failure(
-    ended: asyncio.Future[None], task: asyncio.Task[object] | None
-) -> None:
-    if not ended.cancelled() and ended.exception() is not None and task is not None:
-        task.cancel()
+    task: asyncio.Task[object] | None,
+) -> Callable[[asyncio.Future[None]], None]:
+    def cancel(ended: asyncio.Future[None]) -> None:
+        if not ended.cancelled() and ended.exception() is not None and task is not None:
+            task.cancel()
+
+    return cancel
+
+
+async def _ended(*futures: asyncio.Future[None]) -> None:
+    await asyncio.wait(futures)
+    for future in futures:
+        if not future.cancelled():
+            future.result()
 
 
 def _declined(file: Offered, chat_allowed: bool, max_file: int) -> Missing | None:

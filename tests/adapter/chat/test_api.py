@@ -138,7 +138,7 @@ class ApiCase(unittest.TestCase):
 
     def keep(self, data, chat_id="2002", allow=True, mime="image/jpeg", **fields):
         kept = Kept(hashlib.sha256(data).hexdigest(), mime, len(data))
-        self.files.write(kept.sha256, data)
+        self.files.write(kept.sha256, (data,))
         return self.notify(chat_id, allow, [kept], text=PHOTO, **fields)[0]
 
     def fetch(self, path, token=TOKEN):
@@ -1503,7 +1503,7 @@ class Events(ApiCase):
     def test_message_lists_each_of_its_files_in_order_with_its_name(self):
         data = picture(64)
         kept = Kept(hashlib.sha256(data).hexdigest(), "image/jpeg", 64, "a\n/b.jpg")
-        self.files.write(kept.sha256, data)
+        self.files.write(kept.sha256, (data,))
         lost = NotKept(Missing.LOST, "image/png", None, 'invented "two".png')
         self.notify()
         (stored,) = self.notify(files=[kept, lost, replace(kept, name="last.jpg")])
@@ -1872,7 +1872,7 @@ class Fetch(ApiCase):
             for data in (one, two)
         ]
         for file, data in zip(kept, (one, two), strict=True):
-            self.files.write(file.sha256, data)
+            self.files.write(file.sha256, (data,))
         mine = self.notify(files=kept)[0].files
         other = self.notify("2003", files=kept)[0].files
         for files, token in ((mine, TOKEN), (other, OTHER_TOKEN)):

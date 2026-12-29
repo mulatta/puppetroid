@@ -10,6 +10,7 @@ from puppetroid.adapter.chat.channel import (
     Sends,
     Unknown,
 )
+from puppetroid.adapter.chat.files import Files
 from puppetroid.adapter.chat.model import (
     EXPIRED,
     OPERATOR,
@@ -224,6 +225,29 @@ def counts(
     return found, first_queued_expiry_ms
 
 
+def recover(store: Store, bodies: Files) -> None:
+    with store.transaction() as db:
+        interrupted = db.execute(
+            "SELECT id FROM outbox WHERE state = ?", (State.SENDING.value,)
+        ).fetchall()
+        for row in interrupted:
+            _move(db, row["id"], State.SENDING, State.UNKNOWN)
+    waiting = store.db.execute(
+        "SELECT file_body FROM outbox WHERE state = ? AND file_body IS NOT NULL",
+        (State.QUEUED.value,),
+    )
+    bodies.keep_only({row["file_body"] for row in waiting})
+
+
+def remove_ended(store: Store, bodies: Files) -> None:
+    for body in bodies.names():
+        row = store.db.execute(
+            "SELECT state FROM outbox WHERE file_body = ?", (body,)
+        ).fetchone()
+        if row is not None and not TRANSITIONS[State(row["state"])]:
+            bodies.remove((body,))
+
+
 class Sender:
     def __init__(
         self,
@@ -236,12 +260,6 @@ class Sender:
         self._channel = channel
         self._sends_per_minute = sends_per_minute
         self._lifetime_ms = lifetime_ms
-        with store.transaction() as db:
-            interrupted = db.execute(
-                "SELECT id FROM outbox WHERE state = ?", (State.SENDING.value,)
-            ).fetchall()
-            for row in interrupted:
-                _move(db, row["id"], State.SENDING, State.UNKNOWN)
 
     def send_next(self, clock: Callable[[], int]) -> Item | None:
         with self._store.transaction() as db:

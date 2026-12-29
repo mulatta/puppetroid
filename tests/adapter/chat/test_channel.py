@@ -161,6 +161,7 @@ class ChannelCase(unittest.IsolatedAsyncioTestCase):
             self.wake,
             self.board,
             Files(root / "files"),
+            Files(root / "outgoing"),
             Limits(),
         )
         task = asyncio.create_task(service.run())

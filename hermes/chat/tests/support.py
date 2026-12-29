@@ -172,7 +172,7 @@ class Served:
 
     def keep(self, data, mime="image/jpeg", text=PHOTO, chat_id=ALLOWED):
         kept = Kept(hashlib.sha256(data).hexdigest(), mime, len(data))
-        self.files.write(kept.sha256, data)
+        self.files.write(kept.sha256, (data,))
         return self.record(chat_id, text=text, file=kept).files[0].id
 
     def leave(self, *results):

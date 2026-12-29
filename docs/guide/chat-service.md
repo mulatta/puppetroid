@@ -73,9 +73,9 @@ puppetroid.adapters.example.chat.sendsPerMinute = 20;
   Without a limit, the service holds no message back for its pace.
 - Among the messages that can leave, the service sends the oldest first. A
   message can leave when its chat can take a send, which a chat without a
-  reply target cannot, and no earlier message of the same client waits for
-  the same chat. A message that cannot leave does not hold back a message
-  of another chat, so a later message can leave before an earlier one. When
+  reply target cannot, and no earlier message waits for the same chat. A
+  message that cannot leave does not hold back a message of another chat, so
+  a later message can leave before an earlier one. When
   every message can leave and all expire at the same moment, the last
   messages of a backlog that is larger than the limit lets through expire.
 - A client can store a long reply as several messages in one request. Each
