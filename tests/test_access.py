@@ -105,6 +105,7 @@ GROUPS = {
         "device.shell",
         "audit.verify",
         "audit.find",
+        "audit.content",
         "access.list",
     ),
 }

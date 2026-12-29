@@ -61,7 +61,9 @@ class Recorded:
         def written() -> bytes:
             self.audit.settled(self.audit.last()[0]).result(5)
             drain()
-            files = b"".join(p.read_bytes() for p in (directory / "audit").iterdir())
+            files = b"".join(
+                p.read_bytes() for p in (directory / "audit").glob("metadata-*")
+            )
             return files + b"".join(received)
 
         return written

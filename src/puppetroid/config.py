@@ -16,6 +16,7 @@ from .adapter.rights import string as _string
 from .adapter.rights import table as _object
 from .adapter.selector import Selector, SelectorError, parse_selector
 from .apk import ApkError, read_apk
+from .audit import CONTENT_DAYS
 from .model import (
     APP_OP_MODES,
     APP_TARGETS,
@@ -93,6 +94,7 @@ class Config:
     server_idle: dict[str, int] = field(default_factory=dict)
     audio_links: dict[str, str] = field(default_factory=dict)
     dials: dict[str, DialLimits] = field(default_factory=dict)
+    content_days: int = CONTENT_DAYS
 
 
 def _choice[T: str](value: Any, choices: tuple[T, ...], where: str) -> T:
@@ -315,6 +317,12 @@ def _seconds(value: Any, where: str, least: int = 1) -> int:
     return value
 
 
+def _days(value: Any, where: str) -> int:
+    if not isinstance(value, int) or isinstance(value, bool) or not 1 <= value <= 3650:
+        raise ConfigError(f"{where}: expected 1 to 3650 days")
+    return value
+
+
 def _bytes(value: Any, where: str) -> int:
     if not isinstance(value, int) or isinstance(value, bool) or value < 0:
         raise ConfigError(f"{where}: expected a number of bytes")
@@ -497,6 +505,7 @@ def parse_config(value: Any, environ: Mapping[str, str] = os.environ) -> Config:
                 )
         screen = _screen(fields, where, requires)
         adapters[name] = Adapter(device, user, requires, claims, screen)
+    kept = _fields(top.get("audit", {}), "audit", {"contentDays"})
     operators = top.get("operators", [])
     if not isinstance(operators, list) or not all(
         isinstance(user, str) and user for user in operators
@@ -514,6 +523,7 @@ def parse_config(value: Any, environ: Mapping[str, str] = os.environ) -> Config:
         server_idle,
         audio_links,
         dials,
+        _days(kept.get("contentDays", CONTENT_DAYS), "audit.contentDays"),
     )
 
 

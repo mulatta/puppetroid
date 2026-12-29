@@ -1398,7 +1398,7 @@ class Tools(Served):
                     await self.tool("app_start", **arguments),
                     (False, f"done. {SAME}"),
                 )
-                self.assertEqual(self.phone.calls[0], ("am start", opened))
+                self.assertEqual(self.phone.calls[1], ("am start", opened))
 
     async def test_app_start_without_a_package_or_a_link_starts_nothing(self):
         await self.tool("nodes")

@@ -7,6 +7,7 @@ import json
 import os
 import queue
 import re
+import secrets
 import socket
 import threading
 import time
@@ -24,7 +25,11 @@ from .contract import OWNER
 IDENTIFIER = "puppetroid-audit"
 JOURNAL = Path("/run/systemd/journal/socket")
 KEPT_MONTHS = 3
+CONTENT_DAYS = 30
+DAY = 86400
+MASKED = re.compile(r"•+.?", re.DOTALL)
 FILE = re.compile(r"metadata-(\d{4})-(\d{2})\.jsonl")
+CONTENT = re.compile(r"content-(\d{4}-\d{2}-\d{2})\.jsonl")
 TAIL = 4096
 
 
@@ -104,6 +109,7 @@ class OpRecord:
     adb: Sequence[int] | None = None
     run: int | None = None
     claim: str | None = None
+    app: str | None = None
 
 
 @dataclass(frozen=True)
@@ -271,11 +277,35 @@ type Record = (
 )
 type Sink = Callable[[str, float], None]
 type Last = tuple[int, str | None]
-type Pending = tuple[int, str, float]
+
+
+@dataclass(frozen=True)
+class Pending:
+    id: int
+    line: str
+    at: float
+    content: str | None = None
+
+
+@dataclass(frozen=True)
+class Held:
+    record: dict[str, Any]
+    content: dict[str, Any]
+
+
+@dataclass(frozen=True)
+class Gone:
+    why: str
+    record: dict[str, Any] | None = None
 
 
 def private(op: str, given: Mapping[str, Any]) -> bool:
-    return any(ARGS.get(op, {}).get(name) in HASHED for name in given)
+    return bool(clear(op, given))
+
+
+def clear(op: str, given: Mapping[str, Any]) -> dict[str, Any]:
+    rules = ARGS.get(op, {})
+    return {name: value for name, value in given.items() if rules.get(name) in HASHED}
 
 
 def chained(line: bytes) -> str:
@@ -443,6 +473,43 @@ class Audit:
             if named in line
         ]
 
+    def content(self, id: int) -> Held | Gone:
+        named = f'{{"id":{id},'.encode()
+        found = next(
+            (
+                line
+                for _, path in self._kept(self.last()[0])
+                for line in _lines(path)
+                if line.startswith(named)
+            ),
+            None,
+        )
+        if found is None:
+            return Gone("no record has this id")
+        record = json.loads(found)
+        if "content" not in record:
+            return Gone("the record has no content", record)
+        assert self.ledger is not None
+        path = self.ledger.directory / f"content-{_day(record['time'])}.jsonl"
+        try:
+            lines = [line for line in _lines(path) if line.startswith(named)]
+        except FileNotFoundError:
+            return Gone("the content is no longer kept", record)
+        for line in lines:
+            if chained(line) == record["content"]:
+                return Held(record, json.loads(line)["content"])
+        return Gone(
+            "the content was changed" if lines else "the content is missing", record
+        )
+
+    def expire(self) -> None:
+        if self.ledger is not None:
+            self.ledger.expire(self.clock())
+
+    def keep(self, days: int) -> None:
+        if self.ledger is not None:
+            self.ledger.content_days = days
+
     def _kept(self, through: int) -> list[tuple[str, Path]]:
         if self.ledger is None:
             raise FileNotFoundError("the owner keeps no audit file")
@@ -523,11 +590,11 @@ class Audit:
             inner = step
         return inner
 
-    def record(self, record: Record) -> int:
+    def record(self, record: Record, content: Mapping[str, Any] | None = None) -> int:
         with self.lock:
             if isinstance(record, RunRecord | LeaseRecord):
                 self._write_pending(record.device)
-            return self._write(record)
+            return self._write(record, content)
 
     def fold(self, record: AdbRecord) -> None:
         with self.lock:
@@ -576,7 +643,7 @@ class Audit:
             self._write(repeats.folded())
             repeats.count = 0
 
-    def _write(self, record: Record) -> int:
+    def _write(self, record: Record, content: Mapping[str, Any] | None = None) -> int:
         fields = {k: v for k, v in asdict(record).items() if v is not None}
         if isinstance(record, AudioRecord):
             fields["call"] = record.call
@@ -584,6 +651,13 @@ class Audit:
             self.calls.add(record.call)
         now = round(self.clock(), 3)
         self.id += 1
+        shown = None
+        if content:
+            shown = json.dumps(
+                {"id": self.id, "salt": secrets.token_hex(16), "content": content},
+                separators=(",", ":"),
+            )
+            fields["content"] = chained(shown.encode())
         line = json.dumps(
             {"id": self.id, "time": now, "prev": self.prev, "kind": record.kind}
             | fields,
@@ -591,7 +665,7 @@ class Audit:
         )
         self.prev = chained(line.encode())
         if self.ledger is not None:
-            self.ledger.submit(self.id, line, now)
+            self.ledger.submit(Pending(self.id, line, now, shown))
         for sink in self.sinks:
             try:
                 sink(line, now)
@@ -605,9 +679,66 @@ class Scope:
     audit: Audit
     parent: int | None = None
     ids: list[int] | None = None
+    witness: "Witness | None" = None
 
 
 SCOPE: ContextVar[Scope | None] = ContextVar("SCOPE", default=None)
+
+
+def is_field(kind: object, text: object) -> bool:
+    return str(kind).endswith("EditText") or MASKED.fullmatch(str(text)) is not None
+
+
+def _without_fields(selector: object) -> object:
+    steps: list[dict[str, Any]] = []
+    while isinstance(selector, dict):
+        field = is_field(selector.get("class"), selector.get("text"))
+        dropped = {"within", "text"} if field else {"within"}
+        steps.append({k: v for k, v in selector.items() if k not in dropped})
+        selector = selector.get("within")
+    inner = selector
+    for step in reversed(steps):
+        inner = step if inner is None else step | {"within": inner}
+    return inner
+
+
+@dataclass
+class Witness:
+    app: str | None = None
+    touched: dict[str, str] | None = None
+    typed_openly: bool = False
+    typed_secretly: bool = False
+    shown: dict[str, Any] = field(default_factory=dict)
+
+    def front(self) -> str | None:
+        return self.app or self.shown.get("read", {}).get("app") or None
+
+    def told(self, op: str, args: Mapping[str, Any]) -> dict[str, Any]:
+        given = {
+            name: _without_fields(value) if isinstance(value, dict) else value
+            for name, value in clear(op, args).items()
+        }
+        if not self.typed_openly:
+            given.pop("text", None)
+        content: dict[str, Any] = {
+            "args": given,
+            "touched": self.touched,
+            "password": self.typed_secretly,
+            **self.shown,
+        }
+        return {name: value for name, value in content.items() if value}
+
+
+WITNESS: ContextVar[Witness | None] = ContextVar("WITNESS", default=None)
+
+
+@contextlib.contextmanager
+def witnessed(witness: Witness | None) -> Iterator[None]:
+    token = WITNESS.set(witness)
+    try:
+        yield
+    finally:
+        WITNESS.reset(token)
 
 
 def ran(
@@ -632,6 +763,10 @@ def _listed(arg: Mapping[str, Any], value: object) -> bool:
 
 def _month(at: float) -> str:
     return time.strftime("%Y-%m", time.gmtime(at))
+
+
+def _day(at: float) -> str:
+    return time.strftime("%Y-%m-%d", time.gmtime(at))
 
 
 def _index(month: str) -> int:
@@ -670,13 +805,57 @@ def _last_line(path: Path) -> bytes:
             size *= 2
 
 
+def _joined(lines: Iterable[str]) -> bytes:
+    return b"".join(f"{line}\n".encode() for line in lines)
+
+
+class Growing:
+    def __init__(self) -> None:
+        self.path: Path | None = None
+        self.fd: int | None = None
+
+    def turn(self, path: Path) -> bool:
+        if path == self.path:
+            return False
+        new = not path.exists()
+        fd = os.open(path, os.O_RDWR | os.O_APPEND | os.O_CREAT, 0o600)
+        self.close()
+        self.fd, self.path = fd, path
+        return new
+
+    def append(self, data: bytes) -> None:
+        assert self.fd is not None
+        if os.fstatvfs(self.fd).f_bavail == 0:
+            raise OSError(errno.ENOSPC, os.strerror(errno.ENOSPC))
+        size = os.fstat(self.fd).st_size
+        if size and os.pread(self.fd, 1, size - 1) != b"\n":
+            data = b"\n" + data
+        try:
+            left = memoryview(data)
+            while left:
+                left = left[os.write(self.fd, left) :]
+            os.fsync(self.fd)
+        except OSError:
+            with contextlib.suppress(OSError):
+                os.ftruncate(self.fd, size)
+            raise
+
+    def close(self) -> None:
+        if self.fd is not None:
+            os.close(self.fd)
+            self.fd, self.path = None, None
+
+
 class Ledger:
     def __init__(self, directory: Path, log: Callable[[str], None] = stderr.log):
         directory.mkdir(mode=0o700, parents=True, exist_ok=True)
         self.directory = directory
         self.log = log
-        self.month: str | None = None
-        self.fd: int | None = None
+        self.content_days = CONTENT_DAYS
+        self.records = Growing()
+        self.contents = Growing()
+        self.content_lost = False
+        self.undeleted: str | None = None
         self.lock = threading.Lock()
         self.queue: queue.SimpleQueue[Pending | None] = queue.SimpleQueue()
         self.writer: threading.Thread | None = None
@@ -710,7 +889,7 @@ class Ledger:
             "a record that was not written whole"
         )
 
-    def submit(self, id: int, line: str, at: float) -> None:
+    def submit(self, item: Pending) -> None:
         with self.lock:
             if not self.closed:
                 if self.writer is None:
@@ -718,11 +897,11 @@ class Ledger:
                         target=self._run, name="audit-file", daemon=True
                     )
                     self.writer.start()
-                self.queue.put((id, line, at))
+                self.queue.put(item)
                 return
         if self.writer is not None:
             self.writer.join()
-        self._take([(id, line, at)])
+        self._take([item])
 
     def settled(self, id: int) -> Future[str | None]:
         future: Future[str | None] = Future()
@@ -757,20 +936,25 @@ class Ledger:
     def _take(self, pending: list[Pending]) -> None:
         error = None
         try:
-            for month, lines in itertools.groupby(pending, lambda p: _month(p[2])):
-                self._append(month, b"".join(f"{p[1]}\n".encode() for p in lines))
+            self._append_contents(pending)
+        except OSError as e:
+            error = str(e)
+        self.content_lost = error is not None
+        try:
+            for month, items in itertools.groupby(pending, lambda p: _month(p.at)):
+                self._append_records(month, _joined(p.line for p in items))
         except OSError as e:
             error = str(e)
         turned = (error is None) != (self.error is None)
         if turned:
             self.log(
-                f"audit: the file takes no records from id {pending[0][0]}: {error}"
+                f"audit: the file takes no records from id {pending[0].id}: {error}"
                 if error
-                else f"audit: the file takes records again from id {pending[0][0]}"
+                else f"audit: the file takes records again from id {pending[0].id}"
             )
         with self.lock:
             self.error = error
-            first, self.through = pending[0][0], pending[-1][0]
+            first, self.through = pending[0].id, pending[-1].id
             if error is not None:
                 if self.failed and self.failed[-1][1:] == (first - 1, error):
                     first = self.failed.pop()[0]
@@ -787,28 +971,33 @@ class Ledger:
             if watcher.set_running_or_notify_cancel():
                 watcher.set_result(None)
 
-    def _append(self, month: str, data: bytes) -> None:
-        if month != self.month:
-            path = self.directory / f"metadata-{month}.jsonl"
-            new = not path.exists()
-            fd = os.open(path, os.O_WRONLY | os.O_APPEND | os.O_CREAT, 0o600)
-            self._close_file()
-            self.fd, self.month = fd, month
-            if new:
-                self._expire(month)
-        assert self.fd is not None
-        if os.fstatvfs(self.fd).f_bavail == 0:
-            raise OSError(errno.ENOSPC, os.strerror(errno.ENOSPC))
-        size = os.fstat(self.fd).st_size
-        try:
-            left = memoryview(data)
-            while left:
-                left = left[os.write(self.fd, left) :]
-            os.fsync(self.fd)
-        except OSError:
-            with contextlib.suppress(OSError):
-                os.ftruncate(self.fd, size)
-            raise
+    def _append_records(self, month: str, data: bytes) -> None:
+        if self.records.turn(self.directory / f"metadata-{month}.jsonl"):
+            self._expire(month)
+        self.records.append(data)
+
+    def _append_contents(self, pending: list[Pending]) -> None:
+        kept = [p for p in pending if p.content is not None]
+        if not kept and self.content_lost:
+            kept = pending[-1:]
+        for day, items in itertools.groupby(kept, lambda p: _day(p.at)):
+            data = _joined(p.content for p in items if p.content is not None)
+            self.contents.turn(self.directory / f"content-{day}.jsonl")
+            self.contents.append(data)
+
+    def expire(self, now: float) -> None:
+        oldest = _day(now - self.content_days * DAY)
+        failed = None
+        for path in sorted(self.directory.glob("content-*")):
+            found = CONTENT.fullmatch(path.name)
+            if found and found[1] < oldest:
+                try:
+                    path.unlink(missing_ok=True)
+                except OSError as e:
+                    failed = failed or str(e)
+        if failed is not None and failed != self.undeleted:
+            self.log(f"audit: old content stays: {failed}")
+        self.undeleted = failed
 
     def _expire(self, month: str) -> None:
         for month_kept, path in kept(self.directory):
@@ -822,12 +1011,8 @@ class Ledger:
                 self.queue.put(None)
         if self.writer is not None:
             self.writer.join()
-        self._close_file()
-
-    def _close_file(self) -> None:
-        if self.fd is not None:
-            os.close(self.fd)
-            self.fd, self.month = None, None
+        self.records.close()
+        self.contents.close()
 
 
 class Journal:

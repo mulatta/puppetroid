@@ -21,6 +21,7 @@ from .adapter.nodes import (
     Failed,
     Failure,
     failed_json,
+    kept_json,
     node_json,
     screen_json,
 )
@@ -51,12 +52,15 @@ from .audit import (
     DIAL,
     SCOPE,
     SHA256,
+    Held,
     Intact,
     MaintenanceRecord,
     OpRecord,
     Scope,
+    Witness,
     private,
     summary,
+    witnessed,
 )
 from .companion import (
     MAX_LINE,
@@ -112,6 +116,11 @@ LEASED = frozenset(
     op
     for op, entry in OWNER["ops"].items()
     if entry["turn"] in ("lease", "lease or alone", "lease or seen")
+)
+SCREENED = frozenset(
+    op
+    for op, entry in OWNER["ops"].items()
+    if entry["turn"] in ("lease or alone", "lease or seen")
 )
 WRITES = frozenset(
     op
@@ -195,12 +204,16 @@ def _reached(server: Uiautomator, reach: Reach | None, needs: Needs) -> Call:
     return Confined(server.call, reach.apps, needs in reach.fronted)
 
 
-def _look(rest: int, reach: Reach | None, server: Uiautomator) -> Message:
+def _look(
+    rest: int, reach: Reach | None, witness: Witness | None, server: Uiautomator
+) -> Message:
     rested = phone.rest(_reached(server, reach, Needs.NOTHING), rest)
     try:
         nodes = phone.read(_reached(server, reach, Needs.ITS_NODES), None, True)
     except OutsideGrant:
         return {"unread": Failure.OUTSIDE_GRANT}
+    if witness is not None:
+        witness.shown["read"] = kept_json(nodes)
     return screen_json(nodes) | {"rested": rested}
 
 
@@ -248,7 +261,10 @@ class Connection:
         started = time.monotonic()
         ran: list[int] = []
         needed: list[str] = []
-        SCOPE.set(Scope(self.owner.audit, ids=ran))
+        name = request.get("op")
+        screened = isinstance(name, str) and name in SCREENED and self.leaseless()
+        witness = Witness() if screened else None
+        SCOPE.set(Scope(self.owner.audit, None, ran, witness))
         try:
             response, kept = await self.answer(request, needed)
             line = encode(response)
@@ -256,7 +272,11 @@ class Connection:
             if not isinstance(e, Exception):
                 gone = isinstance(e, asyncio.CancelledError)
                 ended = "cancelled" if gone else f"error: {type(e).__name__}"
-                self.record(request, ended, None, started, ran, needed=needed)
+                if witness is not None:
+                    witness.shown.clear()
+                self.record(
+                    request, ended, None, started, ran, needed=needed, witness=witness
+                )
                 raise
             asyncio.get_running_loop().call_exception_handler(
                 {"message": "a request broke the owner", "exception": e}
@@ -269,6 +289,8 @@ class Connection:
         if len(line) > MAX_RESPONSE and isinstance(result, dict) and "screen" in result:
             del result["screen"]
             result["unread"] = "too_large"
+            if witness is not None:
+                witness.shown.pop("read", None)
             line = encode(response)
         if len(line) > MAX_RESPONSE:
             error = f"the result is over the {MAX_RESPONSE} bytes of a line"
@@ -277,9 +299,11 @@ class Connection:
         result = response.get("result")
         run = result.get("run") if isinstance(result, dict) else None
         told, count = summary(response)
+        if witness is not None and not response["ok"]:
+            witness.shown.clear()
         if kept is not None:
             told = f"error: {kept}"
-        written = self.record(request, told, count, started, ran, run, needed)
+        written = self.record(request, told, count, started, ran, run, needed, witness)
         if isinstance(result, dict) and _scripted(request):
             result["record"] = written
             line = encode(response)
@@ -330,20 +354,23 @@ class Connection:
         ran: list[int] | None = None,
         run: int | None = None,
         needed: Sequence[str] = (),
+        witness: Witness | None = None,
     ) -> int:
         name = request.get("op")
         known = isinstance(name, str) and name in OPS
         args = request.get("args")
         typed = name in MAINTENANCE or _scripted(request)
         kind = MaintenanceRecord if typed else OpRecord
+        given = args if known and isinstance(args, dict) else {}
+        content = None if witness is None else witness.told(str(name), given)
+        if witness is not None and not witness.typed_openly:
+            given = {key: value for key, value in given.items() if key != "text"}
         return self.owner.audit.record(
             kind(
                 peer=self.peer_name(),
                 device=self.device(name, args),
                 op=name if known else None,
-                args=self.owner.audit.args(name, args)
-                if known and isinstance(args, dict)
-                else {},
+                args=self.owner.audit.args(str(name), given),
                 ref=ref(request),
                 result=result if known or name is None else "error: unknown op",
                 ms=round((time.monotonic() - started) * 1000),
@@ -351,7 +378,9 @@ class Connection:
                 adb=tuple(ran) if ran else None,
                 run=run,
                 claim=needed[0] if needed else None,
-            )
+                app=None if witness is None else witness.front(),
+            ),
+            content,
         )
 
     async def refuse(self, id: object, error: str) -> None:
@@ -461,14 +490,27 @@ class Connection:
         apps = frozenset({self.lease.macro.grant.app})
         return Reach(lambda: apps, frozenset({Needs.ITS_FRONT}))
 
+    def witness(self) -> Witness | None:
+        scope = SCOPE.get()
+        return None if scope is None else scope.witness
+
+    def show(self, **shown: Any) -> None:
+        witness = self.witness()
+        if witness is not None:
+            witness.shown |= shown
+
     async def look[T](self, work: Callable[[Call], T], needs: Needs) -> tuple[T, int]:
-        reach = self.reach()
+        reach, witness = self.reach(), self.witness()
 
         def looked(server: Uiautomator) -> T | OutsideGrant:
-            try:
-                return work(_reached(server, reach, needs))
-            except OutsideGrant as e:
-                return e
+            with witnessed(witness):
+                try:
+                    found = work(_reached(server, reach, needs))
+                except OutsideGrant as e:
+                    return e
+                if witness is not None and witness.app is None:
+                    phone.ask_front(server.call)
+                return found
 
         if self.alone():
             found, version = await self.owner.alone(self.screen(), looked, None)
@@ -486,13 +528,18 @@ class Connection:
     ) -> Message:
         rest = rest_time(args, self.longest)
         reach = self.reach()
-        look = None if rest is None else partial(_look, rest, reach)
+        witness = self.witness()
+        look = None if rest is None else partial(_look, rest, reach, witness)
+        asks = reach is not None and needs in reach.fronted
 
         def then(server: Uiautomator) -> tuple[Outcome | Scrolled, Message | None]:
-            try:
-                outcome = work(_reached(server, reach, needs))
-            except OutsideGrant:
-                outcome = Failed(Failure.OUTSIDE_GRANT)
+            with witnessed(witness):
+                if witness is not None and not asks:
+                    phone.ask_front(server.call)
+                try:
+                    outcome = work(_reached(server, reach, needs))
+                except OutsideGrant:
+                    outcome = Failed(Failure.OUTSIDE_GRANT)
             if isinstance(outcome, Unknown):
                 raise Untrusted(outcome)
             if reach is not None and isinstance(outcome, Failed):
@@ -525,6 +572,8 @@ class Connection:
             if e.popup is None or (
                 reach is not None and e.popup.app not in reach.apps()
             ):
+                if witness is not None:
+                    witness.shown.clear()
                 return stale
             shown = {} if e.screen is None else _shown(e.screen, e.version)
             return stale | {"popup": e.popup.name} | shown
@@ -532,6 +581,8 @@ class Connection:
             if e.__cause__ is not None:
                 log(f"{self.screen()}: no read after a write: {e.__cause__}")
             return _outcome(e.outcome)
+        if isinstance(outcome, Failed) and outcome.nodes:
+            self.show(matches=kept_json(outcome.nodes))
         if screen is not None:
             return _outcome(outcome) | _shown(screen, version)
         if outcome == Failed(Failure.OUTSIDE_GRANT):
@@ -846,6 +897,7 @@ async def screen_read(connection: Connection, args: dict[str, Any]) -> Message:
     nodes, version = await connection.look(
         lambda call: phone.read(call, scope, every), Needs.ITS_NODES
     )
+    connection.show(read=kept_json(nodes))
     return screen_json(nodes) | {"version": version}
 
 
@@ -861,6 +913,8 @@ async def screen_wait(connection: Connection, args: dict[str, Any]) -> Message:
     )
     if waited.nodes is None:
         return {"met": waited.met, "version": version}
+    if waited.nodes:
+        connection.show(read=kept_json(waited.nodes))
     return {
         "met": waited.met,
         "nodes": [node_json(node) for node in waited.nodes],
@@ -875,6 +929,7 @@ async def screen_info(connection: Connection, args: dict[str, Any]) -> Message:
 
 async def screen_toast(connection: Connection, args: dict[str, Any]) -> Message:
     text, version = await connection.look(phone.last_toast, Needs.ITS_FRONT)
+    connection.show(toast=text)
     return {"text": text, "version": version}
 
 
@@ -1012,6 +1067,17 @@ async def audit_find(connection: Connection, args: dict[str, Any]) -> Message:
     return {"hash": hashed, "found": len(lines)}
 
 
+async def audit_content(connection: Connection, args: dict[str, Any]) -> Message:
+    id = _arg(args, "record", int)
+    found = await asyncio.to_thread(connection.owner.audit.content, id)
+    if found.record is not None:
+        connection.send({"event": "record", "record": found.record})
+        await connection.writer.drain()
+    if isinstance(found, Held):
+        return {"found": True, "content": found.content}
+    return {"found": False, "why": found.why}
+
+
 type Op = Callable[[Connection, dict[str, Any]], Awaitable[Message]]
 
 OPS: dict[object, Op] = {
@@ -1054,6 +1120,7 @@ OPS: dict[object, Op] = {
     "access.list": access_list,
     "audit.verify": audit_verify,
     "audit.find": audit_find,
+    "audit.content": audit_content,
 }
 
 
