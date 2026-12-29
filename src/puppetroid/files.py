@@ -32,6 +32,7 @@ class Ready:
 @dataclass(frozen=True)
 class Lost:
     link: object
+    stream: str
     size: int
 
 
@@ -52,21 +53,24 @@ def decoded(data: str) -> bytes:
     return piece
 
 
-@dataclass
+@dataclass(eq=False)
 class Files:
+    adapter: str
+    device: str
     held: dict[str, File] = field(default_factory=dict)
 
-    def _on(self, link: object, name: str) -> File | None:
-        match self.held.get(name):
+    def on_link(self, link: object, id: str) -> File | None:
+        match self.held.get(id):
             case Arriving() | Ready() as file if file.link is not link:
-                return Lost(file.link, file.size)
+                return Lost(file.link, file.stream, file.size)
             case file:
                 return file
 
-    def append(
-        self, link: object, stream: str, name: str, data: bytes, most: int
-    ) -> Arriving:
-        match self._on(link, name):
+    def all_on(self, link: object) -> list[File]:
+        return [file for file in self.held.values() if file.link is link]
+
+    def append(self, link: object, stream: str, id: str, data: bytes) -> Arriving:
+        match self.on_link(link, id):
             case None:
                 file = Arriving(link, stream)
             case Arriving() as file:
@@ -75,34 +79,50 @@ class Files:
                 raise RequestError("the file ended with its last piece", "ended")
             case Lost():
                 raise _lost()
-        kept = sum(held.size for held in self.held.values() if held.link is link)
-        if kept + len(data) > most:
-            raise RequestError(
-                f"the files of the lease are over the {most} bytes of share.maxBytes",
-                "too_large",
-            )
         file.size += len(data)
         file.digest.update(data)
-        self.held[name] = file
+        self.held[id] = file
         return file
 
-    def end(self, name: str) -> None:
-        file = self.held[name]
-        assert isinstance(file, Arriving)
-        self.held[name] = Ready(file.link, file.stream, file.size)
+    def end(self, id: str, file: Arriving) -> None:
+        if self.held.get(id) is not file:
+            raise _lost()
+        self.held[id] = Ready(file.link, file.stream, file.size)
 
-    def lose(self, name: str) -> RequestError:
-        file = self.held[name]
-        self.held[name] = Lost(file.link, file.size)
+    def lose(self, id: str, file: Arriving) -> RequestError:
+        if self.held.get(id) is file:
+            self.held[id] = Lost(file.link, file.stream, file.size)
         return _lost()
 
-    def ready(self, link: object, name: str) -> Ready:
-        match self._on(link, name):
-            case None:
-                raise RequestError("this lease put no file of this ID", "unknown_file")
-            case Arriving():
-                raise RequestError("the file has no last piece yet", "incomplete")
-            case Lost():
-                raise _lost()
-            case Ready() as file:
-                return file
+
+@dataclass
+class Shelf:
+    kept: set[Files] = field(default_factory=set)
+
+    def _of(self, adapter: str) -> list[Files]:
+        return [files for files in self.kept if files.adapter == adapter]
+
+    def admit(
+        self, files: Files, link: object, id: str, data: bytes, most: int
+    ) -> None:
+        of_adapter = self._of(files.adapter)
+        if any(id in other.held for other in of_adapter if other is not files):
+            raise RequestError("another connection put a file of this ID", "taken")
+        kept = sum(file.size for each in of_adapter for file in each.all_on(link))
+        if kept + len(data) > most:
+            raise RequestError(
+                f"the files of the adapter are over the {most} bytes of share.maxBytes",
+                "too_large",
+            )
+        self.kept.add(files)
+
+    def ready(self, adapter: str, link: object, id: str) -> Ready:
+        for files in self._of(adapter):
+            match files.on_link(link, id):
+                case Arriving():
+                    raise RequestError("the file has no last piece yet", "incomplete")
+                case Lost():
+                    raise _lost()
+                case Ready() as file:
+                    return file
+        raise RequestError("the adapter put no file of this ID", "unknown_file")

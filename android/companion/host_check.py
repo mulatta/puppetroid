@@ -462,8 +462,11 @@ def shares(host: "Host", peer: "Peer") -> "Peer":
         put(peer, f"g{n}", f"late{n}", picture)
         assert share(peer, f"i{n}", kind, f"late{n}")["outcome"] == "executed"
         time.sleep(1)
-        peer.write({"type": "clear"})
+        peer.write({"type": "clear", "streams": [f"late{n}"]})
         assert shown_by_the_app(n).endswith(shown), shown_by_the_app(n)
+    assert held_files() == ["large", "small"], held_files()
+    peer.write({"type": "clear", "streams": ["large", "small", "none"]})
+    time.sleep(1)
     assert held_files() == [], held_files()
 
     print("the files go with the link, and with the process")

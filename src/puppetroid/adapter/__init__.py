@@ -4,12 +4,13 @@ import contextlib
 import hashlib
 import itertools
 import json
+import secrets
 from collections.abc import AsyncGenerator
 from pathlib import Path
-from typing import Any
+from typing import Any, BinaryIO
 
-from .request import PROTOCOL
-from .screen import Device
+from .request import PIECE, PROTOCOL
+from .screen import Device, SharedFile
 
 SOCKET = Path("/run/puppetroid/owner.sock")
 MAX_REQUEST = 262144
@@ -155,6 +156,25 @@ class Connection:
                 "that its entry describes"
             )
         return data
+
+    @contextlib.asynccontextmanager
+    async def put_file(
+        self, name: str, mime: str, file: BinaryIO
+    ) -> AsyncGenerator[SharedFile]:
+        id = secrets.token_hex(8)
+        connection = await self.another()
+        try:
+            piece = file.read(PIECE)
+            last = False
+            while not last:
+                following = file.read(PIECE)
+                last = not following
+                data = base64.b64encode(piece).decode()
+                await connection.call("files.put", file=id, data=data, last=last)
+                piece = following
+            yield {"file": id, "name": name, "mime": mime}
+        finally:
+            await connection.close()
 
     @contextlib.asynccontextmanager
     async def screen(

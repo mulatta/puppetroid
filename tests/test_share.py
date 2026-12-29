@@ -14,6 +14,7 @@ from recorded import Recorded
 from test_companion import MSG, OwnerSocket
 from test_open_share import CHAT, SharePhone
 
+from puppetroid.adapter import Connection, connect
 from puppetroid.adapter.nodes import Failed, Failure
 from puppetroid.adapter.request import PIECE
 from puppetroid.adapter.screen import Device
@@ -69,8 +70,9 @@ class Files(OwnerSocket):
             said = json.loads(message)
             if said["type"] == "clear":
                 self.clears += 1
-                self.stored.clear()
-                self.whole.clear()
+                for stream in said["streams"]:
+                    del self.stored[stream]
+                    self.whole.discard(stream)
             if said["type"] != "piece":
                 continue
             stream = said["stream"]
@@ -162,52 +164,58 @@ class Put(Files):
         self.assertEqual([*self.stored.values()], [PNG])
         self.assertEqual(self.whole, set(self.stored))
 
-    async def test_a_file_of_any_size_arrives_whole(self):
+    async def library(self) -> Connection:
+        self.users.connect_as("messenger")
+        connection = await connect("messenger", self.socket)
+        self.addAsyncCleanup(connection.close)
+        return connection
+
+    async def test_a_file_of_any_size_arrives_whole_and_goes_with_its_block(self):
+        phone = await self.library()
         for size in (0, 1, 179999, 180000, 180001, 360000):
             with self.subTest(size=size):
-                adapter = await self.leased()
                 data = bytes(n % 251 for n in range(size))
-                put = Device(adapter.call, MSG).put_file
-                await put("a.png", "image/png", io.BytesIO(data))
-                self.assertEqual([*self.stored.values()], [data])
-                self.assertEqual(self.whole, set(self.stored))
-                await adapter.close()
-                await self.owner.settle()
+                async with phone.put_file("a.png", "image/png", io.BytesIO(data)):
+                    self.assertEqual([*self.stored.values()], [data])
+                    self.assertEqual(self.whole, set(self.stored))
+                async with asyncio.timeout(5):
+                    while self.stored:
+                        await asyncio.sleep(0.01)
 
-    async def test_a_device_shares_what_it_put_to_the_app_of_its_grant(self):
-        device = Device((await self.leased()).call, MSG)
-        picture = await device.put_file("a.png", "image/png", io.BytesIO(PNG))
-        pdf = await device.put_file("b.pdf", "application/pdf", io.BytesIO(b"%PDF"))
-        shared = await device.share(CHAT, [picture, pdf])
-        self.assertEqual(shared, {"outcome": "executed"})
-        ((package, shortcut, files),) = self.started
-        self.assertEqual((package, shortcut), (MSG, CHAT))
-        self.assertEqual(
-            [(self.stored[f.stream], f.name, f.mime) for f in files],
-            [(PNG, "a.png", "image/png"), (b"%PDF", "b.pdf", "application/pdf")],
-        )
+    async def test_files_are_shared_in_a_lease_that_opens_after_them(self):
+        phone = await self.library()
+        async with (
+            phone.put_file("a.png", "image/png", io.BytesIO(PNG)) as picture,
+            phone.put_file("b.pdf", "application/pdf", io.BytesIO(b"%PDF")) as pdf,
+        ):
+            device = Device((await self.leased()).call, MSG)
+            shared = await device.share(CHAT, [picture, pdf])
+            self.assertEqual(shared, {"outcome": "executed"})
+            ((package, shortcut, files),) = self.started
+            self.assertEqual((package, shortcut), (MSG, CHAT))
+            self.assertEqual(
+                [(self.stored[f.stream], f.name, f.mime) for f in files],
+                [(PNG, "a.png", "image/png"), (b"%PDF", "b.pdf", "application/pdf")],
+            )
 
     async def test_a_file_that_is_put_again_has_nothing_of_the_one_before(self):
-        device = Device((await self.leased()).call, MSG)
+        phone = await self.library()
 
         class Breaks(io.BytesIO):
             def read(self, size: int | None = -1) -> bytes:
-                if self.tell():
+                if self.tell() > PIECE:
                     raise OSError
                 return super().read(size)
 
         with self.assertRaises(OSError):
-            await device.put_file("a.png", "image/png", Breaks(PNG * 2))
-        both = await asyncio.gather(
-            device.put_file("a.png", "image/png", io.BytesIO(PNG)),
-            device.put_file("a.png", "image/png", io.BytesIO(PNG[::-1])),
-        )
-        await device.share(CHAT, both)
-        ((_, _, files),) = self.started
-        self.assertEqual(
-            [(self.stored[f.stream], f.name) for f in files],
-            [(PNG, "a.png"), (PNG[::-1], "a.png")],
-        )
+            async with phone.put_file("a.png", "image/png", Breaks(PNG * 2)):
+                pass
+        await self.cleared()
+        async with (
+            phone.put_file("a.png", "image/png", io.BytesIO(PNG)),
+            phone.put_file("a.png", "image/png", io.BytesIO(PNG[::-1])),
+        ):
+            self.assertEqual([*self.stored.values()], [PNG, PNG[::-1]])
 
     async def test_a_phone_that_reads_nothing_loses_the_file(self):
         adapter = await self.leased()
@@ -238,11 +246,31 @@ class Put(Files):
         self.refused(await self.piece(adapter), "ended")
         self.assertEqual([*self.stored.values()], [PNG])
 
-    async def test_a_file_needs_a_lease(self):
-        adapter = await self.adapter()
-        response = await self.piece(adapter)
-        self.assertEqual(response["error"], "this op needs lease.open first")
-        self.assertEqual(self.stored, {})
+    async def test_a_file_goes_to_the_phone_while_another_adapter_has_the_screen(self):
+        await self.leased("sms")
+        adapter = await self.adapter("messenger")
+        async with asyncio.timeout(5):
+            await self.put(adapter)
+        self.assertEqual([*self.stored.values()], [PNG])
+
+    async def test_an_id_that_another_connection_took_is_refused(self):
+        first, second = [await self.adapter("messenger") for _ in range(2)]
+        await self.piece(first)
+        self.refused(await self.piece(second, last=True), "taken")
+        self.assertEqual([*self.stored.values()], [b"ab"])
+
+    async def test_the_limit_counts_the_files_of_every_connection(self):
+        limited = json.loads(json.dumps(CONFIG))
+        limited["devices"]["phone"]["share"] = {"maxBytes": 3}
+        self.configure(limited)
+        first, second = [await self.adapter("messenger") for _ in range(2)]
+        other = await self.adapter("sms")
+        await self.piece(first, last=True)
+        self.refused(await self.piece(second, file="b.png"), "too_large")
+        self.assertTrue((await self.piece(other, last=True))["ok"])
+        await first.close()
+        await self.cleared()
+        self.assertTrue((await self.piece(second, last=True, file="b.png"))["ok"])
 
     async def test_data_that_is_no_piece_is_refused(self):
         adapter = await self.leased()
@@ -336,13 +364,9 @@ class Send(Files):
         self.assertEqual(response["error"], "the lease was closed")
         self.assertEqual(self.started, [])
 
-    async def test_a_lease_has_no_file_of_another(self):
-        first = await self.leased()
-        await self.put(first)
-        await first.call("lease.close")
-        second = await self.leased()
-        self.refused(await self.share(second), "unknown_file")
-        self.assertTrue((await self.piece(second))["ok"])
+    async def test_an_adapter_has_no_file_of_another(self):
+        await self.put(await self.adapter("sms"))
+        self.refused(await self.share(await self.leased()), "unknown_file")
 
     async def test_only_the_claimant_shares_to_an_app(self):
         reader = await self.leased("sms")
@@ -492,44 +516,54 @@ class Audited(Files):
 
 
 class Gone(Files):
-    async def test_a_lease_that_is_closed_takes_its_files_along(self):
-        adapter = await self.leased()
-        await self.put(adapter)
-        await self.piece(adapter, file="half.png")
-        await adapter.call("lease.close")
+    async def test_a_connection_that_closes_takes_its_files_along(self):
+        first, second = [await self.adapter("messenger") for _ in range(2)]
+        await self.put(first)
+        await self.piece(first, file="half.png")
+        await self.put(second, "b.png", b"hi!")
+        await first.close()
         await self.cleared()
+        self.assertEqual([*self.stored.values()], [b"hi!"])
 
-    async def test_so_does_a_lease_that_timed_out(self):
-        adapter = await self.leased(timeout=1)
-        await self.put(adapter)
-        await self.cleared()
-
-    async def test_so_does_the_lease_of_an_adapter_that_died(self):
-        adapter = await self.leased()
-        await self.put(adapter)
+    async def test_a_file_that_was_lost_goes_with_the_others(self):
+        adapter = await self.adapter("messenger")
+        self.spoil = {"size": 1}
+        await self.piece(adapter, last=True)
+        self.assertEqual(len(self.stored), 1)
         await adapter.close()
         await self.cleared()
+        self.assertEqual(self.stored, {})
 
-    async def test_so_does_the_lease_of_an_adapter_that_left_the_config(self):
-        adapter = await self.leased()
+    async def test_an_adapter_that_left_the_config_leaves_no_file(self):
+        adapter = await self.adapter("messenger")
         await self.put(adapter)
-        without = CONFIG | {"adapters": {"sms": CONFIG["adapters"]["sms"]}}
-        self.configure(without)
+        self.configure(CONFIG | {"adapters": {"sms": CONFIG["adapters"]["sms"]}})
         await self.cleared()
+        self.assertEqual(self.stored, {})
 
-    async def test_the_files_stay_until_the_share_that_runs_has_ended(self):
-        adapter = await self.leased(timeout=1)
-        await self.put(adapter)
-        self.answer = None
-        sharing = asyncio.create_task(self.share(adapter))
-        await asyncio.sleep(1.2)
-        self.assertEqual(self.clears, 0)
+    async def test_an_adapter_that_leaves_while_its_file_arrives_loses_it(self):
+        adapter = await self.adapter("messenger")
         self.serving.cancel()
+        putting = asyncio.create_task(self.piece(adapter, last=True))
+        while not self.owner.shelf.kept:
+            await asyncio.sleep(0.01)
+        self.configure(CONFIG | {"adapters": {"sms": CONFIG["adapters"]["sms"]}})
         self.phone.close()
-        self.assertEqual((await sharing)["result"], {"outcome": "unknown"})
+        self.refused(await putting, "lost")
 
-    async def test_a_lease_without_a_file_clears_nothing(self):
+    async def test_a_file_outlives_the_lease_that_shared_it(self):
+        putting = await self.adapter("messenger")
+        await self.put(putting)
+        for _ in range(2):
+            sharing = await self.leased()
+            response = await self.share(sharing)
+            self.assertEqual(response["result"], {"outcome": "executed"})
+            await sharing.close()
+            await self.owner.settle()
+        self.assertEqual((self.clears, [*self.stored.values()]), (0, [PNG]))
+
+    async def test_a_connection_without_a_file_clears_nothing(self):
         adapter = await self.leased()
-        await adapter.call("lease.close")
+        await adapter.close()
         await self.owner.settle()
         self.assertEqual(self.clears, 0)

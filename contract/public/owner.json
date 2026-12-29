@@ -704,11 +704,11 @@
       "result": {}
     },
     "files.put": {
-      "description": "Appends a piece to a file on the phone, which [`share.send`](#sharesend) can share. The file belongs to the lease of the connection, and the phone deletes it when that lease ends for any reason. See [Files and shares](../design/share.md).",
+      "description": "Appends a piece to a file on the phone, which [`share.send`](#sharesend) can share. It needs no lease, so a file goes to the phone while another party has the screen. The file belongs to the connection, and the phone deletes it when that connection closes. See [Files and shares](../design/share.md).",
       "peers": [
         "screen"
       ],
-      "turn": "lease",
+      "turn": "none",
       "args": {
         "file": {
           "kind": "string",
@@ -733,16 +733,20 @@
       "result": {},
       "refusals": [
         {
+          "reason": "taken",
+          "description": "Another connection of the adapter put a file with this ID."
+        },
+        {
           "reason": "ended",
           "description": "The file ended with its `last` piece."
         },
         {
           "reason": "too_large",
-          "description": "The files of the lease would be larger together than the device's `share.maxBytes`. The file stays as it was before the piece."
+          "description": "The files of all connections of the adapter would be larger together than the device's `share.maxBytes`. The file stays as it was before the piece."
         },
         {
           "reason": "lost",
-          "description": "The phone does not hold what the adapter put, because the link broke, the phone did not answer within 30 seconds, or what it stored differs in its size or its SHA-256. The ID takes no other piece in this lease, so the adapter puts the whole file again under another ID."
+          "description": "The phone does not hold what the adapter put, because the link broke, the phone did not answer within 30 seconds, or what it stored differs in its size or its SHA-256. The ID takes no other piece, so the adapter puts the whole file again under another ID."
         },
         {
           "reason": "not_connected",
@@ -751,7 +755,7 @@
       ]
     },
     "share.send": {
-      "description": "Shares files of the lease to one conversation of an app through Android's share, which brings the app to the front. The adapter waits until the app has read the files before it ends the lease. See [Files and shares](../design/share.md).",
+      "description": "Shares files of the adapter to one conversation of an app through Android's share, which brings the app to the front. Any connection of the adapter may have put the files, and it stays open until the app has read them. See [Files and shares](../design/share.md).",
       "peers": [
         "screen"
       ],
@@ -775,7 +779,7 @@
           "kind": "array",
           "audit": "count",
           "required": true,
-          "description": "At least one `{\"file\", \"name\", \"mime\"}`: a file that this lease put whole, the name that the app reads, and its type, such as `image/png`, without a wildcard."
+          "description": "At least one `{\"file\", \"name\", \"mime\"}`: a file that the adapter put whole, the name that the app reads, and its type, such as `image/png`, without a wildcard."
         }
       },
       "result": {
@@ -801,7 +805,7 @@
       "refusals": [
         {
           "reason": "unknown_file",
-          "description": "The lease put no file of such an ID. A file of another lease counts as none."
+          "description": "The adapter put no file of such an ID, or the connection that put it closed. A file of another adapter counts as none."
         },
         {
           "reason": "incomplete",

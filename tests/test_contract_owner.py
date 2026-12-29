@@ -530,7 +530,7 @@ class Owned(unittest.IsolatedAsyncioTestCase):
         heard = [
             {k: v for k, v in line.items() if k not in ("call", "stream")}
             for line in self.asked[asked:]
-            if line not in (companion.PING, companion.CLEAR)
+            if line["type"] not in ("ping", "clear")
         ]
         return result, self.server.calls[calls:], heard
 

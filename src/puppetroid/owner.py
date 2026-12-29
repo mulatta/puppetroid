@@ -46,6 +46,7 @@ from .audit import (
 )
 from .companion import LINK_WAIT, Companion, Installs, Opener, Up, open_companion
 from .config import Adapter, ConfigError, parse_config
+from .files import Files, Shelf
 from .model import Desired, Finding, Package, Reason, paths
 from .peer import AdapterUser, Cli, Lookup, Peer, Peers, label, resolve, uid_of
 from .phone import (
@@ -261,6 +262,7 @@ class Owner:
         self.adapters: dict[str, Adapter] = {}
         self.lease_timeouts: dict[str, int] = {}
         self.share_bytes: dict[str, int] = {}
+        self.shelf = Shelf()
         self.popups: dict[str, tuple[Popup, ...]] = {}
         self.cli_lease_timeouts: dict[str, int] = {}
         self.server_idle: dict[str, int] = {}
@@ -402,6 +404,10 @@ class Owner:
         return names
 
     def _end_unregistered(self) -> None:
+        for files in list(self.shelf.kept):
+            spec = self.adapters.get(files.adapter)
+            if spec is None or spec.device != files.device:
+                self.drop_files(files)
         for name, turn in self.turns.items():
             for lease in turn.leases():
                 match lease.holder:
@@ -575,19 +581,21 @@ class Owner:
             turn.require(lease)
             yield turn
 
-    async def put_file(self, lease: Lease, name: str, data: bytes, last: bool) -> None:
-        async def put() -> None:
-            async with self._leased(lease):
-                companion = self._companion(lease.device)
-                await companion.put(
-                    lease.files, name, data, last, self.share_bytes[lease.device]
-                )
+    async def put_file(self, files: Files, id: str, data: bytes, last: bool) -> None:
+        companion = self._companion(files.device)
+        most = self.share_bytes[files.device]
+        await companion.put(self.shelf, files, id, data, last, most)
 
-        await self._to_its_end(put())
+    def drop_files(self, files: Files) -> None:
+        self.shelf.kept.discard(files)
+        if files.device in self.companions:
+            self.companions[files.device].clear(files)
+        files.held.clear()
 
     async def share(
         self,
         lease: Lease,
+        adapter: str,
         package: str,
         shortcut: str,
         files: Sequence[tuple[str, str, str]],
@@ -599,7 +607,7 @@ class Owner:
                 companion = self._companion(device)
                 link = companion.link
                 offered = [
-                    Offered(lease.files.ready(link, file).stream, name, mime)
+                    Offered(self.shelf.ready(adapter, link, file).stream, name, mime)
                     for file, name, mime in files
                 ]
                 assert isinstance(link, Up)
@@ -853,8 +861,6 @@ class Owner:
         name = lease.device
         turn = self.turns[name]
         async with lease.ops:
-            if lease.files.held and name in self.companions:
-                self.companions[name].clear_files()
             while lease.used or self._restores(name):
                 changed = self.changed
                 try:

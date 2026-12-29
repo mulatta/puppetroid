@@ -1,12 +1,9 @@
-import base64
 import inspect
 import math
-import secrets
 from collections.abc import Awaitable, Callable, Generator, Sequence
-from typing import Any, BinaryIO
+from typing import Any
 
 from .access import resource_id
-from .request import PIECE
 
 KEYS = {
     "text": "text",
@@ -211,18 +208,6 @@ class Device:
             "app.start",
             **{name: value for name, value in given.items() if value is not None},
         )
-
-    async def put_file(self, name: str, mime: str, file: BinaryIO) -> SharedFile:
-        id = secrets.token_hex(8)
-        piece = file.read(PIECE)
-        last = False
-        while not last:
-            following = file.read(PIECE)
-            last = not following
-            data = base64.b64encode(piece).decode()
-            await self._call("files.put", file=id, data=data, last=last)
-            piece = following
-        return {"file": id, "name": name, "mime": mime}
 
     def share(self, shortcut: str, files: Sequence[SharedFile]) -> Any:
         return self._call(

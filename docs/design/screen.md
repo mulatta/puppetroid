@@ -405,7 +405,7 @@ a lease and sends no `seen`.
 | `input.swipe`, `screen.scroll` | By selector only, while the app is in front |
 | `screen.read`, `screen.wait` | The nodes of the app, whichever app is in front. A wait until `idle` hears every window and names none |
 | `screen.info`, `screen.toast` | While the app is in front |
-| `files.put` | Always |
+| `files.put` | Always, also outside a lease |
 | `share.send` | `package` with the grant's app, when the adapter also holds the claim of that app. See [Who may share](share.md#who-may-share) |
 | `lease.close` | Always, unless a reload took the adapter's last grant. See below |
 

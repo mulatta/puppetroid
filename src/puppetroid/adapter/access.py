@@ -150,7 +150,6 @@ def _home_or_back(grant: Grant, name: str, value: Any) -> bool:
 
 THEN: dict[str, Rule] = {"then": _any, "rest": _any}
 GRANTED: dict[str, dict[str, Rule]] = {
-    "files.put": {"file": _any, "data": _any, "last": _any},
     "share.send": {"package": _app, "shortcut": _any, "files": _any},
     "app.start": {"package": _app, **THEN},
     "screen.read": {"within": _node_or_none, "all": _any},
@@ -247,7 +246,7 @@ def _granted(
                 kept=f"adapter {name!r} has no grant of this name",
             )
         return Allowed()
-    if op == "lease.close":
+    if op in ("lease.close", "files.put"):
         return Allowed()
     if macro is None:
         return Refused(NO_LEASE)

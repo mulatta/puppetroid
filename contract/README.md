@@ -595,7 +595,9 @@ that it places, waits for the first `ping`, and asks for the permission
 so the link version stayed.
 
 `piece` and `clear` from the owner, and `stored` and `shared` from the companion,
-came with link version 12 and versionCode 19.
+came with link version 12 and versionCode 19. Since version 13 and versionCode 20
+`clear` names the `streams` that go, because the files of several connections are on
+the phone at once.
 
 A `dial` has the `number` and the `request`, 32 hex digits. The companion answers
 with one `result`. `executed` says that Android took the request and not that a

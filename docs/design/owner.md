@@ -159,7 +159,7 @@ joins.
 | `notifications.reply` | Runs the reply action of one notification with a text. It needs no lease, because it does not touch the screen |
 | `notifications.act` | Runs an action of one notification that takes no text, such as marking a chat as read. It needs no lease, and takes [the write turn](write-turn.md#the-write-turn), because an action may open an app. See [An action in the write turn](screen.md#an-action-in-the-write-turn) |
 | `notifications.media` | Returns the bytes of a file that a message of one notification carries, a piece at a time. See [Media of a message](messages.md#media-of-a-message) |
-| `files.put`, `share.send` | Puts a file on the phone and shares it to one conversation of an app, inside a lease. See [Files and shares](share.md) |
+| `files.put`, `share.send` | Puts a file on the phone, and shares it to one conversation of an app inside a lease. See [Files and shares](share.md) |
 | `sms.read`, `sms.media`, `sms.subscribe`, `sms.send` | Reads the phone's SMS store, reads a part of an MMS a piece at a time, follows the store's new rows, and sends an SMS. They need no lease. See [SMS ops](messages.md#sms-ops) |
 | `call.subscribe`, `call.answer`, `call.dial`, `call.end`, `call.audio` | Follows the phone's calls, answers one, places one, ends or declines one, and carries the audio of one. They need no lease. See [Call ops](calls.md#call-ops) |
 | `call.recording` | Writes the hashes of a recording that the adapter keeps of a call into the audit. It reaches no phone. See [Recordings of a call](calls.md#recordings-of-a-call) |

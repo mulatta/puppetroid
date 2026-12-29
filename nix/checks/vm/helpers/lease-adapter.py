@@ -1,4 +1,5 @@
 import asyncio
+import contextlib
 import hashlib
 import io
 import json
@@ -7,7 +8,6 @@ import sys
 import time
 
 from puppetroid.adapter import Refused, connect
-from puppetroid.adapter.screen import Device
 
 
 def show(op, **answer):
@@ -29,12 +29,11 @@ async def answer(connection, op, args):
         return {"ok": False, "error": str(e)}
 
 
-async def put(connection, ids, file, size):
+async def put(connection, kept, ids, file, size):
     data = random.Random(size).randbytes(size)
     started = time.monotonic()
-    device = Device(connection.call)
-    entry = await device.put_file(file, "image/png", io.BytesIO(data))
-    ids[file] = entry["file"]
+    putting = connection.put_file(file, "image/png", io.BytesIO(data))
+    ids[file] = (await kept.enter_async_context(putting))["file"]
     return {
         "seconds": time.monotonic() - started,
         "sha256": hashlib.sha256(data).hexdigest(),
@@ -42,6 +41,11 @@ async def put(connection, ids, file, size):
 
 
 async def main():
+    async with contextlib.AsyncExitStack() as kept:
+        await run(kept)
+
+
+async def run(kept):
     connection = await connect(sys.argv[1])
     ids = {}
     show("hello", ok=True, result={"device": connection.device})
@@ -50,7 +54,7 @@ async def main():
             await asyncio.sleep(args)
             continue
         if op == "put":
-            show(op, **await put(connection, ids, **args))
+            show(op, **await put(connection, kept, ids, **args))
             continue
         for entry in (args, *args.get("files", ())):
             if "file" in entry:

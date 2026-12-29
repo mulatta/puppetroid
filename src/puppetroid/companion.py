@@ -19,7 +19,7 @@ from .adb import Adb, connect
 from .audio import UNATTENDED, CallAudio, Cause, Line, State, Talk, Turn
 from .audit import Audit, CallEvent, CallRecord, LinkRecord
 from .config import DialLimits, MediaLimits
-from .files import Files
+from .files import Files, Shelf
 from .model import COMPANION, Finding
 from .peer import AdapterUser, label
 from .phone import Done, Failed, Unknown
@@ -32,12 +32,11 @@ if TYPE_CHECKING:
     from .helper import AudioLink
 
 NAME = "puppetroid-"
-VERSION = 12
+VERSION = 13
 MAX_LINE = 262144
 PERIOD = 2
 SILENCE = 6
 PING = {"type": "ping"}
-CLEAR = {"type": "clear"}
 START_TIMEOUT = 15
 REPLY_TIMEOUT = 30
 SEND_TIMEOUT = 180
@@ -1280,12 +1279,13 @@ class Companion:
         return _reasoned(await _ask(link, request, "sent", SEND_TIMEOUT))
 
     async def put(
-        self, files: Files, name: str, data: bytes, last: bool, most: int
+        self, shelf: Shelf, files: Files, id: str, data: bytes, last: bool, most: int
     ) -> None:
         link = self.link
         if not isinstance(link, Up):
             raise RequestError("the companion link is down", NOT_CONNECTED["reason"])
-        file = files.append(link, secrets.token_hex(16), name, data, most)
+        shelf.admit(files, link, id, data, most)
+        file = files.append(link, secrets.token_hex(16), id, data)
         request = {
             "type": "piece",
             "stream": file.stream,
@@ -1298,18 +1298,19 @@ class Companion:
                 async with asyncio.timeout(REPLY_TIMEOUT):
                     await link.writer.drain()
             except (ConnectionError, TimeoutError):
-                raise files.lose(name) from None
+                raise files.lose(id, file) from None
             return
         answer = await _ask(link, request, "stored", REPLY_TIMEOUT)
         if not file.stored(answer):
             if answer is not None and "reason" in answer:
                 self.log(f"{self.name}: a file was not stored: {answer['reason']}")
-            raise files.lose(name)
-        files.end(name)
+            raise files.lose(id, file)
+        files.end(id, file)
 
-    def clear_files(self) -> None:
-        if isinstance(self.link, Up):
-            self.link.send(CLEAR)
+    def clear(self, files: Files) -> None:
+        streams = [file.stream for file in files.all_on(self.link)]
+        if isinstance(self.link, Up) and streams:
+            self.link.send({"type": "clear", "streams": streams})
 
     async def share(
         self, link: Up, start: Callable[[str], Awaitable[Started]]

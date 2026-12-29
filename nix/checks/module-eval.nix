@@ -694,7 +694,7 @@ assert lib.assertMsg (fails (machine {
     requires.serverIdle = 10;
   };
 })) "an adapter's requires sets serverIdle";
-assert expect "the bytes that a lease puts on the phone"
+assert expect "the bytes that an adapter puts on the phone"
   {
     plain = (json plain).devices.phone1.share;
     more =

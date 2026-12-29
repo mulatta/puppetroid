@@ -220,8 +220,8 @@ puts `<app>:id/` in front of each `resourceId` without a colon, so a macro
 names an ID as the adapter's file does. An ID with its package, such as
 `android:id/content`, stays as it is.
 
-`d` also has `put_file` and `share`, which `puppetroid run` has not. They
-[put a file on the phone and share it](share.md).
+`d` also has `share`, which `puppetroid run` has not. It
+[shares a file](share.md) that `put_file` of the connection put on the phone.
 
 `screen` takes `timeout` and `wait` of `lease.open`. It connects to the owner
 again for each block, so the lease ends with the block in every case: after an

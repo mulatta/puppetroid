@@ -99,7 +99,7 @@ The audit rule of an argument says what the op's record keeps of it.
 | [`call.recording`](#callrecording) | `calls` | `calls` | `none` |
 | [`lease.open`](#leaseopen) | `screen`, `cli` |  | `takes` |
 | [`lease.close`](#leaseclose) | `screen`, `cli` |  | `lease` |
-| [`files.put`](#filesput) | `screen` |  | `lease` |
+| [`files.put`](#filesput) | `screen` |  | `none` |
 | [`share.send`](#sharesend) | `screen` | `notifications` | `lease` |
 | [`app.start`](#appstart) | `screen`, `cli` |  | `lease or seen` |
 | [`screen.read`](#screenread) | `screen`, `cli` |  | `lease or alone` |
@@ -514,11 +514,11 @@ The result is `{}`.
 
 ### `files.put`
 
-Appends a piece to a file on the phone, which [`share.send`](#sharesend) can share. The file belongs to the lease of the connection, and the phone deletes it when that lease ends for any reason. See [Files and shares](../design/share.md).
+Appends a piece to a file on the phone, which [`share.send`](#sharesend) can share. It needs no lease, so a file goes to the phone while another party has the screen. The file belongs to the connection, and the phone deletes it when that connection closes. See [Files and shares](../design/share.md).
 
 - Peers: `screen`
 - Claim: none
-- Turn: `lease`
+- Turn: `none`
 
 | Argument | Kind | Required | Limits | Audit | Description |
 | --- | --- | --- | --- | --- | --- |
@@ -532,14 +532,15 @@ The owner refuses the request with an error in these cases of its own:
 
 | `reason` | When |
 | --- | --- |
+| `taken` | Another connection of the adapter put a file with this ID. |
 | `ended` | The file ended with its `last` piece. |
-| `too_large` | The files of the lease would be larger together than the device's `share.maxBytes`. The file stays as it was before the piece. |
-| `lost` | The phone does not hold what the adapter put, because the link broke, the phone did not answer within 30 seconds, or what it stored differs in its size or its SHA-256. The ID takes no other piece in this lease, so the adapter puts the whole file again under another ID. |
+| `too_large` | The files of all connections of the adapter would be larger together than the device's `share.maxBytes`. The file stays as it was before the piece. |
+| `lost` | The phone does not hold what the adapter put, because the link broke, the phone did not answer within 30 seconds, or what it stored differs in its size or its SHA-256. The ID takes no other piece, so the adapter puts the whole file again under another ID. |
 | `not_connected` | The companion link is down, and nothing was put. |
 
 ### `share.send`
 
-Shares files of the lease to one conversation of an app through Android's share, which brings the app to the front. The adapter waits until the app has read the files before it ends the lease. See [Files and shares](../design/share.md).
+Shares files of the adapter to one conversation of an app through Android's share, which brings the app to the front. Any connection of the adapter may have put the files, and it stays open until the app has read them. See [Files and shares](../design/share.md).
 
 - Peers: `screen`
 - Claim: `notifications`
@@ -549,7 +550,7 @@ Shares files of the lease to one conversation of an app through Android's share,
 | --- | --- | --- | --- | --- | --- |
 | `package` | `string` | yes |  | `plain` | The app. The adapter needs the claim `notifications/<package>`, because a share acts in a conversation as a reply does. |
 | `shortcut` | `string` | yes | at least 1 character | `private` | The `shortcut_id` of a notification of that app, which names the conversation. |
-| `files` | `array` | yes |  | `count` | At least one `{"file", "name", "mime"}`: a file that this lease put whole, the name that the app reads, and its type, such as `image/png`, without a wildcard. |
+| `files` | `array` | yes |  | `count` | At least one `{"file", "name", "mime"}`: a file that the adapter put whole, the name that the app reads, and its type, such as `image/png`, without a wildcard. |
 
 The result is a JSON object of these fields:
 
@@ -563,7 +564,7 @@ The owner refuses the request with an error in these cases of its own:
 
 | `reason` | When |
 | --- | --- |
-| `unknown_file` | The lease put no file of such an ID. A file of another lease counts as none. |
+| `unknown_file` | The adapter put no file of such an ID, or the connection that put it closed. A file of another adapter counts as none. |
 | `incomplete` | A file has no `last` piece yet. |
 | `lost` | The phone does not hold a file any more, as [`files.put`](#filesput) says. |
 

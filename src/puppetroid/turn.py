@@ -10,7 +10,6 @@ from typing import Any, Literal
 
 from .adapter.access import Macro
 from .adapter.request import NO_LEASE, TIMED_OUT
-from .files import Files
 from .peer import Peer
 
 
@@ -45,7 +44,6 @@ class Lease:
     expires: float = math.inf
     timer: asyncio.TimerHandle | None = None
     opened: int | None = None
-    files: Files = field(default_factory=Files)
 
 
 @dataclass(eq=False)

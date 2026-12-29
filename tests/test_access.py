@@ -193,9 +193,8 @@ TABLE: dict[str, Row] = {
     | {
         "open": Answer("adapter 'macros' has to name a grant"),
         "close": OK,
-        **dict.fromkeys(
-            ("screen", "files", "share"), Answer("this op needs lease.open first")
-        ),
+        "files": OK,
+        **dict.fromkeys(("screen", "share"), Answer("this op needs lease.open first")),
     },
     "unlinked": registered("unlinked"),
 }

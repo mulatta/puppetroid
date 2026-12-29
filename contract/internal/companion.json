@@ -49,7 +49,7 @@
       "data": "aGkh",
       "last": true
     },
-    { "type": "clear" },
+    { "type": "clear", "streams": ["f1", "f2"] },
     {
       "type": "read",
       "id": "q1",
@@ -73,7 +73,7 @@
       "type": "hello",
       "token": "token",
       "session": "s1",
-      "version": 12,
+      "version": 13,
       "dropped": 0
     },
     {

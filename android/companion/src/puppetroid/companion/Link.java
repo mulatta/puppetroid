@@ -9,9 +9,12 @@ import java.io.IOException;
 import java.io.InputStream;
 import java.io.OutputStream;
 import java.nio.charset.StandardCharsets;
+import java.util.ArrayList;
+import java.util.List;
 import java.util.Queue;
 import java.util.concurrent.ConcurrentLinkedQueue;
 import java.util.concurrent.LinkedBlockingQueue;
+import org.json.JSONArray;
 import org.json.JSONException;
 import org.json.JSONObject;
 
@@ -210,7 +213,12 @@ final class Link {
                     send(stored);
                 }
             } else if (type.equals("clear")) {
-                shelf.clear();
+                JSONArray streams = message.getJSONArray("streams");
+                List<String> cleared = new ArrayList<>();
+                for (int i = 0; i < streams.length(); i++) {
+                    cleared.add(streams.getString(i));
+                }
+                shelf.clear(cleared);
             } else if (type.equals("read")) {
                 String id = message.getString("id");
                 JSONObject after = message.getJSONObject("after");

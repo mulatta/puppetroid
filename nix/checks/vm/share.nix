@@ -167,11 +167,10 @@ testers.runNixOSTest {
             assert not answer["ok"], answer
             return answer["error"]
 
-        assert refused("sharer", piece("a.png", True)) == "this op needs lease.open first"
         assert refused("sharer", share("friend-7", "a.png")) == "this op needs lease.open first"
-        assert refused("sharer", opened, put("a.png", 10), piece("a.png", True)) == "the file ended with its last piece"
+        assert refused("sharer", piece("a.png", True), piece("a.png", True)) == "the file ended with its last piece"
         assert refused("sharer", opened, piece("a.png", False), share("friend-7", "a.png")) == "the file has no last piece yet"
-        assert refused("sharer", opened, put("a.png", 10), ["lease.close", {}], opened, share("friend-7", "a.png")) == "this lease put no file of this ID"
+        assert refused("sharer", opened, share("friend-7", "a.png")) == "the adapter put no file of this ID"
         assert refused("sharer", opened, put("a.png", 10), share("friend-7", "a.png", package="com.android.settings")) == "adapter 'sharer' has no grant for share.send"
         assert refused("driver", ["lease.open", {}], put("a.png", 10), share("friend-7", "a.png")) == "adapter 'driver' holds no claim notifications/${testPackage}"
 
@@ -199,7 +198,7 @@ testers.runNixOSTest {
         shell("locksettings clear --old 1234")
         assert said_by_the_app() == before, said_by_the_app()
 
-    with subtest("an app that opens the file late gets it only while the lease lasts"):
+    with subtest("an app that opens the file late gets it only while the adapter keeps it"):
         friend("opens-after-5")
         late = [opened, put("late.png"), [*share("opens-after-5", "late.png"), executed]]
         adapter("sharer", *late, ["sleep", 1])
@@ -208,18 +207,20 @@ testers.runNixOSTest {
         machine.wait_until_succeeds(f"{adb} logcat -d -s PuppetroidTestApp:I | grep -q 'shared: opens-after-5 late.png {size} image/png {sent['sha256']}'", timeout=30)
         gone()
 
-    with subtest("no file outlives its lease, whatever ends it"):
-        def holding(unit, timeout=60):
-            start_adapter(unit, ["lease.open", {"grant": "share", "timeout": timeout}], put("a.png", 10), piece("half.png", False), ["sleep", 50])
+    with subtest("a file goes with its connection and not with a lease, whatever ends either"):
+        def holding(unit, *steps):
+            start_adapter(unit, *steps, put("a.png", 10), piece("half.png", False), ["sleep", 50])
             answered(unit, "files.put")
             assert len(held()) == 2, held()
 
         holding("dies")
         machine.succeed("systemctl kill -s KILL dies")
         gone()
-        holding("times-out", 5)
-        gone()
+        holding("times-out", ["lease.open", {"grant": "share", "timeout": 1}])
+        machine.sleep(3)
+        assert len(held()) == 2, held()
         machine.succeed("systemctl stop times-out")
+        gone()
         holding("owner-restarts")
         since = cursor()
         machine.succeed("systemctl restart puppetroid.service")

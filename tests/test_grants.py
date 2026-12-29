@@ -50,11 +50,11 @@ SHARE = {
     "files": [{"file": "a.png", "name": "a.png", "mime": "image/png"}],
 }
 SCREEN_OPS = {op for op, entry in OWNER["ops"].items() if "screen" in entry["peers"]}
+APART = {"lease.open", "lease.close", "files.put"}
 AFTER = {"then": "read", "rest": 0}
 IN_LIST = {"within": {"res_id": LIST, "index": 1}}
 FOREIGN = {"text": "우유", "package": OTHER}
 ALLOWED: dict[str, list[dict[str, Any]]] = {
-    "files.put": [{"file": "a.png", "data": "aGk=", "last": True}],
     "share.send": [{"package": PACKAGE} | SHARE],
     "app.start": [{"package": PACKAGE}, {"package": PACKAGE, "url": None} | AFTER],
     "screen.read": [
@@ -95,7 +95,6 @@ ALLOWED: dict[str, list[dict[str, Any]]] = {
 }
 BY_POINTS = {"from": {"x": 1, "y": 2}, "to": {"x": 3, "y": 4}, "ms": 50}
 REFUSED: dict[str, list[dict[str, Any]]] = {
-    "files.put": [{"file": "a.png", "data": "aGk=", "path": "/sdcard"}],
     "share.send": [SHARE, {"package": OTHER} | SHARE, {"package": [PACKAGE]} | SHARE],
     "app.start": [
         {},
@@ -217,7 +216,7 @@ def state(macro: Macro | None = SENDING) -> State:
 
 class Decide(unittest.TestCase):
     def test_every_screen_op_of_the_contract_has_rows_and_so_has_each_argument(self):
-        with_rows = {"lease.open", "lease.close", *ALLOWED}
+        with_rows = {*APART, *ALLOWED}
         self.assertEqual(with_rows, SCREEN_OPS)
         self.assertEqual(set(REFUSED), set(ALLOWED))
         for op, allowed in ALLOWED.items():
@@ -226,7 +225,7 @@ class Decide(unittest.TestCase):
                 self.assertLessEqual(set(OWNER["ops"][op]["args"]), named)
 
     def test_every_screen_op_of_the_contract_has_a_rule(self):
-        for op in SCREEN_OPS - {"lease.open", "lease.close"}:
+        for op in SCREEN_OPS - APART:
             with self.subTest(op=op):
                 self.assertIn(op, access.GRANTED)
                 self.assertLessEqual(
@@ -315,6 +314,9 @@ class Decide(unittest.TestCase):
                     self.assertEqual(
                         decide(RULES, MACROS, op, args, state(None)), NO_LEASE
                     )
+
+    def test_a_file_goes_to_the_phone_outside_a_lease(self):
+        self.assertEqual(decide(RULES, MACROS, "files.put", {}, state(None)), Allowed())
 
     def test_a_grant_that_is_no_longer_the_one_of_the_config_opens_nothing(self):
         for macro in (Macro("send", WATCH), Macro("gone", GRANT)):
@@ -495,7 +497,7 @@ class Requests(Granted):
 
     async def test_an_allowed_op_runs_in_the_app_in_front(self):
         adapter = await self.macro()
-        for op in ALLOWED.keys() - {"files.put", "share.send"}:
+        for op in ALLOWED.keys() - {"share.send"}:
             for args in ALLOWED[op]:
                 if "index" in str(args):
                     continue

@@ -8,8 +8,10 @@ import java.io.IOException;
 import java.io.OutputStream;
 import java.security.MessageDigest;
 import java.security.NoSuchAlgorithmException;
+import java.util.Collection;
 import java.util.HashMap;
 import java.util.HashSet;
+import java.util.List;
 import java.util.Map;
 import java.util.Set;
 import java.util.concurrent.ConcurrentHashMap;
@@ -84,20 +86,22 @@ final class Shelf {
         return file;
     }
 
-    synchronized void clear() {
-        for (Arriving file : arriving.values()) {
-            file.file.delete();
+    synchronized void clear(Collection<String> streams) {
+        for (String stream : streams) {
+            Arriving file = arriving.remove(stream);
+            if (file != null) {
+                file.file.delete();
+            }
+            if (whole.remove(stream)) {
+                WHOLE.remove(stream).file.delete();
+            }
         }
-        for (String stream : whole) {
-            WHOLE.remove(stream).file.delete();
-        }
-        arriving.clear();
-        whole.clear();
     }
 
     synchronized void close() {
         closed = true;
-        clear();
+        clear(List.copyOf(arriving.keySet()));
+        clear(List.copyOf(whole));
     }
 
     static Whole whole(String stream) {

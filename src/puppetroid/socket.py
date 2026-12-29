@@ -66,7 +66,7 @@ from .companion import (
 )
 from .config import ConfigError, only_device, rights_json
 from .contract import OWNER, RULES
-from .files import decoded
+from .files import Files, decoded
 from .model import Finding, Reason
 from .peer import AdapterUser, Cli, Peer, label
 from .phone import (
@@ -206,6 +206,7 @@ class Connection:
         self.watching = False
         self.following = False
         self.lease: Lease | None = None
+        self.files: Files | None = None
         self.talk: Talk | None = None
         self.tasks: set[asyncio.Task[None]] = set()
 
@@ -389,6 +390,12 @@ class Connection:
         if self.adapter is None:
             raise RequestError("this op needs hello first")
         return self.adapter
+
+    def shelved(self) -> Files:
+        adapter, device = self.bound(), self.owner.adapters[self.bound()].device
+        if self.files is None or self.files.device != device:
+            self.files = Files(adapter, device)
+        return self.files
 
     def held(self) -> Lease:
         if self.lease is None:
@@ -744,7 +751,7 @@ async def lease_close(connection: Connection, args: dict[str, Any]) -> Message:
 async def files_put(connection: Connection, args: dict[str, Any]) -> Message:
     data = decoded(_arg(args, "data", str))
     name, last = _named(args, "file"), _flag(args, "last")
-    await connection.owner.put_file(connection.held(), name, data, last)
+    await connection.owner.put_file(connection.shelved(), name, data, last)
     return {}
 
 
@@ -760,7 +767,9 @@ async def share_send(connection: Connection, args: dict[str, Any]) -> Message:
         files.append((_named(entry, "file"), _named(entry, "name"), mime))
     if not files:
         raise RequestError("files is empty")
-    return await connection.owner.share(connection.held(), package, shortcut, files)
+    return await connection.owner.share(
+        connection.held(), connection.bound(), package, shortcut, files
+    )
 
 
 async def app_start(connection: Connection, args: dict[str, Any]) -> Message:
@@ -1082,6 +1091,8 @@ async def _serve(
             task.cancel()
         if connection.lease is not None:
             owner.end_lease(connection.lease, "the connection closed")
+        if connection.files is not None:
+            owner.drop_files(connection.files)
         if connection.talk is not None:
             connection.talk.close()
         owner.control_closed(connection)

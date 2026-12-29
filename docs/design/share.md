@@ -3,37 +3,37 @@
 Some apps take a file only through Android's share, and a share to one
 conversation needs no tap to pick it. An adapter puts files on the phone with
 `files.put` and shares them with `share.send`. The companion holds the files
-and sends the share. Both ops need a lease, because the app comes to the front
-and may open the conversation.
+and sends the share. The share needs a lease, because the app comes to the front
+and may open the conversation. A file needs none. It goes to the phone while
+another party has the screen, and a large one keeps nobody from it.
 
 [The reference of the owner's ops](../reference/owner.md#filesput) lists both
 ops: who may call each, its claim, its arguments, its result and the refusals
 of its own.
 
-An adapter does not cut a file itself. `d` of
-[`screen`](adapters.md#a-macro) has a function for each op, and both work
-in the lease of the block:
+An adapter does not cut a file itself. `put_file` of its connection does, and
+[`screen`](adapters.md#a-macro) then has the lease for the share alone:
 
 ```python
-async with phone.screen("share", timeout=60) as d:
-    with open("receipt.pdf", "rb") as file:
-        receipt = await d.put_file("receipt.pdf", "application/pdf", file)
-    result = await d.share(shortcut, [receipt])
+with open("receipt.pdf", "rb") as file:
+    async with phone.put_file("receipt.pdf", "application/pdf", file) as receipt:
+        async with phone.screen("share") as d:
+            result = await d.share(shortcut, [receipt])
 ```
 
 `put_file` reads the file a piece at a time, so no process holds the whole of
-it. It returns when the phone holds the file, and raises `Refused`
-with the reason when it does not. Each call puts a file of its own, also with
-a name that another has, so a call after one that was cut short starts anew.
-`share` returns the
-[outcome](#outcomes), because an `unknown` one must not be repeated.
+it. Its block begins when the phone holds the file, and the phone deletes the file
+when the block ends. It raises `Refused` with the reason when the file did not
+arrive. Nothing went to a person then, so the adapter may put it again. Each
+block puts a file of its own, also with a name that another has. `share`
+returns the [outcome](#outcomes), because an `unknown` one must not be repeated.
 
 ## A file
 
-A file belongs to the lease of the connection that put it, and to the
-companion link that brought it to the phone. The owner keeps the files on the
-lease itself, so another lease has no way to name one. An adapter tells its
-files apart by an ID, and the name that the app shows comes with the share. A
+A file belongs to the connection that put it, and to the companion link that
+brought it to the phone. Each connection of the same adapter may share it, because
+a lease has a connection of its own, and no other adapter can name it. An adapter
+tells its files apart by an ID, and the name that the app shows comes with the share. A
 name that was also the ID let a second try go to the end of a first one that was
 cut short, and the hash fitted what the phone then held.
 
@@ -42,7 +42,7 @@ cut short, and the hash fitted what the phone then held.
 | Arriving | The first piece | Appends the piece | Refuses with `incomplete` |
 | Ready | The piece with `last`, when the phone holds the same size and SHA-256 | Refuses with `ended` | Shares it |
 | Lost | The link broke, the phone did not answer, or it stored something else | Refuses with `lost` | Refuses with `lost` |
-| Gone | The lease ended | Needs a new lease | Needs a new lease |
+| Gone | The connection closed, or the adapter left the configuration | Starts a new file | Refuses with `unknown_file` |
 
 - A piece goes over [the companion's link](companion.md) as one `piece` line.
   The companion answers the last one with the size and the SHA-256 of what it
@@ -52,19 +52,21 @@ cut short, and the hash fitted what the phone then held.
 - A lost file stays lost under its ID. If the ID were free again, an
   adapter that goes on after a broken link would start a file in its middle
   and share it. The adapter puts the whole file again under another ID.
-- A phone that takes none of a piece for 30 seconds loses the file, so a lease
+- An ID stands for one file of the adapter. A piece for a file that another
+  connection put is refused with `taken`.
+- A phone that takes none of a piece for 30 seconds loses the file, so an adapter
   does not wait for it without an end.
-- The files of one lease together are at most `share.maxBytes` of the device,
+- The files of all connections of one adapter together are at most `share.maxBytes` of the device,
   100 MiB unless the host sets another limit. A piece beyond it is refused and
-  changes nothing. A file that was not finished counts until the lease or the
-  link ends, because the phone still holds it. The owner holds the files that the phone gives in memory and
-  these not, so [the media of a message](messages.md#media-of-a-message) has
-  limits of its own.
-- The companion deletes the files when the lease ends, whatever ends it: the
-  owner sends `clear` once the lease's running op is over. It deletes them
-  itself when the link closes and when its process starts, so an owner that
-  restarts and a companion that dies leave none behind. A share that Android
-  runs only after the lease finds no file and starts nothing.
+  changes nothing. A file that was not finished counts until its connection or
+  the link closes, because the phone still holds it. The owner holds the files that
+  the phone gives in memory and these not, so
+  [the media of a message](messages.md#media-of-a-message) has limits of its own.
+- The companion deletes the files of a connection when it closes, whatever closes
+  it: the owner sends `clear` with their streams. It deletes all files itself when
+  the link closes and when its process starts, so an owner that restarts and a
+  companion that dies leave none behind. The end of a lease deletes none. A share
+  that Android runs only after the file is gone starts nothing.
 
 ## A share
 
@@ -92,7 +94,8 @@ keeps an old address cannot read a later file.
 The adapter needs the claim `notifications/<package>`, as for a reply, because
 a share acts in a conversation of the app. An adapter with
 [`grants`](screen.md#the-screen-of-a-macro) shares only to the app of its
-lease's grant. A grant with neither `tap` nor `text` is enough. The CLI has
+lease's grant. A grant with neither `tap` nor `text` is enough. Such an adapter puts
+a file without a lease too, because the file reaches no app before a share. The CLI has
 neither op, because it has no notification and so no shortcut to name.
 
 ### Outcomes
@@ -121,10 +124,10 @@ too, and nobody could see what the app did with it.
 
 - **The caller waits until the app has the file.** The app reads the file when
   it likes, which can be after a confirmation that it asks for. An app that
-  opened the file reads it to its end, also after the lease. One that opens it
-  after the lease gets a `FileNotFoundException`, and the picture is lost. The
+  opened the file reads it to its end, also after the file was deleted. One that
+  opens it after that gets a `FileNotFoundException`, and the picture is lost. The
   caller therefore reads the screen until the app shows that it took the file,
-  and closes the lease then. The owner does not know when that is.
+  and ends the block of `put_file` then. The owner does not know when that is.
 - **`executed` is not a sent file.** An app may show a confirmation before it
   sends, and the file goes out only after a tap. The adapter handles that
   screen in its lease, and a grant for it lists the button in `tap`.
@@ -134,9 +137,9 @@ too, and nobody could see what the app did with it.
   them. The caller leaves the conversation, for example with `home`, as soon as
   the app has the file, and does not hold the lease longer than that.
   A device with `idleScreen` goes home at the end of the lease too.
-- **The timeout of the lease covers all of it:** the pieces, the share, a
-  confirmation, and the app's reading. A lease that times out before the app
-  opened the file loses the file.
+- **The timeout of the lease covers the share** and a confirmation, and not the
+  time that the file takes to the phone. The file outlives the lease, so an app that
+  opens it late still gets it while the block of `put_file` lasts.
 - **A known popup is not closed first.** The owner closes
   [known popups](screen.md#known-popups) before the ops that write to a node. A
   share brings another screen to the front whatever shows.
@@ -146,8 +149,8 @@ too, and nobody could see what the app did with it.
 The check `share` runs an owner, an adapter with a grant and the test app on the
 Android 14 emulator. It covers the bytes that the app shows, several files, each
 refusal, a phone that sleeps and one that is locked, an app that opens a file
-late, and the end of a lease by a close, a timeout, a killed adapter, a restart
-of the owner and one of the companion. The check `companion` covers the same
+late, a lease that ends before its file, and the end of the files by a close, a
+killed adapter, a restart of the owner and one of the companion. The check `companion` covers the same
 link without an owner.
 
 On one Android 14 phone, a share to one conversation of a messenger opened the
