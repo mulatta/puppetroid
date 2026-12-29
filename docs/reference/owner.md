@@ -522,7 +522,7 @@ Appends a piece to a file on the phone, which [`share.send`](#sharesend) can sha
 
 | Argument | Kind | Required | Limits | Audit | Description |
 | --- | --- | --- | --- | --- | --- |
-| `file` | `string` | yes | at least 1 character | `private` | The name of the file, which the adapter picks. A name stands for one file of the lease, and the first piece with it starts that file. The app that gets the share reads it as the name of the file. |
+| `file` | `string` | yes | at least 1 character | `private` | The ID of the file, which the adapter picks. The first piece with an ID starts a file, and each later one goes to its end, so an adapter that starts over takes another ID. The app does not get it. |
 | `data` | `string` | yes |  | `count` | The bytes that follow those of the piece before, at most 180000 bytes, in base64. |
 | `last` | `boolean` | no | false by default | `plain` | True on the piece that ends the file. |
 
@@ -534,7 +534,7 @@ The owner refuses the request with an error in these cases of its own:
 | --- | --- |
 | `ended` | The file ended with its `last` piece. |
 | `too_large` | The files of the lease would be larger together than the device's `share.maxBytes`. The file stays as it was before the piece. |
-| `lost` | The phone does not hold what the adapter put, because the link broke, the phone did not answer within 30 seconds, or what it stored differs in its size or its SHA-256. The name takes no other piece in this lease, so the adapter puts the whole file again under another name. |
+| `lost` | The phone does not hold what the adapter put, because the link broke, the phone did not answer within 30 seconds, or what it stored differs in its size or its SHA-256. The ID takes no other piece in this lease, so the adapter puts the whole file again under another ID. |
 | `not_connected` | The companion link is down, and nothing was put. |
 
 ### `share.send`
@@ -549,7 +549,7 @@ Shares files of the lease to one conversation of an app through Android's share,
 | --- | --- | --- | --- | --- | --- |
 | `package` | `string` | yes |  | `plain` | The app. The adapter needs the claim `notifications/<package>`, because a share acts in a conversation as a reply does. |
 | `shortcut` | `string` | yes | at least 1 character | `private` | The `shortcut_id` of a notification of that app, which names the conversation. |
-| `files` | `array` | yes |  | `count` | At least one `{"file", "mime"}`: the name of a file that this lease put whole, and its type, such as `image/png`, without a wildcard. |
+| `files` | `array` | yes |  | `count` | At least one `{"file", "name", "mime"}`: a file that this lease put whole, the name that the app reads, and its type, such as `image/png`, without a wildcard. |
 
 The result is a JSON object of these fields:
 
@@ -563,7 +563,7 @@ The owner refuses the request with an error in these cases of its own:
 
 | `reason` | When |
 | --- | --- |
-| `unknown_file` | The lease put no file of such a name. A file of another lease counts as none. |
+| `unknown_file` | The lease put no file of such an ID. A file of another lease counts as none. |
 | `incomplete` | A file has no `last` piece yet. |
 | `lost` | The phone does not hold a file any more, as [`files.put`](#filesput) says. |
 

@@ -590,7 +590,7 @@ class Owner:
         lease: Lease,
         package: str,
         shortcut: str,
-        files: Sequence[tuple[str, str]],
+        files: Sequence[tuple[str, str, str]],
     ) -> dict[str, str]:
         device = lease.device
 
@@ -599,8 +599,8 @@ class Owner:
                 companion = self._companion(device)
                 link = companion.link
                 offered = [
-                    Offered(lease.files.ready(link, name).stream, name, mime)
-                    for name, mime in files
+                    Offered(lease.files.ready(link, file).stream, name, mime)
+                    for file, name, mime in files
                 ]
                 assert isinstance(link, Up)
                 lease.used = True

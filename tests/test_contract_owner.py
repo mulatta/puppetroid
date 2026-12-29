@@ -188,7 +188,7 @@ EXAMPLES: dict[str, list[dict[str, Any]]] = {
         {
             "package": CLUB,
             "shortcut": "friend-7",
-            "files": [{"file": "a.png", "mime": "image/png"}],
+            "files": [{"file": "a.png", "name": "a.png", "mime": "image/png"}],
         }
     ],
     "app.start": [

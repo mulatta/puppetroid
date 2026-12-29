@@ -715,7 +715,7 @@
           "audit": "private",
           "required": true,
           "minLength": 1,
-          "description": "The name of the file, which the adapter picks. A name stands for one file of the lease, and the first piece with it starts that file. The app that gets the share reads it as the name of the file."
+          "description": "The ID of the file, which the adapter picks. The first piece with an ID starts a file, and each later one goes to its end, so an adapter that starts over takes another ID. The app does not get it."
         },
         "data": {
           "kind": "string",
@@ -742,7 +742,7 @@
         },
         {
           "reason": "lost",
-          "description": "The phone does not hold what the adapter put, because the link broke, the phone did not answer within 30 seconds, or what it stored differs in its size or its SHA-256. The name takes no other piece in this lease, so the adapter puts the whole file again under another name."
+          "description": "The phone does not hold what the adapter put, because the link broke, the phone did not answer within 30 seconds, or what it stored differs in its size or its SHA-256. The ID takes no other piece in this lease, so the adapter puts the whole file again under another ID."
         },
         {
           "reason": "not_connected",
@@ -775,7 +775,7 @@
           "kind": "array",
           "audit": "count",
           "required": true,
-          "description": "At least one `{\"file\", \"mime\"}`: the name of a file that this lease put whole, and its type, such as `image/png`, without a wildcard."
+          "description": "At least one `{\"file\", \"name\", \"mime\"}`: a file that this lease put whole, the name that the app reads, and its type, such as `image/png`, without a wildcard."
         }
       },
       "result": {
@@ -801,7 +801,7 @@
       "refusals": [
         {
           "reason": "unknown_file",
-          "description": "The lease put no file of such a name. A file of another lease counts as none."
+          "description": "The lease put no file of such an ID. A file of another lease counts as none."
         },
         {
           "reason": "incomplete",

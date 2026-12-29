@@ -1295,8 +1295,9 @@ class Companion:
         if not last:
             link.send(request)
             try:
-                await link.writer.drain()
-            except ConnectionError:
+                async with asyncio.timeout(REPLY_TIMEOUT):
+                    await link.writer.drain()
+            except (ConnectionError, TimeoutError):
                 raise files.lose(name) from None
             return
         answer = await _ask(link, request, "stored", REPLY_TIMEOUT)

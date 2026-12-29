@@ -750,14 +750,14 @@ async def files_put(connection: Connection, args: dict[str, Any]) -> Message:
 
 async def share_send(connection: Connection, args: dict[str, Any]) -> Message:
     package, shortcut = _named(args, "package"), _named(args, "shortcut")
-    files: list[tuple[str, str]] = []
+    files: list[tuple[str, str, str]] = []
     for entry in _arg(args, "files", list):
         if not isinstance(entry, dict):
             raise RequestError("a file is not an object")
         mime = _named(entry, "mime")
         if MIME.fullmatch(mime) is None:
             raise RequestError("mime is not a type and a subtype")
-        files.append((_named(entry, "file"), mime))
+        files.append((_named(entry, "file"), _named(entry, "name"), mime))
     if not files:
         raise RequestError("files is empty")
     return await connection.owner.share(connection.held(), package, shortcut, files)

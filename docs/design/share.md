@@ -17,20 +17,25 @@ in the lease of the block:
 ```python
 async with phone.screen("share", timeout=60) as d:
     with open("receipt.pdf", "rb") as file:
-        await d.put_file("receipt.pdf", file)
-    result = await d.share(shortcut, {"receipt.pdf": "application/pdf"})
+        receipt = await d.put_file("receipt.pdf", "application/pdf", file)
+    result = await d.share(shortcut, [receipt])
 ```
 
 `put_file` reads the file a piece at a time, so no process holds the whole of
 it. It returns when the phone holds the file, and raises `Refused`
-with the reason when it does not. `share` returns the
+with the reason when it does not. Each call puts a file of its own, also with
+a name that another has, so a call after one that was cut short starts anew.
+`share` returns the
 [outcome](#outcomes), because an `unknown` one must not be repeated.
 
 ## A file
 
 A file belongs to the lease of the connection that put it, and to the
 companion link that brought it to the phone. The owner keeps the files on the
-lease itself, so another lease has no way to name one.
+lease itself, so another lease has no way to name one. An adapter tells its
+files apart by an ID, and the name that the app shows comes with the share. A
+name that was also the ID let a second try go to the end of a first one that was
+cut short, and the hash fitted what the phone then held.
 
 | State | How the file gets there | What `files.put` does | What `share.send` does |
 | --- | --- | --- | --- |
@@ -44,12 +49,15 @@ lease itself, so another lease has no way to name one.
   stored. The owner compares both with what the adapter gave it, and keeps no
   copy of the bytes. So a piece before the last can be accepted although the
   phone could not store it, and the last one is then refused with `lost`.
-- A lost file stays lost under its name. If the name were free again, an
+- A lost file stays lost under its ID. If the ID were free again, an
   adapter that goes on after a broken link would start a file in its middle
-  and share it. The adapter puts the whole file again under another name.
+  and share it. The adapter puts the whole file again under another ID.
+- A phone that takes none of a piece for 30 seconds loses the file, so a lease
+  does not wait for it without an end.
 - The files of one lease together are at most `share.maxBytes` of the device,
   100 MiB unless the host sets another limit. A piece beyond it is refused and
-  changes nothing. The owner holds the files that the phone gives in memory and
+  changes nothing. A file that was not finished counts until the lease or the
+  link ends, because the phone still holds it. The owner holds the files that the phone gives in memory and
   these not, so [the media of a message](messages.md#media-of-a-message) has
   limits of its own.
 - The companion deletes the files when the lease ends, whatever ends it: the

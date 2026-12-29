@@ -15,6 +15,7 @@ from test_companion import MSG, OwnerSocket
 from test_open_share import CHAT, SharePhone
 
 from puppetroid.adapter.nodes import Failed, Failure
+from puppetroid.adapter.request import PIECE
 from puppetroid.adapter.screen import Device
 from puppetroid.phone import Done, Offered, Outcome, Unknown, open_share
 
@@ -114,7 +115,10 @@ class Files(OwnerSocket):
     async def put(
         self, adapter: Adapter, file: str = "a.png", data: bytes = PNG
     ) -> None:
-        await Device(adapter.call).put_file(file, io.BytesIO(data))
+        for at in range(0, len(data), PIECE):
+            cut = data[at : at + PIECE]
+            last = at + PIECE >= len(data)
+            await adapter.call("files.put", file=file, data=b64(cut), last=last)
 
     async def piece(
         self,
@@ -136,7 +140,10 @@ class Files(OwnerSocket):
             "share.send",
             package=package,
             shortcut=CHAT,
-            files=[{"file": file, "mime": mime} for file in files or ("a.png",)],
+            files=[
+                {"file": file, "name": file, "mime": mime}
+                for file in files or ("a.png",)
+            ],
         )
 
     async def cleared(self, times: int = 1) -> None:
@@ -160,7 +167,8 @@ class Put(Files):
             with self.subTest(size=size):
                 adapter = await self.leased()
                 data = bytes(n % 251 for n in range(size))
-                await self.put(adapter, data=data)
+                put = Device(adapter.call, MSG).put_file
+                await put("a.png", "image/png", io.BytesIO(data))
                 self.assertEqual([*self.stored.values()], [data])
                 self.assertEqual(self.whole, set(self.stored))
                 await adapter.close()
@@ -168,14 +176,61 @@ class Put(Files):
 
     async def test_a_device_shares_what_it_put_to_the_app_of_its_grant(self):
         device = Device((await self.leased()).call, MSG)
-        await device.put_file("a.png", io.BytesIO(PNG))
-        await device.put_file("b.pdf", io.BytesIO(b"%PDF"))
-        shared = await device.share(
-            CHAT, {"a.png": "image/png", "b.pdf": "application/pdf"}
-        )
+        picture = await device.put_file("a.png", "image/png", io.BytesIO(PNG))
+        pdf = await device.put_file("b.pdf", "application/pdf", io.BytesIO(b"%PDF"))
+        shared = await device.share(CHAT, [picture, pdf])
         self.assertEqual(shared, {"outcome": "executed"})
         ((package, shortcut, files),) = self.started
-        self.assertEqual((package, shortcut, len(files)), (MSG, CHAT, 2))
+        self.assertEqual((package, shortcut), (MSG, CHAT))
+        self.assertEqual(
+            [(self.stored[f.stream], f.name, f.mime) for f in files],
+            [(PNG, "a.png", "image/png"), (b"%PDF", "b.pdf", "application/pdf")],
+        )
+
+    async def test_a_file_that_is_put_again_has_nothing_of_the_one_before(self):
+        device = Device((await self.leased()).call, MSG)
+
+        class Breaks(io.BytesIO):
+            def read(self, size: int | None = -1) -> bytes:
+                if self.tell():
+                    raise OSError
+                return super().read(size)
+
+        with self.assertRaises(OSError):
+            await device.put_file("a.png", "image/png", Breaks(PNG * 2))
+        both = await asyncio.gather(
+            device.put_file("a.png", "image/png", io.BytesIO(PNG)),
+            device.put_file("a.png", "image/png", io.BytesIO(PNG[::-1])),
+        )
+        await device.share(CHAT, both)
+        ((_, _, files),) = self.started
+        self.assertEqual(
+            [(self.stored[f.stream], f.name) for f in files],
+            [(PNG, "a.png"), (PNG[::-1], "a.png")],
+        )
+
+    async def test_a_phone_that_reads_nothing_loses_the_file(self):
+        adapter = await self.leased()
+        self.serving.cancel()
+        with mock.patch("puppetroid.companion.REPLY_TIMEOUT", 0.2):
+            async with asyncio.timeout(5):
+                while (answer := await self.piece(adapter, bytes(PIECE)))["ok"]:
+                    pass
+        self.refused(answer, "lost")
+
+    async def test_a_file_that_went_with_its_link_takes_no_room(self):
+        limited = json.loads(json.dumps(CONFIG))
+        limited["devices"]["phone"]["share"] = {"maxBytes": 3}
+        self.configure(limited)
+        adapter = await self.leased()
+        await self.piece(adapter, b"abc", last=True)
+        self.phone.close()
+        self.serving.cancel()
+        self.phone = await self.up()
+        serving = asyncio.create_task(self.serve(self.phone))
+        self.addCleanup(serving.cancel)
+        self.refused(await self.piece(adapter), "lost")
+        self.assertTrue((await self.piece(adapter, b"abc", True, "b.png"))["ok"])
 
     async def test_a_piece_after_the_last_is_refused(self):
         adapter = await self.leased()
@@ -373,7 +428,13 @@ class Send(Files):
         for mime in ("image/", "image/*", "png", "image/png\n"):
             with self.subTest(mime):
                 self.assertFalse((await self.share(adapter, mime=mime))["ok"])
-        for files in ([], ["a.png"], [{"file": "a.png"}], [{"mime": "image/png"}]):
+        for files in (
+            [],
+            ["a.png"],
+            [{"file": "a.png", "name": "a.png"}],
+            [{"file": "a.png", "mime": "image/png"}],
+            [{"name": "a.png", "mime": "image/png"}],
+        ):
             with self.subTest(files):
                 response = await adapter.request(
                     "share.send", package=MSG, shortcut=CHAT, files=files

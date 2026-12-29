@@ -45,7 +45,10 @@ MACROS = access.Adapter(
     claims=frozenset({CLAIM}),
     screen=Grants({"send": GRANT, "watch": WATCH}),
 )
-SHARE = {"shortcut": "friend-7", "files": [{"file": "a.png", "mime": "image/png"}]}
+SHARE = {
+    "shortcut": "friend-7",
+    "files": [{"file": "a.png", "name": "a.png", "mime": "image/png"}],
+}
 SCREEN_OPS = {op for op, entry in OWNER["ops"].items() if "screen" in entry["peers"]}
 AFTER = {"then": "read", "rest": 0}
 IN_LIST = {"within": {"res_id": LIST, "index": 1}}

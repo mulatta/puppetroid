@@ -31,6 +31,7 @@ class Ready:
 
 @dataclass(frozen=True)
 class Lost:
+    link: object
     size: int
 
 
@@ -58,7 +59,7 @@ class Files:
     def _on(self, link: object, name: str) -> File | None:
         match self.held.get(name):
             case Arriving() | Ready() as file if file.link is not link:
-                return Lost(file.size)
+                return Lost(file.link, file.size)
             case file:
                 return file
 
@@ -74,7 +75,8 @@ class Files:
                 raise RequestError("the file ended with its last piece", "ended")
             case Lost():
                 raise _lost()
-        if sum(held.size for held in self.held.values()) + len(data) > most:
+        kept = sum(held.size for held in self.held.values() if held.link is link)
+        if kept + len(data) > most:
             raise RequestError(
                 f"the files of the lease are over the {most} bytes of share.maxBytes",
                 "too_large",
@@ -90,15 +92,14 @@ class Files:
         self.held[name] = Ready(file.link, file.stream, file.size)
 
     def lose(self, name: str) -> RequestError:
-        self.held[name] = Lost(self.held[name].size)
+        file = self.held[name]
+        self.held[name] = Lost(file.link, file.size)
         return _lost()
 
     def ready(self, link: object, name: str) -> Ready:
         match self._on(link, name):
             case None:
-                raise RequestError(
-                    "this lease put no file of this name", "unknown_file"
-                )
+                raise RequestError("this lease put no file of this ID", "unknown_file")
             case Arriving():
                 raise RequestError("the file has no last piece yet", "incomplete")
             case Lost():

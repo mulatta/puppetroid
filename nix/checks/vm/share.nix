@@ -100,7 +100,7 @@ testers.runNixOSTest {
         machine.wait_until_succeeds(f"grep -q '\"op\": \"{op}\"' /run/{unit}.jsonl", timeout=60)
 
     def share(shortcut, *files, mime="image/png", package="${testPackage}"):
-        listed = [{"file": file, "mime": mime} for file in files]
+        listed = [{"file": file, "name": file, "mime": mime} for file in files]
         return ["share.send", {"package": package, "shortcut": shortcut, "files": listed}]
 
     def put(file, size=size):
@@ -171,7 +171,7 @@ testers.runNixOSTest {
         assert refused("sharer", share("friend-7", "a.png")) == "this op needs lease.open first"
         assert refused("sharer", opened, put("a.png", 10), piece("a.png", True)) == "the file ended with its last piece"
         assert refused("sharer", opened, piece("a.png", False), share("friend-7", "a.png")) == "the file has no last piece yet"
-        assert refused("sharer", opened, put("a.png", 10), ["lease.close", {}], opened, share("friend-7", "a.png")) == "this lease put no file of this name"
+        assert refused("sharer", opened, put("a.png", 10), ["lease.close", {}], opened, share("friend-7", "a.png")) == "this lease put no file of this ID"
         assert refused("sharer", opened, put("a.png", 10), share("friend-7", "a.png", package="com.android.settings")) == "adapter 'sharer' has no grant for share.send"
         assert refused("driver", ["lease.open", {}], put("a.png", 10), share("friend-7", "a.png")) == "adapter 'driver' holds no claim notifications/${testPackage}"
 

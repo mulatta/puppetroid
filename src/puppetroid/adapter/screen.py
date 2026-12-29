@@ -1,7 +1,8 @@
 import base64
 import inspect
 import math
-from collections.abc import Awaitable, Callable, Generator, Mapping
+import secrets
+from collections.abc import Awaitable, Callable, Generator, Sequence
 from typing import Any, BinaryIO
 
 from .access import resource_id
@@ -20,6 +21,7 @@ SWIPE = 0.275
 
 type Call = Callable[..., Any]
 type Selector = dict[str, Any]
+type SharedFile = dict[str, str]
 
 
 class Unsupported(Exception):
@@ -210,22 +212,21 @@ class Device:
             **{name: value for name, value in given.items() if value is not None},
         )
 
-    async def put_file(self, name: str, file: BinaryIO) -> None:
+    async def put_file(self, name: str, mime: str, file: BinaryIO) -> SharedFile:
+        id = secrets.token_hex(8)
         piece = file.read(PIECE)
         last = False
         while not last:
             following = file.read(PIECE)
             last = not following
             data = base64.b64encode(piece).decode()
-            await self._call("files.put", file=name, data=data, last=last)
+            await self._call("files.put", file=id, data=data, last=last)
             piece = following
+        return {"file": id, "name": name, "mime": mime}
 
-    def share(self, shortcut: str, files: Mapping[str, str]) -> Any:
+    def share(self, shortcut: str, files: Sequence[SharedFile]) -> Any:
         return self._call(
-            "share.send",
-            package=self._app,
-            shortcut=shortcut,
-            files=[{"file": name, "mime": mime} for name, mime in files.items()],
+            "share.send", package=self._app, shortcut=shortcut, files=list(files)
         )
 
     def press(self, key: str) -> Any:
