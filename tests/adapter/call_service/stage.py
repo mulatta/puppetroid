@@ -55,8 +55,9 @@ from puppetroid.adapter.call_service.call import Client
 from puppetroid.adapter.call_service.desk import Desk
 from puppetroid.adapter.call_service.dials import Dials
 from puppetroid.adapter.call_service.holds import Holds
-from puppetroid.adapter.call_service.numbers import Home, Numbers
+from puppetroid.adapter.call_service.numbers import Numbers
 from puppetroid.adapter.call_service.store import NAME, Store
+from puppetroid.adapter.numbers import Home
 
 CALL, BESIDE, ANOTHER_ID = "c7", "c8", "c9"
 NUMBER_BESIDE = "+15550100124"

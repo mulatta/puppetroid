@@ -23,7 +23,7 @@ from puppetroid import companion
 from puppetroid.adapter.call_service import desk
 from puppetroid.adapter.call_service.call import Answer
 from puppetroid.adapter.call_service.call import Client as Rights
-from puppetroid.adapter.call_service.numbers import Home
+from puppetroid.adapter.numbers import Home
 
 NOT_HELD = (409, error("not_held"))
 NOT_FOUND = (404, error("not_found", call=None))

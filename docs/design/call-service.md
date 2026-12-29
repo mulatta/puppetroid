@@ -1081,6 +1081,7 @@ the owner connection to a thread and back. The token check is shared, in
   service uses a table from libphonenumber of the calling codes whose prefix is `0`
   and whose numbers never start with `0`. For every other code it changes no number,
   because a `0` that is right for one country is part of the number in another.
+  [The SMS channel](chat.md#the-sms-channel) uses the same table.
   The service refuses a `0` after the country code only for a code of that table. A
   prefix that the host names proves no such thing: `8` is the prefix of `+7`, and
   numbers of `+7` start with 8.

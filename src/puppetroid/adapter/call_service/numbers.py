@@ -1,6 +1,7 @@
 import re
-from dataclasses import dataclass
 from enum import Enum
+
+from puppetroid.adapter.numbers import PREFIX_0, SEPARATORS, Home
 
 from .store import Store
 
@@ -9,29 +10,10 @@ INTERNATIONAL = re.compile(r"\+[1-9][0-9]{6,14}")
 NATIONAL = re.compile(r"0[1-9][0-9]{5,13}")
 SIGNIFICANT = re.compile(r"[1-9][0-9]{5,13}")
 PREFIX = re.compile(r"[0-9]{0,3}")
-# From libphonenumber 9.0.37: national prefix 0, and no number starts with 01 to 09.
-PREFIX_0 = (
-    "20|27|3[1-3]|4[013469]|5[134578]|6[0-46]|8[1246]|9[0-58]|21[1-38]|23[1-4]|24[39]"
-    "|25[12456]|26[0-5]|291|35[3589]|37[0347]|38[0-35-79]|42[13]|508|59[013-68]|686"
-    "|85[056]|88[06]|96[1-467]|97[01267]|99[4-6]"
-)
 PREFIXED = re.compile(rf"\+(?:{PREFIX_0})0[1-9][0-9]*")
 START = re.compile(r"\+[1-9][0-9]{0,14}")
 START_0 = re.compile(rf"\+(?:{PREFIX_0})0[0-9]*")
 LOCAL = re.compile(r"[1-9][0-9]{2,14}")
-SEPARATORS = str.maketrans("", "", " -.()")
-
-
-@dataclass(frozen=True, slots=True)
-class Home:
-    country: str
-    prefix: str
-
-    @classmethod
-    def of(cls, country: str, prefix: str | None = None) -> "Home":
-        if prefix is None:
-            prefix = "0" if re.fullmatch(PREFIX_0, country[1:]) else ""
-        return cls(country, prefix)
 
 
 def _tabled(plain: str, home: Home | None) -> bool:
@@ -46,9 +28,9 @@ def shown(number: str | None, home: Home | None) -> str | None:
     if number is None:
         return None
     plain = number.translate(SEPARATORS)
-    if home is not None and home.prefix and plain.startswith(home.prefix):
-        rest = plain.removeprefix(home.prefix)
-        if SIGNIFICANT.fullmatch(rest):
+    if home is not None:
+        rest = home.significant(plain)
+        if rest is not None and SIGNIFICANT.fullmatch(rest):
             plain = home.country + rest
     if INTERNATIONAL.fullmatch(plain) or LOCAL.fullmatch(plain):
         return plain

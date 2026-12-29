@@ -15,6 +15,7 @@ from pathlib import Path
 
 from puppetroid.adapter import COMMAND_FD, SOCKET, Refused, connect
 from puppetroid.adapter.clients import client_name, declared_client, listen_address
+from puppetroid.adapter.numbers import Home
 from puppetroid.adapter.state import alone
 from puppetroid.adapter.stderr import STDERR
 
@@ -24,7 +25,7 @@ from .call import Client, Right
 from .desk import LONGEST_S, LONGEST_TAKEN_S, Desk, tell
 from .dials import DAY_S, PER_DAY, Dials
 from .holds import Holds, Past
-from .numbers import COUNTRY, PREFIX, Home, Numbers, Standing, start
+from .numbers import COUNTRY, PREFIX, Numbers, Standing, start
 from .recordings import (
     CLOSE_S,
     ENCODER,
