@@ -226,6 +226,12 @@ class Call(OnePhone):
             with self.subTest(method=method), self.assertRaises(Unanswered):
                 self.server.call(method, [], 5)
 
+    def test_an_answer_cut_in_a_character_is_not_in_the_error(self):
+        with self.assertRaises(Unanswered) as raised:
+            self.server.call("cut", ["invented 설정"], 5)
+        self.assertIsInstance(raised.exception.__cause__, UnicodeDecodeError)
+        self.assertNotIn("invented", str(raised.exception))
+
     def test_a_call_that_cannot_connect_did_not_leave(self):
         assert self.server.client is not None
         self.server.client.kill()
