@@ -25,6 +25,7 @@ let
           ../../src/puppetroid/adapter/kakaotalk
           ../../src/puppetroid/audio_helper
           ../../src/puppetroid/call_client
+          ../../src/puppetroid_client
           ../../src/puppetroid_voice
         ]
       );
@@ -43,13 +44,15 @@ python3Packages.buildPythonApplication {
     root = ../../.;
     fileset = lib.fileset.unions [
       runtime
-      ../../contract
+      ../../contract/internal
+      ../../contract/public/mcp.json
       ../../docs/guide/write-an-adapter.md
       ../../nix/modules/commands.json
       ../../spec/owner.qnt
       (lib.fileset.difference ../../tests (
         lib.fileset.unions [
           ../../tests/adapter
+          ../../tests/client
           ../../tests/voice
           (lib.fileset.difference ../../tests/audio_helper ../../tests/audio_helper/clock.py)
         ]
