@@ -385,6 +385,7 @@ class Follow(ClientCase):
                 threading.Event(),
                 Board(Status(Down(NOW_MS))),
                 self.files,
+                self.bodies,
             )
             server = Server(("127.0.0.1", port), api)
             self.addCleanup(server.server_close)

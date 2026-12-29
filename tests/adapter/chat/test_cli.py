@@ -852,6 +852,12 @@ class Defaults(unittest.TestCase):
             ):
                 parser(APP).parse_args([*serve, "--max-file-bytes", value])
 
+    def test_sent_file_has_100_mib_unless_serve_is_told_otherwise(self):
+        args = parser(APP).parse_args(SERVE)
+        self.assertEqual(args.max_sent_file_bytes, 100 * 2**20)
+        args = parser(APP).parse_args([*SERVE, "--max-sent-file-bytes", "0"])
+        self.assertEqual(args.max_sent_file_bytes, 0)
+
     def test_serve_refuses_a_file_limit_above_the_total(self):
         state = self.enterContext(tempfile.TemporaryDirectory())
         serve = ["--state-dir", state, *SERVE]

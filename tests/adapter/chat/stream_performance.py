@@ -72,6 +72,7 @@ def latencies_ms(directory, gap_s=0.0, clients=CLIENTS):
         threading.Event(),
         Board(Status(Down(0))),
         Files(database.with_name("files")),
+        Files(database.with_name("outgoing")),
     )
     server = Server(("127.0.0.1", 0), api)
     threading.Thread(target=server.serve_forever, args=(0.01,), daemon=True).start()

@@ -2,10 +2,11 @@ import hashlib
 import json
 import re
 import unittest
+from dataclasses import replace
 from pathlib import Path
 from urllib.parse import urlencode
 
-from invented import PICTURE
+from invented import PICTURE, TEXTS_ONLY
 from test_api import NOW_MS, TOKEN, ApiCase, read_kind
 
 from puppetroid.adapter.chat.api import OPEN_ROUTES, ROUTES
@@ -141,11 +142,25 @@ class Answers(ApiCase):
             "/v1/files/{id}": f"/v1/files/{self.file_id}",
         }
 
+        self.query = {"chat_id": "2002", "client_key": "key-file", "name": "a.png"}
+
     def path(self, route):
-        return self.paths.get(route["path"]) or sample(route)
+        path = self.paths.get(route["path"]) or sample(route)
+        needed = [n for n, f in route.get("query", {}).items() if f.get("required")]
+        return f"{path}?{urlencode({name: self.query[name] for name in needed})}"
+
+    def payload(self, route, body):
+        if route.get("content_type") == "file":
+            return JPEG
+        return json.dumps(body).encode() if body else None
 
     def ask(self, route, **query):
-        return self.request(route["method"], f"{self.path(route)}?{urlencode(query)}")
+        return self.request(route["method"], f"{self.path(route)}&{urlencode(query)}")
+
+    def send_file(self, route, **query):
+        given = {name: value for name, value in query.items() if value is not None}
+        path = f"{route['path']}?{urlencode(given)}"
+        return self.request(route["method"], path, raw=JPEG)
 
     def test_each_json_answer_has_the_shape_the_contract_lists(self):
         for route in CONTRACT["routes"]:
@@ -158,7 +173,7 @@ class Answers(ApiCase):
                 connection.request(
                     route["method"],
                     self.path(route),
-                    body=json.dumps(body).encode() if body else None,
+                    body=self.payload(route, body),
                     headers={"Authorization": f"Bearer {TOKEN}"},
                 )
                 answer = connection.getresponse()
@@ -203,6 +218,27 @@ class Answers(ApiCase):
                     self.assertEqual((status, data), REFUSED)
                 else:
                     self.assertEqual(status, route["response"]["status"])
+
+    def test_a_file_without_a_field_is_refused_when_the_field_is_required(self):
+        required = [
+            (route, name, field)
+            for route, _, name, field in fields("query")
+            if field.get("required")
+        ]
+        self.assertTrue(required)
+        for route, name, field in required:
+            with self.subTest(field=name):
+                self.assertEqual(
+                    self.send_file(route, **self.query | {name: None}), REFUSED
+                )
+                least = field["minLength"]
+                self.store.set_alias("2002", "a" * least)
+                given = self.query | {"client_key": f"file-{name}"}
+                status, _ = self.send_file(route, **given | {name: "a" * least})
+                self.assertEqual(status, route["response"]["status"])
+                self.assertEqual(
+                    self.send_file(route, **given | {name: "a" * (least - 1)}), REFUSED
+                )
 
     def test_a_query_integer_that_is_no_number_is_refused(self):
         for route, _, name, field in fields("query"):
@@ -282,7 +318,8 @@ class Answers(ApiCase):
                 TOKEN,
             ),
         }
-        self.assertEqual(asked.keys() | {"unavailable"}, CONTRACT["errors"].keys())
+        apart = {"unavailable", "no_files", "unsupported_type"}
+        self.assertEqual(asked.keys() | apart, CONTRACT["errors"].keys())
         for error, (method, path, body, token, *generation) in asked.items():
             with self.subTest(error=error):
                 status, data = self.request(
@@ -291,6 +328,15 @@ class Answers(ApiCase):
                 self.assertEqual(status, CONTRACT["errors"][error])
                 self.assertEqual(data, {"error": error})
                 self.assertTrue(fits(data, "error"))
+        (route,) = (r for r in CONTRACT["routes"] if r.get("content_type") == "file")
+        refused = self.send_file(route, **self.query | {"name": "a.exe"})
+        self.server.api = replace(self.server.api, app=TEXTS_ONLY)
+        for error, answer in (
+            ("unsupported_type", refused),
+            ("no_files", self.send_file(route, **self.query)),
+        ):
+            with self.subTest(error=error):
+                self.assertEqual(answer, (CONTRACT["errors"][error], {"error": error}))
         self.board.post(Status(Down(NOW_MS)))
         status, data = self.request("GET", "/healthz", token=None)
         self.assertEqual(

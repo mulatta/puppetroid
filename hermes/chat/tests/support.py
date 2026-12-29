@@ -102,6 +102,7 @@ class Served:
         self.cleanup = cleanup
         self.database = self.home / "db"
         self.files = Files(self.home / "files")
+        self.bodies = Files(self.home / "outgoing")
         self.store = Store(self.database, self.app.schema)
         cleanup(self.store.close)
         self.store.declare({CLIENT: Rights(Send.LISTED)})
@@ -114,6 +115,7 @@ class Served:
             threading.Event(),
             Board(Status(Down(NOW_MS))),
             self.files,
+            self.bodies,
         )
         self.server = Server(("127.0.0.1", 0), api)
         cleanup(self.server.server_close)

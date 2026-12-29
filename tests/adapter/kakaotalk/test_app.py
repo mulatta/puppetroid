@@ -1,6 +1,7 @@
 import unittest
 from pathlib import Path
 
+from puppetroid.adapter.chat.channel import FileAdapter
 from puppetroid.adapter.chat.cli import parser
 from puppetroid.adapter.chat.status import Down, Status
 from puppetroid.adapter.kakaotalk.app import KAKAOTALK, truncated
@@ -79,6 +80,9 @@ class Wiring(unittest.TestCase):
         self.assertEqual(KAKAOTALK.kind(PHOTO), Kind.PHOTO.value)
         self.assertTrue(KAKAOTALK.truncated("가" * 500))
         self.assertFalse(KAKAOTALK.truncated("invented text"))
+
+    def test_app_takes_no_files(self):
+        self.assertNotIsInstance(KAKAOTALK, FileAdapter)
 
 
 if __name__ == "__main__":

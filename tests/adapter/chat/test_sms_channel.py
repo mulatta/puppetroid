@@ -18,7 +18,7 @@ from invented import picture, rights
 from test_store import ELEVENTH_CORE, layout
 
 from puppetroid.adapter import sms
-from puppetroid.adapter.chat.channel import Link
+from puppetroid.adapter.chat.channel import FileAdapter, Link
 from puppetroid.adapter.chat.cli import database
 from puppetroid.adapter.chat.feed import Feed
 from puppetroid.adapter.chat.files import Files
@@ -92,6 +92,11 @@ class EleventhLayout(unittest.TestCase):
         old = Store(root / "old", SCHEMA)
         self.addCleanup(old.close)
         self.assertEqual(cursor(old), sms.Cursor(7, 3))
+
+
+class TakesNoFiles(unittest.TestCase):
+    def test_sms_refuses_all_files(self):
+        self.assertNotIsInstance(App("+82"), FileAdapter)
 
 
 class Normalised(unittest.TestCase):

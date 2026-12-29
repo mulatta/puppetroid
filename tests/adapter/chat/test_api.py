@@ -3,6 +3,7 @@ import hashlib
 import http.client
 import io
 import json
+import socket
 import statistics
 import tempfile
 import threading
@@ -13,7 +14,17 @@ from pathlib import Path
 from unittest import mock
 from urllib.parse import urlencode
 
-from invented import APP, CUT_AT, PICTURE, ingest, parse, picture, posted, rights
+from invented import (
+    APP,
+    CUT_AT,
+    PICTURE,
+    TEXTS_ONLY,
+    ingest,
+    parse,
+    picture,
+    posted,
+    rights,
+)
 
 from puppetroid.adapter.chat import api as api_module
 from puppetroid.adapter.chat.api import Api, Server
@@ -64,6 +75,7 @@ class ApiCase(unittest.TestCase):
         root = Path(self.enterContext(tempfile.TemporaryDirectory()))
         self.database = root / "db"
         self.files = Files(root / "files")
+        self.bodies = Files(root / "outgoing")
         self.store = Store(self.database, SCHEMA)
         self.addCleanup(self.store.close)
         self.store.declare(rights(CLIENT, OTHER))
@@ -84,6 +96,7 @@ class ApiCase(unittest.TestCase):
             self.wake,
             self.board,
             self.files,
+            self.bodies,
             self.keepalive_s,
             lifetime_ms=LIFETIME_MS,
             now_ms=lambda: self.now_ms,
@@ -748,6 +761,159 @@ class Messages(ApiCase):
         status, answer = self.send(text="x" * 70_000)
         self.assertEqual((status, answer), (413, {"error": "too_large"}))
         self.assertEqual(self.outbox(), 0)
+
+
+class SentFiles(ApiCase):
+    data = b"invented" * 20_000
+
+    def setUp(self):
+        super().setUp()
+        self.notify()
+        self.reads = []
+
+    def path(self, **given):
+        whole = {"chat_id": "2002", "client_key": "key-1", "name": "a.png"}
+        return f"/v1/outbox/files?{urlencode(whole | given)}"
+
+    def send(self, data=None, token=TOKEN, generation=None, **given):
+        return self.request(
+            *("POST", self.path(**given), None, token),
+            self.data if data is None else data,
+            generation,
+        )
+
+    def rows(self):
+        return self.store.db.execute(
+            "SELECT file_name, file_sha256, file_body FROM outbox"
+        ).fetchall()
+
+    def kept(self):
+        held = {}
+        for name in self.bodies.names():
+            with self.bodies.open(name) as file:
+                held[name] = file.read()
+        return held
+
+    def test_file_is_on_the_disk_when_it_is_answered(self):
+        status, answer = self.send(name="사진 1.png")
+        self.assertEqual(
+            (status, answer),
+            (
+                202,
+                {
+                    "id": answer["id"],
+                    "chat_id": "2002",
+                    "client_key": "key-1",
+                    "state": "queued",
+                    "reason": None,
+                    "predecessor_id": None,
+                },
+            ),
+        )
+        ((name, sha256, body),) = self.rows()
+        self.assertEqual(name, "사진 1.png")
+        self.assertEqual(sha256, hashlib.sha256(self.data).hexdigest())
+        self.assertEqual(self.kept(), {body: self.data})
+        self.assertNotIn(sha256, body)
+        self.assertEqual(
+            self.request("GET", f"/v1/outbox/{answer['id']}"), (200, answer)
+        )
+
+    def test_same_request_returns_the_existing_item_and_keeps_one_body(self):
+        first = self.send()
+        self.store.set_alias("2002", "invented-alias")
+        for chat_id in ("2002", "invented-alias"):
+            self.assertEqual(self.send(chat_id=chat_id), first)
+        ((_, _, body),) = self.rows()
+        self.assertEqual(self.kept(), {body: self.data})
+
+    def test_same_key_for_anything_else_is_a_conflict_and_keeps_no_body(self):
+        self.send()
+        conflict = (409, {"error": "idempotency_conflict"})
+        self.assertEqual(self.send(b"other"), conflict)
+        self.assertEqual(self.send(name="b.png"), conflict)
+        self.notify("2003")
+        self.assertEqual(self.send(chat_id="2003"), conflict)
+        text = {"chat_id": "2002", "text": "a.png", "client_key": "key-1"}
+        self.assertEqual(self.request("POST", "/v1/outbox", text), conflict)
+        self.request("POST", "/v1/outbox", text | {"client_key": "key-2"})
+        self.assertEqual(self.send(client_key="key-2"), conflict)
+        self.assertEqual(len(self.kept()), 1)
+
+    def test_file_for_a_chat_that_the_client_may_not_send_to_keeps_no_body(self):
+        self.store.add_reader("2002", CLIENT)
+        self.assertEqual(self.send(), (403, {"error": "chat_not_allowed"}))
+        self.assertEqual(
+            self.send(generation="invented"), (412, {"error": "store_replaced"})
+        )
+        self.assertEqual((self.rows(), self.kept()), ([], {}))
+
+    def test_error_after_the_file_was_queued_keeps_its_body(self):
+        with (
+            mock.patch.object(Api, "announce", side_effect=RuntimeError),
+            mock.patch.object(Server, "handle_error"),
+            self.assertRaises(http.client.RemoteDisconnected),
+        ):
+            self.send()
+        ((_, _, body),) = self.rows()
+        self.assertEqual(self.kept(), {body: self.data})
+
+    def test_file_that_is_refused_is_not_written(self):
+        invalid = (400, {"error": "invalid_request"})
+        for name in ("", "a/b.png", "a\nb.png", "a\x7f.png", "a" * 256):
+            with self.subTest(name=name):
+                self.assertEqual(self.send(name=name), invalid)
+        self.assertEqual(self.send(b""), invalid)
+        self.assertEqual(self.send(chat_id=""), invalid)
+        self.assertEqual(self.send(client_key=""), invalid)
+        self.assertEqual(self.send(name="a.exe"), (415, {"error": "unsupported_type"}))
+        self.assertEqual(
+            self.send(token="invented-wrong-token"), (401, {"error": "unauthorized"})
+        )
+        self.assertFalse(self.bodies.directory.exists())
+
+    def test_app_that_takes_no_files_refuses_each(self):
+        self.server.api = replace(self.server.api, app=TEXTS_ONLY)
+        self.assertEqual(self.send(), (415, {"error": "no_files"}))
+        self.assertFalse(self.bodies.directory.exists())
+
+    def test_file_of_the_largest_size_is_taken_and_a_larger_one_is_not(self):
+        self.server.api = replace(self.server.api, max_sent=len(self.data))
+        self.assertEqual(self.send()[0], 202)
+        self.assertEqual(
+            self.send(self.data + b"x", client_key="key-2"),
+            (413, {"error": "too_large"}),
+        )
+
+    def test_connection_serves_the_next_request_after_a_file(self):
+        connection = self.connect()
+        headers = {"Authorization": f"Bearer {TOKEN}"}
+        for name, status in (("a.png", 202), ("a.exe", 415), ("a.png", 202)):
+            connection.request("POST", self.path(name=name), self.data, headers)
+            response = connection.getresponse()
+            self.assertEqual((response.status, response.will_close), (status, False))
+            response.read()
+
+    def test_body_that_breaks_off_leaves_nothing(self):
+        with socket.create_connection(self.server.server_address) as client:
+            client.sendall(
+                f"POST {self.path()} HTTP/1.1\r\nHost: invented\r\n"
+                f"Authorization: Bearer {TOKEN}\r\n"
+                f"Content-Length: {len(self.data)}\r\n\r\n".encode()
+                + self.data[:-1]
+            )
+            self.eventually(lambda: self.bodies.names())
+            (name,) = self.bodies.names()
+            self.assertTrue(name.endswith(".partial"))
+        self.eventually(lambda: not self.bodies.names())
+        self.assertEqual(self.rows(), [])
+        self.assertEqual(self.send()[0], 202)
+
+    def eventually(self, check):
+        ends = time.monotonic() + WAIT
+        while not check():
+            self.assertLess(time.monotonic(), ends)
+            time.sleep(0.002)
 
 
 FIRST, SECOND, THIRD = "invented first", "invented second", "invented third"

@@ -306,7 +306,8 @@ part that `params` names. `token` says whether the request needs
 the fields that a request may carry. Each field is an object of [the words
 that say what a value means](#how-a-contract-says-what-a-value-means). A
 part of the path is always there, so `required` stands on the other fields
-only. `response` holds the status of an answer that worked and the
+only. A route whose own `content_type` is `file` takes the bytes of a file as its
+body, and its fields stand in `query`. `response` holds the status of an answer that worked and the
 shape of its body. A route that streams names the kind of each event in
 `events`, and the shape of its `data`. A route whose `content_type` is
 `file` answers the bytes of a file with the file's own type. `headers` in
@@ -336,10 +337,10 @@ The adapter's test checks that:
 - each route answers with its status and a body of its shape, and the
   stream sends each kind of event with `data` of its shape;
 - each field of a request has a kind and a `description`;
-- a body without a field that is `required`, and a query integer that is no
-  number, are refused with `invalid_request`;
+- a body or a query without a field that is `required`, and a query integer that
+  is no number, are refused with `invalid_request`;
 - a query integer at its `minimum` or its `maximum` gets the answer of its
-  route, and one beyond it is refused. A string of the body that is
+  route, and one beyond it is refused. A string of the body or the query that is
   `minLength` characters long is taken, and a shorter one is refused;
 - a request without a query field that has a `default` gets the same answer
   as with the field at that default, and another answer with the field one

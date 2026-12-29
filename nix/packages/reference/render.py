@@ -297,6 +297,16 @@ def request_rows(route: Contract, link: Link) -> Iterator[list[str]]:
             ]
 
 
+def takes_file(route: Contract) -> bool:
+    match route.get("content_type"):
+        case None:
+            return False
+        case "file":
+            return True
+        case other:
+            raise ValueError(f"the generator renders no request of {other!r}")
+
+
 def answer_blocks(response: Contract, link: Link) -> Iterator[str]:
     answers = f"Answers {response['status']} with"
     match response:
@@ -345,6 +355,8 @@ def route_blocks(route: Contract, link: Link) -> Iterator[str]:
             if route["token"]
             else "The request needs no token."
         )
+    if takes_file(route):
+        yield "The body of the request is the bytes of a file."
     rows = list(request_rows(route, link))
     if rows:
         yield table(["Field", "In", "Kind", "Required", "Limits", "Description"], rows)
@@ -477,6 +489,8 @@ def operation(route: Contract, shapes: dict[str, Any]) -> dict[str, Any]:
     }
     if "description" in route:
         built["description"] = route["description"]
+    if takes_file(route):
+        built["requestBody"] = {"required": True, "content": {"*/*": {}}}
     if "body" in route:
         body = route["body"]
         built["requestBody"] = {

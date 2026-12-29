@@ -79,6 +79,14 @@ API: dict[str, Any] = {
             },
         },
         {
+            "method": "POST",
+            "path": "/v1/outbox/files",
+            "token": True,
+            "content_type": "file",
+            "query": {"name": {"kind": "string", "required": True}},
+            "response": {"status": 202, "body": "item"},
+        },
+        {
             "method": "GET",
             "path": "/v1/files/{id}",
             "token": True,
@@ -459,6 +467,15 @@ class ChatApi(unittest.TestCase):
             section(self.page, "### `GET /v1/files/{id}`"),
         )
 
+    def test_a_route_that_takes_a_file_says_so_beside_its_fields(self):
+        shown = section(self.page, "### `POST /v1/outbox/files`")
+        self.assertIn("The body of the request is the bytes of a file.", shown)
+        self.assertIn("| `name` | query | `string` | yes |  |  |", shown)
+        path = render.openapi(API)["paths"]["/v1/outbox/files"]
+        self.assertEqual(
+            path["post"]["requestBody"], {"required": True, "content": {"*/*": {}}}
+        )
+
     def test_a_shape_lists_its_fields_and_those_of_the_objects_inside_it(self):
         self.assertEqual(
             section(self.page, "### Shape `health`").strip(),
@@ -496,6 +513,9 @@ class ChatApi(unittest.TestCase):
             "token": True,
             "response": {"status": 200, "content_type": "text/html"},
         }
+        with self.assertRaisesRegex(ValueError, "text/html"):
+            render.chat_api(API | {"routes": [route]})
+        route |= {"content_type": "text/html", "response": {"status": 200, "body": {}}}
         with self.assertRaisesRegex(ValueError, "text/html"):
             render.chat_api(API | {"routes": [route]})
 

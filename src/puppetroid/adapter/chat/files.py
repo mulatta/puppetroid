@@ -7,6 +7,7 @@ from typing import BinaryIO
 
 MAX_FILE = 20 * 1024 * 1024
 MAX_TOTAL = 100 * 1024 * 1024
+MAX_SENT = 100 * 1024 * 1024
 SIGNATURES = (
     (b"\xff\xd8\xff", "image/jpeg"),
     (b"\x89PNG\r\n\x1a\n", "image/png"),

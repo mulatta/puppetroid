@@ -19,7 +19,7 @@ from puppetroid.adapter import COMMAND_FD, SOCKET
 from puppetroid.adapter.chat import api
 from puppetroid.adapter.chat.channel import Adapter, Link
 from puppetroid.adapter.chat.feed import Feed
-from puppetroid.adapter.chat.files import MAX_FILE, MAX_TOTAL, Files
+from puppetroid.adapter.chat.files import MAX_FILE, MAX_SENT, MAX_TOTAL, Files
 from puppetroid.adapter.chat.model import (
     ALIAS,
     CHAT_ID,
@@ -160,6 +160,14 @@ def parser(app: Adapter) -> argparse.ArgumentParser:
         metavar="BYTES",
         help="the bytes of received pictures that are kept in all, the oldest"
         " going first (default: %(default)s)",
+    )
+    serve.add_argument(
+        "--max-sent-file-bytes",
+        type=_size,
+        default=MAX_SENT,
+        metavar="BYTES",
+        help="the largest file that a client sends, which is the device's"
+        " share.maxBytes (default: %(default)s)",
     )
     serve.add_argument(
         "--socket",
@@ -763,7 +771,9 @@ def _serve(app: Adapter, args: argparse.Namespace) -> int:
             wake,
             board,
             kept,
+            sent,
             lifetime_ms=args.reply_lifetime * 1000,
+            max_sent=args.max_sent_file_bytes,
         )
         server = api.Server(args.listen, served)
         threading.Thread(target=server.serve_forever, daemon=True).start()
@@ -940,8 +950,14 @@ def _seconds(value: str) -> int:
     return int(value)
 
 
+def _size(value: str) -> int:
+    if not value.isascii() or not value.isdigit():
+        raise argparse.ArgumentTypeError("a limit is a whole number of bytes")
+    return int(value)
+
+
 def _bytes(value: str) -> int:
-    if not value.isascii() or not value.isdigit() or int(value) == 0:
+    if _size(value) == 0:
         raise argparse.ArgumentTypeError("a limit is a whole number of bytes")
     return int(value)
 

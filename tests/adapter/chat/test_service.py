@@ -848,7 +848,16 @@ class Shared(ServiceCase):
 class Healthz(ServiceCase):
     async def asyncSetUp(self):
         await super().asyncSetUp()
-        api = Api(self.database, APP, {}, self.feed, self.wake, self.board, self.files)
+        api = Api(
+            self.database,
+            APP,
+            {},
+            self.feed,
+            self.wake,
+            self.board,
+            self.files,
+            self.bodies,
+        )
         self.server = Server(("127.0.0.1", 0), api)
         self.addCleanup(self.server.server_close)
         self.addCleanup(self.server.shutdown)

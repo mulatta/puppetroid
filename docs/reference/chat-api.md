@@ -11,6 +11,7 @@ This page is generated from [`contract/public/chat-api.json`](../../contract/pub
 | [`GET /v1/events`](#get-v1events) | yes | 200 |
 | [`GET /v1/messages`](#get-v1messages) | yes | 200 |
 | [`POST /v1/outbox`](#post-v1outbox) | yes | 202 |
+| [`POST /v1/outbox/files`](#post-v1outboxfiles) | yes | 202 |
 | [`POST /v1/replies`](#post-v1replies) | yes | 202 |
 | [`GET /v1/outbox/{id}`](#get-v1outboxid) | yes | 200 |
 | [`GET /v1/files/{id}`](#get-v1filesid) | yes | 200 |
@@ -231,7 +232,7 @@ The request needs `Authorization: Bearer <token>`.
 | `Store-Generation` | header | `string` | no |  | The store that the reply is for, as `Store-Generation` of an answer or `store.generation` of `GET /v1/health` named it. When the service has another store by now, the request is refused with `store_replaced` and nothing is kept. A new store knows no `client_key` of the old one, so without the header a repeated request can send its text a second time. |
 | `chat_id` | body | `chat_or_alias` | yes | at least 1 character | The chat of the reply, named by its chat ID or its alias. |
 | `text` | body | `string` | yes | at least 1 character | The text of the reply. |
-| `client_key` | body | `string` | yes | at least 1 character | The key that the client gives this reply. A repeated `client_key` with the same chat and text returns the existing item, and an alias counts as its chat's ID. The same `client_key` with another chat or text is refused with `idempotency_conflict`, so a client never takes the old item for its new text. `POST /v1/replies` takes its keys from the same set. One text here and a list of that one text there, with the same `client_key` and the same chat, are the same item, so the second request returns the item of the first. |
+| `client_key` | body | `string` | yes | at least 1 character | The key that the client gives this reply. A repeated `client_key` with the same chat and text returns the existing item, and an alias counts as its chat's ID. The same `client_key` with another chat or text is refused with `idempotency_conflict`, so a client never takes the old item for its new text. `POST /v1/replies` and `POST /v1/outbox/files` take their keys from the same set. One text here and a list of that one text there, with the same `client_key` and the same chat, are the same item, so the second request returns the item of the first. |
 
 Answers 202 with [`item`](#shape-item).
 
@@ -240,6 +241,36 @@ For example:
 ```json
 {
   "id": 5,
+  "chat_id": "2002",
+  "client_key": "key",
+  "state": "queued",
+  "reason": null,
+  "predecessor_id": null
+}
+```
+
+### `POST /v1/outbox/files`
+
+Queues a file and answers 202 with the item as soon as the service has the whole file. The body of the request is the bytes of the file, at least one, and `Content-Length` says how many. The client learns the outcome as it does for a text. `executed` means that the app shows the file in the chat, and not that the app's own upload ended or that the other party received it. A file is refused with `no_files` when the app of this adapter takes none, with `too_large` when it is larger than the device's `share.maxBytes`, and with `unsupported_type` when the app never takes a file of this kind. See [A file](../design/chat.md#a-file).
+
+The request needs `Authorization: Bearer <token>`.
+
+The body of the request is the bytes of a file.
+
+| Field | In | Kind | Required | Limits | Description |
+| --- | --- | --- | --- | --- | --- |
+| `chat_id` | query | `chat_or_alias` | yes | at least 1 character | The chat of the file, named by its chat ID or its alias. |
+| `client_key` | query | `string` | yes | at least 1 character | The key that the client gives this file. A repeated `client_key` with the same chat, the same `name` and the same bytes returns the existing item. Anything else is refused with `idempotency_conflict`. `POST /v1/outbox` and `POST /v1/replies` take their keys from the same set. |
+| `name` | query | `string` | yes | at least 1 character | The name that the app shows for the file. Its ending tells the app the type of the file. It has at most 255 characters, and neither a `/` nor a control character, because an app may take it for a path. |
+| `Store-Generation` | header | `string` | no |  | The store that the file is for, as `POST /v1/outbox` takes it. When the service has another store by now, the request is refused with `store_replaced` and nothing is kept. |
+
+Answers 202 with [`item`](#shape-item).
+
+For example:
+
+```json
+{
+  "id": 7,
   "chat_id": "2002",
   "client_key": "key",
   "state": "queued",
@@ -259,7 +290,7 @@ The request needs `Authorization: Bearer <token>`.
 | `Store-Generation` | header | `string` | no |  | The store that the reply is for, as `POST /v1/outbox` takes it. When the service has another store by now, the request is refused with `store_replaced` and no piece is kept. |
 | `chat_id` | body | `chat_or_alias` | yes | at least 1 character | The chat of the reply, named by its chat ID or its alias. |
 | `texts` | body | list of `string` | yes |  | The texts of the pieces, in the order in which they leave. The list holds at least one text, and each text has at least one character. A list with a text that is not valid is refused with `invalid_request` and stores nothing. |
-| `client_key` | body | `string` | yes | at least 1 character | The key that the client gives this reply. A repeated `client_key` with the same chat and the same texts returns the existing items, and an alias counts as its chat's ID. The same `client_key` with another chat or with other texts is refused with `idempotency_conflict`. `POST /v1/outbox` takes its keys from the same set. One text there and a list of that one text here, with the same `client_key` and the same chat, are the same item, so the second request returns the item of the first. |
+| `client_key` | body | `string` | yes | at least 1 character | The key that the client gives this reply. A repeated `client_key` with the same chat and the same texts returns the existing items, and an alias counts as its chat's ID. The same `client_key` with another chat or with other texts is refused with `idempotency_conflict`. `POST /v1/outbox` and `POST /v1/outbox/files` take their keys from the same set. One text there and a list of that one text here, with the same `client_key` and the same chat, are the same item, so the second request returns the item of the first. |
 
 Answers 202 with a JSON object of these fields:
 
@@ -300,7 +331,7 @@ The request needs `Authorization: Bearer <token>`.
 
 | Field | In | Kind | Required | Limits | Description |
 | --- | --- | --- | --- | --- | --- |
-| `id` | path | `integer` | yes |  | The `id` of the item, as `POST /v1/outbox` or `POST /v1/replies` answered it. |
+| `id` | path | `integer` | yes |  | The `id` of the item, as `POST /v1/outbox`, `POST /v1/outbox/files` or `POST /v1/replies` answered it. |
 
 Answers 200 with [`item`](#shape-item).
 
@@ -529,4 +560,6 @@ A request that fails has a status of 400 or more. Its body is `{"error": "<name>
 | `idempotency_conflict` | 409 |
 | `store_replaced` | 412 |
 | `too_large` | 413 |
+| `no_files` | 415 |
+| `unsupported_type` | 415 |
 | `unavailable` | 503 |

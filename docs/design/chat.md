@@ -656,9 +656,27 @@ client and no allowlist, so none of these changes fails it.
 
 ### A file
 
-An item is a text or a file. A file has the states of a text, and it keeps the
-order of its chat with the texts. A text behind a file waits for the end of the
-file.
+`POST /v1/outbox/files` queues a file. Its body is the bytes of the file, and
+`chat_id`, `client_key` and `name` stand in the query. The service writes the body
+to its disk a piece at a time, so no process holds the whole file, and answers 202
+when it has it. A body that breaks off leaves nothing. A `Store-Generation` counts
+as for a text.
+
+The adapter refuses a file before it reads the body:
+
+| Error | When |
+| --- | --- |
+| `no_files` | The app takes no files. `puppetroid-sms` and `puppetroid-kakaotalk` answer this to each file |
+| `too_large` | The file is larger than the device's `share.maxBytes`. The module passes it to `serve` as `--max-sent-file-bytes` |
+| `unsupported_type` | The app never takes a file of this name |
+
+A repeated `client_key` with the same chat, name and bytes returns the existing
+item. The bytes count by their SHA-256. Texts and files share one set of keys, so a
+key that a text has is refused for a file with `idempotency_conflict`.
+
+An item is a text or a file. A file has the states, the lifetime and the right of a
+text, and it counts toward the limit of sends as one. It keeps the order of its chat
+with the texts, so a text behind a file waits for the end of the file.
 
 A person must not get a file twice, whatever crashes on the way.
 [`spec/outbox_file.qnt`](../../spec/outbox_file.qnt) is the model of the way, with
@@ -740,7 +758,8 @@ A chat that the client does not read looks like a
 chat that does not exist. Errors are a status and `{"error": …}`:
 `invalid_request` (400), `unauthorized` (401), `chat_not_allowed` (403),
 `not_found` (404), `method_not_allowed` (405), `idempotency_conflict` (409),
-`store_replaced` (412), `too_large` (413), and `unavailable` (503).
+`store_replaced` (412), `too_large` (413), `no_files` and `unsupported_type` (415),
+and `unavailable` (503).
 
 ## MCP
 

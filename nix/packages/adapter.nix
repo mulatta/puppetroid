@@ -51,6 +51,7 @@ python3Packages.buildPythonPackage {
       runtime
       ../../contract/public/chat-api.json
       ../../contract/public/chat-mcp.json
+      ../../spec/outbox_file_test.qnt
       ../../tests/adapter/chat
       ../../tests/adapter/kakaotalk
     ];

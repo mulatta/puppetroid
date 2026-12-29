@@ -80,6 +80,8 @@ class Client:
 
 
 class LiveCase(unittest.IsolatedAsyncioTestCase):
+    program = ADAPTER
+
     async def asyncSetUp(self):
         self.state = Path(self.enterContext(tempfile.TemporaryDirectory()))
         self.owner = FakeOwner("invented", RIGHTS, self.state / "owner.sock")
@@ -97,7 +99,7 @@ class LiveCase(unittest.IsolatedAsyncioTestCase):
     ):
         adapter = await asyncio.create_subprocess_exec(
             sys.executable,
-            *(str(ADAPTER), "--state-dir", str(self.state), "serve"),
+            *(str(self.program), "--state-dir", str(self.state), "serve"),
             *("--listen", f"127.0.0.1:{port or self.port}"),
             *(clients or ("--client", f"first={TOKEN_HASH}", "--send", "first=listed")),
             *("--socket", str(self.owner.path)),
@@ -193,6 +195,26 @@ class Declared(LiveCase):
         )
         self.assertEqual(self.in_store(Store.declared), rights(none=["first"]))
         self.assertEqual(self.in_store(Store.assigned), {"2002": ChatClients("first")})
+
+
+class Largest(LiveCase):
+    def post(self, data):
+        connection = http.client.HTTPConnection("127.0.0.1", self.port, timeout=WAIT)
+        with contextlib.closing(connection):
+            path = "/v1/outbox/files?chat_id=2002&client_key=key-1&name=a.png"
+            headers = {"Authorization": f"Bearer {TOKEN}"}
+            connection.request("POST", path, data, headers)
+            return connection.getresponse().status
+
+    async def test_service_refuses_a_file_over_the_size_that_it_is_told(self):
+        await self.start_adapter("--max-sent-file-bytes", "10")
+        while True:
+            try:
+                statuses = [self.post(b"x" * size) for size in (11, 10)]
+                break
+            except ConnectionRefusedError:
+                await asyncio.sleep(0.01)
+        self.assertEqual(statuses, [413, 202])
 
 
 class Journal(LiveCase):

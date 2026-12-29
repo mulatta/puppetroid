@@ -1,10 +1,11 @@
 import base64
 import json
 import re
+import secrets
 import shutil
 import socket
 import threading
-from collections.abc import Callable, Mapping
+from collections.abc import Callable, Iterator, Mapping, Sequence
 from dataclasses import dataclass, replace
 from enum import Enum
 from http import HTTPStatus
@@ -15,9 +16,9 @@ from typing import BinaryIO
 from urllib.parse import parse_qs, urlsplit
 
 from puppetroid.adapter import mcp
-from puppetroid.adapter.chat.channel import Adapter
+from puppetroid.adapter.chat.channel import Adapter, FileAdapter
 from puppetroid.adapter.chat.feed import Feed
-from puppetroid.adapter.chat.files import Files
+from puppetroid.adapter.chat.files import MAX_SENT, Files
 from puppetroid.adapter.chat.mcp import instructions, tools
 from puppetroid.adapter.chat.model import (
     ALIAS,
@@ -45,18 +46,20 @@ from puppetroid.adapter.chat.outbox import (
     expire,
     item,
 )
-from puppetroid.adapter.chat.payload import Text
+from puppetroid.adapter.chat.payload import File, Payload, Text
 from puppetroid.adapter.chat.status import Board, Up
 from puppetroid.adapter.chat.store import Store
 from puppetroid.adapter.clients import known_client
 
 MAX_BODY = 65536
 MAX_DISCARDED = 16 * MAX_BODY
+PIECE = 65536
 BATCH = 500
 PAGE = 50
 MAX_PAGE = 500
 MAX_DIGITS = 18
 MAX_INTEGER = 2**63
+FILE_NAME = re.compile(r"[^/\x00-\x1f\x7f]{1,255}")
 
 type Body = dict[str, object]
 type Route = tuple[str, re.Pattern[str], Callable[..., None]]
@@ -71,9 +74,11 @@ class Api:
     wake: threading.Event
     board: Board
     files: Files
+    bodies: Files
     keepalive_s: float = 15.0
     lifetime_ms: int = LIFETIME_S * 1000
     now_ms: Callable[[], int] = clock_ms
+    max_sent: int = MAX_SENT
 
     def chat(self, chat: AllowedChat) -> Body:
         return {
@@ -124,6 +129,8 @@ class Refusal(Exception):
 INVALID = Refusal(HTTPStatus.BAD_REQUEST, "invalid_request")
 NOT_FOUND = Refusal(HTTPStatus.NOT_FOUND, "not_found")
 TOO_LARGE = Refusal(HTTPStatus.REQUEST_ENTITY_TOO_LARGE, "too_large")
+NO_FILES = Refusal(HTTPStatus.UNSUPPORTED_MEDIA_TYPE, "no_files")
+UNSUPPORTED_TYPE = Refusal(HTTPStatus.UNSUPPORTED_MEDIA_TYPE, "unsupported_type")
 
 
 class Server(ThreadingHTTPServer):
@@ -142,6 +149,7 @@ class Handler(BaseHTTPRequestHandler):
     disable_nagle_algorithm = True
     store: Store
     body: bytes
+    unread: int
     client: str
 
     @property
@@ -167,8 +175,11 @@ class Handler(BaseHTTPRequestHandler):
         self._handle()
 
     def _handle(self) -> None:
+        self.unread = 0
         try:
-            self.body = self._read_body()
+            self.unread = self._length()
+            if not self._methods(UPLOADS):
+                self.body = self._read_body()
             methods = self._methods(OPEN_ROUTES)
             if not methods:
                 self.client = self._authenticate()
@@ -180,7 +191,13 @@ class Handler(BaseHTTPRequestHandler):
             handler, found = methods[self.command]
             handler(self, *found.groups())
         except Refusal as refusal:
+            if self.unread > MAX_DISCARDED:
+                self.close_connection = True
+            else:
+                self.rfile.read(self.unread)
             self.send_json(refusal.status, {"error": refusal.error})
+        except ConnectionError:
+            self.close_connection = True
 
     def _methods(
         self, routes: list[Route]
@@ -191,18 +208,28 @@ class Handler(BaseHTTPRequestHandler):
             if (found := path.fullmatch(urlsplit(self.path).path))
         }
 
-    def _read_body(self) -> bytes:
+    def _length(self) -> int:
         length = self.headers.get("Content-Length", "0")
         if not length.isascii() or not length.isdigit():
             self.close_connection = True
             raise INVALID
-        if int(length) > MAX_DISCARDED:
-            self.close_connection = True
+        return int(length)
+
+    def _read_body(self) -> bytes:
+        if self.unread > MAX_BODY:
             raise TOO_LARGE
-        body = self.rfile.read(int(length))
-        if len(body) > MAX_BODY:
-            raise TOO_LARGE
+        body = self.rfile.read(self.unread)
+        self.unread = 0
         return body
+
+    def pieces(self) -> Iterator[bytes]:
+        while self.unread:
+            wanted = min(PIECE, self.unread)
+            piece = self.rfile.read(wanted)
+            if len(piece) < wanted:
+                raise ConnectionAbortedError("the body broke off")
+            self.unread -= wanted
+            yield piece
 
     def _authenticate(self) -> str:
         client = known_client(self.api.clients, self.headers.get("Authorization"))
@@ -331,16 +358,42 @@ def find_messages(handler: Handler) -> None:
 
 def queue_item(handler: Handler) -> None:
     body = _reply(handler)
-    (queued,) = _queue(handler, body, [body.get("text")])
+    (queued,) = _queue_texts(handler, body, [body.get("text")])
     handler.send_json(HTTPStatus.ACCEPTED, handler.api.item(queued))
 
 
 def queue_pieces(handler: Handler) -> None:
     body = _reply(handler)
-    queued = _queue(handler, body, body.get("texts"))
+    queued = _queue_texts(handler, body, body.get("texts"))
     handler.send_json(
         HTTPStatus.ACCEPTED, {"items": [handler.api.item(piece) for piece in queued]}
     )
+
+
+def queue_file(handler: Handler) -> None:
+    api = handler.api
+    if not isinstance(api.app, FileAdapter):
+        raise NO_FILES
+    given = handler.given()
+    chat, client_key = given.get("chat_id"), given.get("client_key")
+    name = given.get("name", "")
+    if not (chat and client_key and FILE_NAME.fullmatch(name) and handler.unread):
+        raise INVALID
+    if handler.unread > api.max_sent:
+        raise TOO_LARGE
+    if api.app.refuses(name):
+        raise UNSUPPORTED_TYPE
+    body = secrets.token_hex(16)
+    sha256 = api.bodies.write(body, handler.pieces())
+    try:
+        (queued,) = _queue(handler, chat, client_key, [File(name, sha256, body)])
+    except Refusal:
+        api.bodies.remove((body,))
+        raise
+    match queued.payload:
+        case File(body=kept) if kept != body:
+            api.bodies.remove((body,))
+    handler.send_json(HTTPStatus.ACCEPTED, api.item(queued))
 
 
 def _reply(handler: Handler) -> Body:
@@ -353,7 +406,7 @@ def _reply(handler: Handler) -> Body:
     return body
 
 
-def _queue(handler: Handler, body: Body, texts: object) -> tuple[Item, ...]:
+def _queue_texts(handler: Handler, body: Body, texts: object) -> tuple[Item, ...]:
     chat, client_key = body.get("chat_id"), body.get("client_key")
     if (
         not isinstance(chat, str)
@@ -363,13 +416,19 @@ def _queue(handler: Handler, body: Body, texts: object) -> tuple[Item, ...]:
         or not all(isinstance(text, str) and text for text in texts)
     ):
         raise INVALID
+    return _queue(handler, chat, client_key, [Text(text) for text in texts])
+
+
+def _queue(
+    handler: Handler, chat: str, client_key: str, payloads: Sequence[Payload]
+) -> tuple[Item, ...]:
     api = handler.api
     named = handler.headers.get("Store-Generation")
     queued = enqueue_pieces(
         handler.store,
         handler.client,
         chat,
-        [Text(text) for text in texts],
+        payloads,
         client_key,
         api.now_ms(),
         api.lifetime_ms,
@@ -498,7 +557,12 @@ OPEN_ROUTES: list[Route] = [
     ("GET", re.compile(r"/healthz"), check_health),
 ]
 
+UPLOADS: list[Route] = [
+    ("POST", re.compile(r"/v1/outbox/files"), queue_file),
+]
+
 ROUTES: list[Route] = [
+    *UPLOADS,
     ("GET", re.compile(r"/v1/health"), show_health),
     ("GET", re.compile(r"/v1/events"), stream_events),
     ("GET", re.compile(r"/v1/messages"), find_messages),
