@@ -109,7 +109,7 @@ The `chats` command on the host decides what the API serves.
 | `messages [--chat <chat>] [--sender <key>] [--since <time>] [--until <time>] [-q <text>] [--limit <n>] [--json]` | Prints the newest messages that pass the filters |
 | `watch [--chat <chat>] [--sender <key>] [--json]` | Prints each message as the store takes it, until interrupted |
 | `send --chat <chat> [<text>]` | Queues a text for the chat in the outbox and prints the item's ID and state. Without `<text>`, standard input is the text |
-| `outbox show <item>` | Prints an outbox item's ID, chat, client, state, reason, and text, such as the item that an audit record's `ref` names |
+| `outbox show <item>` | Prints an outbox item's ID, chat, client, state, reason, and text, such as the item that an audit record's `ref` names. The text of a file is empty, and the file's name follows it |
 | `account reset` | Empties the store and the files while the service is stopped |
 
 Any number of clients may read a chat, and at most one of them answers in it.

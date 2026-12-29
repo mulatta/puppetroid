@@ -29,6 +29,7 @@ from puppetroid.adapter.chat.model import (
 )
 from puppetroid.adapter.chat.notification import SCHEMA, Cursor, cursor
 from puppetroid.adapter.chat.outbox import Sender, enqueue, item
+from puppetroid.adapter.chat.payload import Text
 from puppetroid.adapter.chat.store import VERSION, FileCounts, Store, UnknownVersion
 
 CLIENT = "first"
@@ -596,8 +597,12 @@ class OldLayout(StoreCase):
         self.assertEqual(
             [item(self.store, CLIENT, item_id, 1000) for item_id in (1, 2)],
             [
-                Item(1, "2002", "invented sent", "key-1", State.EXECUTED, None, 0),
-                Item(2, "2002", "invented waiting", "key-2", State.QUEUED, None, 0),
+                Item(
+                    1, "2002", Text("invented sent"), "key-1", State.EXECUTED, None, 0
+                ),
+                Item(
+                    2, "2002", Text("invented waiting"), "key-2", State.QUEUED, None, 0
+                ),
             ],
         )
 
@@ -623,7 +628,9 @@ class OldLayout(StoreCase):
         self.assertEqual((sent.id, sent.state), (2, State.EXECUTED))
         self.assertEqual(calls, [("2002", "invented waiting")])
         self.assertEqual(targets(self.store), [("2002", "s1", "invented-key", 1)])
-        queued = enqueue(self.store, CLIENT, "2002", "invented new", "key-3", 0, 1)
+        queued = enqueue(
+            self.store, CLIENT, "2002", Text("invented new"), "key-3", 0, 1
+        )
         assert isinstance(queued, Item)
         self.assertEqual((queued.id, queued.seq), (3, 6))
         stored = self.store.record(event(message("3004")))
@@ -988,16 +995,28 @@ class FourteenthLayout(StoreCase):
         self.assertEqual(
             [item(self.store, CLIENT, item_id, 1000) for item_id in (1, 2, 3)],
             [
-                Item(1, "2002", "invented sent", "key-1", State.EXECUTED, None, 2),
                 Item(
-                    2, "2002", "invented refused", "key-2", State.FAILED, "rejected", 3
+                    1, "2002", Text("invented sent"), "key-1", State.EXECUTED, None, 2
                 ),
-                Item(3, "2002", "invented waiting", "key-3", State.QUEUED, None, 4),
+                Item(
+                    2,
+                    "2002",
+                    Text("invented refused"),
+                    "key-2",
+                    State.FAILED,
+                    "rejected",
+                    3,
+                ),
+                Item(
+                    3, "2002", Text("invented waiting"), "key-3", State.QUEUED, None, 4
+                ),
             ],
         )
         self.assertEqual(
-            enqueue(self.store, CLIENT, "2002", "invented waiting", "key-3", 0, 1),
-            Item(3, "2002", "invented waiting", "key-3", State.QUEUED, None, 4),
+            enqueue(
+                self.store, CLIENT, "2002", Text("invented waiting"), "key-3", 0, 1
+            ),
+            Item(3, "2002", Text("invented waiting"), "key-3", State.QUEUED, None, 4),
         )
 
     def test_reply_that_waits_keeps_its_deadline(self):
@@ -1022,7 +1041,9 @@ class FourteenthLayout(StoreCase):
         self.assertEqual(calls, ["invented waiting"])
 
     def test_item_ids_go_on(self):
-        queued = enqueue(self.store, CLIENT, "2002", "invented new", "key-4", 0, 1)
+        queued = enqueue(
+            self.store, CLIENT, "2002", Text("invented new"), "key-4", 0, 1
+        )
         assert isinstance(queued, Item)
         self.assertEqual(queued.id, 4)
 
@@ -1043,7 +1064,9 @@ class FourteenthLayoutAfterAReset(StoreCase):
         self.store = self.open()
 
     def test_item_ids_go_on_after_the_items_that_had_them(self):
-        queued = enqueue(self.store, CLIENT, "2002", "invented new", "key-4", 0, 1)
+        queued = enqueue(
+            self.store, CLIENT, "2002", Text("invented new"), "key-4", 0, 1
+        )
         assert isinstance(queued, Item)
         self.assertEqual(queued.id, 4)
 
@@ -1548,7 +1571,9 @@ class ServedToClients(SendersCase):
         changed = []
 
         def change():
-            changed.append(enqueue(other, CLIENT, "2002", "an answer", "key-1", 0, 1))
+            changed.append(
+                enqueue(other, CLIENT, "2002", Text("an answer"), "key-1", 0, 1)
+            )
             other.record(event(message("3002")))
 
         before_the_second_read(self.store, change)

@@ -29,6 +29,7 @@ from puppetroid.adapter.chat.model import (
 )
 from puppetroid.adapter.chat.notification import SCHEMA, record
 from puppetroid.adapter.chat.outbox import Sender, enqueue
+from puppetroid.adapter.chat.payload import Text
 from puppetroid.adapter.chat.status import Board, Down, Status, Up
 from puppetroid.adapter.chat.store import Store
 from puppetroid.adapter.clients import read_token_hash
@@ -1745,7 +1746,7 @@ class ItemEvents(ApiCase):
             stored.append(ingest(store, event).new[0].seq)
             key = f"key-{number}"
             queued = enqueue(
-                store, CLIENT, "2002", "an answer", key, NOW_MS, LIFETIME_MS
+                store, CLIENT, "2002", Text("an answer"), key, NOW_MS, LIFETIME_MS
             )
             stored.append(queued.seq)
             store.close()

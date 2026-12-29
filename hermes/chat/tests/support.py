@@ -26,6 +26,7 @@ from puppetroid.adapter.chat.model import (
 )
 from puppetroid.adapter.chat.notification import App as NotificationApp
 from puppetroid.adapter.chat.outbox import Sender, clock_ms, enqueue, expire
+from puppetroid.adapter.chat.payload import Text
 from puppetroid.adapter.chat.sms import App as SmsApp
 from puppetroid.adapter.chat.status import Board, Down, Status
 from puppetroid.adapter.chat.store import Store
@@ -194,7 +195,7 @@ class Served:
 
     def lose(self, chat_id, folder):
         key = f"{clock_ms():013}-{0:032x}"
-        item = enqueue(self.store, CLIENT, chat_id, LOST, key, clock_ms(), 60_000)
+        item = enqueue(self.store, CLIENT, chat_id, Text(LOST), key, clock_ms(), 60_000)
         expire(self.store, clock_ms() + 3_600_000)
         Replies(folder, Client(self.url, TOKEN)).note(
             Reply(key, chat_id, (item.id,), ("that expired",))

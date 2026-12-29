@@ -21,6 +21,7 @@ from puppetroid.adapter.chat.model import (
     ReusedKey,
     State,
 )
+from puppetroid.adapter.chat.payload import File, Payload, Text
 from puppetroid.adapter.chat.store import (
     MAY_SEND,
     Store,
@@ -34,20 +35,26 @@ LIFETIME_S = 600
 
 PAST_ITS_LIFETIME = f"o.state = '{State.QUEUED.value}' AND o.expires_at_ms <= :now"
 
+NO_SHARE_TARGET = "no_share_target"
+KIND = "iif(o.text IS NULL, 'file', 'text')"
+PAYLOAD = "o.text, o.file_name, o.file_sha256, o.file_body"
+
 ITEM = f"""
-SELECT o.id, o.client, o.chat_id, o.text, o.client_key, o.seq, o.state,
+SELECT o.id, o.client, o.chat_id, {PAYLOAD}, o.client_key, o.seq, o.state,
     o.predecessor_id,
     CASE WHEN o.state = '{State.QUEUED.value}'
-            AND o.chat_id NOT IN (SELECT chat_id FROM sendable)
-        THEN :waiting ELSE o.reason END AS reason
+            AND (o.chat_id, {KIND}) NOT IN (SELECT chat_id, payload FROM sendable)
+        THEN iif(o.text IS NULL, '{NO_SHARE_TARGET}', :waiting)
+        ELSE o.reason END AS reason
 FROM outbox o
 """
 
 NEXT = f"""
-SELECT o.id, o.chat_id, o.text
+SELECT o.id, o.chat_id, {PAYLOAD}
 FROM outbox o
 WHERE o.state = :queued
-    AND o.chat_id IN (SELECT chat_id FROM sendable)
+    AND {KIND} = :kind
+    AND (o.chat_id, {KIND}) IN (SELECT chat_id, payload FROM sendable)
     AND (
         o.client = '{OPERATOR}'
         OR (o.chat_id, o.client) IN ({MAY_SEND})
@@ -55,7 +62,6 @@ WHERE o.state = :queued
     AND NOT EXISTS (
         SELECT 1 FROM outbox earlier
         WHERE earlier.chat_id = o.chat_id
-            AND earlier.client = o.client
             AND earlier.id < o.id
             AND earlier.state IN (:queued, :sending)
     )
@@ -100,13 +106,13 @@ def enqueue(
     store: Store,
     client: str,
     chat: str,
-    text: str,
+    payload: Payload,
     client_key: str,
     now_ms: int,
     lifetime_ms: int,
 ) -> Item | ReusedKey | NotServed | OtherStore:
     queued = enqueue_pieces(
-        store, client, chat, [text], client_key, now_ms, lifetime_ms
+        store, client, chat, [payload], client_key, now_ms, lifetime_ms
     )
     return queued[0] if isinstance(queued, tuple) else queued
 
@@ -115,7 +121,7 @@ def enqueue_pieces(
     store: Store,
     client: str,
     chat: str,
-    texts: Sequence[str],
+    payloads: Sequence[Payload],
     client_key: str,
     now_ms: int,
     lifetime_ms: int,
@@ -135,8 +141,8 @@ def enqueue_pieces(
         chat_id = store.resolve(chat)
         _expire(db, now_ms)
         rows = db.execute(found, keyed).fetchall()
-        if rows and [(row["chat_id"], row["text"]) for row in rows] == [
-            (chat_id, text) for text in texts
+        if rows and [(row["chat_id"], _payload(row)) for row in rows] == [
+            (chat_id, payload) for payload in payloads
         ]:
             return tuple(_item(row) for row in rows)
         if client != OPERATOR and not store.may_send(client, chat_id):
@@ -144,17 +150,17 @@ def enqueue_pieces(
         if rows:
             return ReusedKey()
         predecessor_id = None
-        for text in texts:
+        for payload in payloads:
             predecessor_id = db.execute(
                 "INSERT INTO outbox"
-                " (client, client_key, chat_id, text, state, expires_at_ms, seq,"
-                " predecessor_id)"
-                " VALUES (?, ?, ?, ?, ?, ?, ?, ?)",
+                " (client, client_key, chat_id, text, file_name, file_sha256,"
+                " file_body, state, expires_at_ms, seq, predecessor_id)"
+                " VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
                 (
                     client,
                     client_key,
                     chat_id,
-                    text,
+                    *_columns(payload),
                     State.QUEUED.value,
                     now_ms + lifetime_ms if predecessor_id is None else None,
                     next_seq(db),
@@ -244,6 +250,7 @@ class Sender:
             row = db.execute(
                 NEXT,
                 {
+                    "kind": "text",
                     "queued": State.QUEUED.value,
                     "sending": State.SENDING.value,
                     "window_start": now_ms - WINDOW_MS,
@@ -335,11 +342,27 @@ def _change(
         raise IllegalTransition(source, target)
 
 
+def _payload(row: sqlite3.Row) -> Payload:
+    if row["text"] is None:
+        return File(row["file_name"], row["file_sha256"], row["file_body"])
+    return Text(row["text"])
+
+
+def _columns(
+    payload: Payload,
+) -> tuple[str | None, str | None, str | None, str | None]:
+    match payload:
+        case Text(text=text):
+            return text, None, None, None
+        case File(name=name, sha256=sha256, body=body):
+            return None, name, sha256, body
+
+
 def _item(row: sqlite3.Row) -> Item:
     return Item(
         id=row["id"],
         chat_id=row["chat_id"],
-        text=row["text"],
+        payload=_payload(row),
         client_key=row["client_key"],
         state=State(row["state"]),
         reason=row["reason"],

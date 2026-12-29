@@ -53,7 +53,7 @@ SEPARATORS = str.maketrans("", "", " -.()")
 NUMBER = re.compile(r"\+?[0-9]+")
 
 SENDABLE = """
-CREATE VIEW sendable AS SELECT chat_id FROM (
+CREATE VIEW sendable AS SELECT chat_id, 'text' AS payload FROM (
     SELECT chat_id FROM chats UNION ALL SELECT chat_id FROM chat_clients
     UNION ALL SELECT chat_id FROM outbox
 ) WHERE chat_id GLOB '[0-9+]*' AND substr(chat_id, 2) GLOB '[0-9]*'
@@ -70,7 +70,9 @@ CREATE TABLE sms_cursor (
 {SENDABLE}
 """,
     waiting=READ_ONLY,
-    upgrades=MappingProxyType({11: f"DROP VIEW sendable;{SENDABLE}"}),
+    upgrades=MappingProxyType(
+        dict.fromkeys((11, 19), f"DROP VIEW sendable;{SENDABLE}")
+    ),
 )
 
 

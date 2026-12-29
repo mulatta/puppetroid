@@ -27,6 +27,7 @@ from puppetroid.adapter.chat.model import (
 )
 from puppetroid.adapter.chat.notification import SCHEMA
 from puppetroid.adapter.chat.outbox import Sender, enqueue
+from puppetroid.adapter.chat.payload import Text
 from puppetroid.adapter.chat.store import Store
 
 READING = ["chats", "messages", "file"]
@@ -607,7 +608,7 @@ class Send(McpCase):
                 self.store,
                 OPERATOR,
                 "2002",
-                "invented aside",
+                Text("invented aside"),
                 "key-1",
                 self.now_ms,
                 LIFETIME_MS,

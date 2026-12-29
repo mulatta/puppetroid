@@ -18,6 +18,7 @@ from puppetroid.adapter.chat.model import (
     Stored,
 )
 from puppetroid.adapter.chat.outbox import enqueue
+from puppetroid.adapter.chat.payload import Text
 from puppetroid.adapter.chat.store import Store
 
 ANY, BOT = "laptop", "bot"
@@ -158,7 +159,9 @@ class ReadAny(unittest.TestCase):
             self.assertEqual(self.served(), [1])
 
     def queue(self, chat_id, client=ANY):
-        return enqueue(self.store, client, chat_id, "invented", f"k{chat_id}", 0, 1)
+        return enqueue(
+            self.store, client, chat_id, Text("invented"), f"k{chat_id}", 0, 1
+        )
 
     def test_readers_name_each_chat_that_the_right_opens(self):
         self.say()

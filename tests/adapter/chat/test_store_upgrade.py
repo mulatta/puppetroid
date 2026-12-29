@@ -6,6 +6,7 @@ from pathlib import Path
 from invented import SCHEMA, rights
 from test_store import CLIENT, OLD_LAYOUT, OTHER, arrived, kept, targets
 
+from puppetroid.adapter.chat.channel import Executed
 from puppetroid.adapter.chat.model import (
     Access,
     Chat,
@@ -17,7 +18,8 @@ from puppetroid.adapter.chat.model import (
     StoredFile,
 )
 from puppetroid.adapter.chat.notification import Cursor, cursor
-from puppetroid.adapter.chat.outbox import enqueue, item
+from puppetroid.adapter.chat.outbox import Sender, enqueue, item
+from puppetroid.adapter.chat.payload import Text
 from puppetroid.adapter.chat.store import Store
 
 ROWS = """
@@ -169,20 +171,39 @@ class NinthVersion(unittest.TestCase):
                 )
             ],
             [
-                Item(1, "2002", "invented sent", "key-1", State.EXECUTED, None, 0),
-                Item(2, "2002", "invented waiting", "key-2", State.QUEUED, None, 0),
-                Item(3, "2004", "invented lost", "key-1", State.UNKNOWN, None, 0),
                 Item(
-                    4, "2003", "invented refused", "key-3", State.FAILED, "refused", 0
+                    1, "2002", Text("invented sent"), "key-1", State.EXECUTED, None, 0
+                ),
+                Item(
+                    2, "2002", Text("invented waiting"), "key-2", State.QUEUED, None, 0
+                ),
+                Item(3, "2004", Text("invented lost"), "key-1", State.UNKNOWN, None, 0),
+                Item(
+                    4,
+                    "2003",
+                    Text("invented refused"),
+                    "key-3",
+                    State.FAILED,
+                    "refused",
+                    0,
                 ),
             ],
         )
-        queued = enqueue(self.store, CLIENT, "2002", "invented new", "key-4", 1000, 1)
+        queued = enqueue(
+            self.store, CLIENT, "2002", Text("invented new"), "key-4", 1000, 1
+        )
         assert isinstance(queued, Item)
         self.assertEqual(queued.id, 5)
 
 
-SENDERS_IN_PLACE_OF_DENIALS = """
+NINETEENTH_TARGETS = """
+DROP VIEW sendable;
+DROP TABLE notification_shortcuts;
+CREATE VIEW sendable AS SELECT chat_id FROM notification_targets;
+"""
+
+SENDERS_IN_PLACE_OF_DENIALS = f"""
+{NINETEENTH_TARGETS}
 DROP TABLE denials;
 CREATE TABLE allowed_senders (
     chat_id TEXT NOT NULL REFERENCES chats ON DELETE CASCADE,
@@ -245,6 +266,82 @@ PRAGMA user_version = 17;
             [stored.files[0].file for stored in store.messages("2003")],
             [NotKept(Missing.CHAT_NOT_ALLOWED)],
         )
+
+
+NINETEENTH_OUTBOX = """
+DROP TABLE outbox;
+CREATE TABLE outbox (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    client TEXT NOT NULL,
+    client_key TEXT NOT NULL,
+    chat_id TEXT NOT NULL,
+    text TEXT NOT NULL,
+    state TEXT NOT NULL,
+    reason TEXT,
+    sending_at_ms INTEGER,
+    expires_at_ms INTEGER,
+    seq INTEGER NOT NULL DEFAULT 0,
+    predecessor_id INTEGER REFERENCES outbox
+) STRICT;
+CREATE UNIQUE INDEX outbox_key
+    ON outbox (client, client_key, coalesce(predecessor_id, 0));
+"""
+
+
+class NineteenthVersion(unittest.TestCase):
+    def test_reply_that_waits_goes_on_with_its_pieces(self):
+        path = Path(self.enterContext(tempfile.TemporaryDirectory())) / "db"
+        Store(path, SCHEMA).close()
+        before = sqlite3.connect(path)
+        before.executescript(
+            NINETEENTH_TARGETS
+            + NINETEENTH_OUTBOX
+            + """
+INSERT INTO clients (name, send) VALUES ('first', 'listed');
+INSERT INTO chats VALUES ('2002', 'Invented Chat', 0, NULL);
+INSERT INTO allowlist VALUES ('2002', 0);
+INSERT INTO chat_clients VALUES ('first', '2002', 0, 1);
+INSERT INTO notification_targets VALUES ('2002', 's1', 'invented-key', 1);
+INSERT INTO outbox VALUES
+    (3, 'first', 'key-1', '2002', 'invented one', 'executed', NULL, 1, 9000, 4, NULL),
+    (4, 'first', 'key-1', '2002', 'invented two', 'queued', NULL, NULL, 9000, 5, 3),
+    (5, 'first', 'key-1', '2002', 'invented three', 'queued', NULL, NULL, NULL, 6, 4);
+UPDATE sqlite_sequence SET seq = 7 WHERE name = 'outbox';
+PRAGMA user_version = 19;
+"""
+        )
+        before.close()
+        store = Store(path, SCHEMA)
+        self.addCleanup(store.close)
+        self.assertEqual(
+            [item(store, CLIENT, item_id, 1000) for item_id in (3, 4, 5)],
+            [
+                Item(3, "2002", Text("invented one"), "key-1", State.EXECUTED, None, 4),
+                Item(
+                    4, "2002", Text("invented two"), "key-1", State.QUEUED, None, 5, 3
+                ),
+                Item(
+                    *(5, "2002", Text("invented three"), "key-1"),
+                    *(State.QUEUED, None, 6, 4),
+                ),
+            ],
+        )
+        sent = []
+
+        class Phone:
+            def send(self, store, chat_id, text, ref):
+                sent.append((text, ref))
+                return Executed()
+
+        sender = Sender(store, Phone())
+        while sender.send_next(lambda: 1000):
+            pass
+        self.assertEqual(
+            sent, [("invented two", "outbox:4"), ("invented three", "outbox:5")]
+        )
+        queued = enqueue(store, CLIENT, "2002", Text("invented new"), "key-2", 1000, 1)
+        assert isinstance(queued, Item)
+        self.assertEqual(queued.id, 8)
 
 
 if __name__ == "__main__":

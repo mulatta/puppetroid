@@ -21,6 +21,7 @@ from puppetroid.adapter.chat.model import (
     State,
 )
 from puppetroid.adapter.chat.outbox import enqueue, item
+from puppetroid.adapter.chat.payload import Text
 from puppetroid.adapter.chat.store import SERVED_TO, SOURCES, Store
 from puppetroid.adapter.mcp import Call, Message, Tool, text
 
@@ -227,7 +228,7 @@ class Served:
                     self.store,
                     self.client,
                     chat_id,
-                    given["text"],
+                    Text(given["text"]),
                     client_key,
                     now_ms,
                     self.api.lifetime_ms,

@@ -45,6 +45,7 @@ from puppetroid.adapter.chat.outbox import (
     expire,
     item,
 )
+from puppetroid.adapter.chat.payload import Text
 from puppetroid.adapter.chat.status import Board, Up
 from puppetroid.adapter.chat.store import Store
 from puppetroid.adapter.clients import known_client
@@ -368,7 +369,7 @@ def _queue(handler: Handler, body: Body, texts: object) -> tuple[Item, ...]:
         handler.store,
         handler.client,
         chat,
-        texts,
+        [Text(text) for text in texts],
         client_key,
         api.now_ms(),
         api.lifetime_ms,

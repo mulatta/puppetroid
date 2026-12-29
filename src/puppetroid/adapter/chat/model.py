@@ -3,6 +3,8 @@ from collections.abc import Mapping, Sequence
 from dataclasses import dataclass, field
 from enum import Enum
 
+from puppetroid.adapter.chat.payload import Payload
+
 ALIAS = re.compile("[a-z][a-z0-9-]{0,31}")
 CHAT_ID = re.compile(r"\+?[0-9]+(?:,\+?[0-9]+)*")
 OPERATOR = "@cli"
@@ -245,7 +247,7 @@ TRANSITIONS: dict[State, frozenset[State]] = {
 class Item:
     id: int
     chat_id: str
-    text: str
+    payload: Payload
     client_key: str
     state: State
     reason: str | None

@@ -17,6 +17,7 @@ from puppetroid.adapter.chat.cli import database, main
 from puppetroid.adapter.chat.model import ChatClients, Kept
 from puppetroid.adapter.chat.notification import SCHEMA
 from puppetroid.adapter.chat.outbox import clock_ms, enqueue
+from puppetroid.adapter.chat.payload import Text
 from puppetroid.adapter.chat.store import Store
 from puppetroid.adapter.request import PIECE
 from puppetroid.adapter.testing import FakeOwner
@@ -165,7 +166,13 @@ class Declared(LiveCase):
     async def test_service_starts_for_an_answering_client_that_may_send_no_more(self):
         queued = self.in_store(
             lambda store: enqueue(
-                store, "first", "2002", "invented answer", "key-1", clock_ms(), 60_000
+                store,
+                "first",
+                "2002",
+                Text("invented answer"),
+                "key-1",
+                clock_ms(),
+                60_000,
             )
         )
         adapter = await self.start_adapter(

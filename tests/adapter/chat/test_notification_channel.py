@@ -26,6 +26,7 @@ from puppetroid.adapter.chat.notification import (
     record,
 )
 from puppetroid.adapter.chat.outbox import Sender, enqueue, item
+from puppetroid.adapter.chat.payload import Text
 from puppetroid.adapter.chat.store import Store
 from puppetroid.adapter.notifications import (
     Outcome,
@@ -141,6 +142,13 @@ class Targets(ChannelCase):
         ingest(self.store, posted(7, 3001))
         ingest(self.store, {"session": "invented-session", "seq": 8, "key": "x"})
         self.assertEqual(len(self.targets()), 1)
+
+    def test_chat_keeps_the_newest_shortcut_that_a_notification_named(self):
+        for seq, shortcut in enumerate(("invented-1", "invented-2", None, ""), 1):
+            event = posted(seq, 3000 + seq) | {"shortcut_id": shortcut}
+            ingest(self.store, event)
+        rows = self.store.db.execute("SELECT * FROM notification_shortcuts")
+        self.assertEqual([tuple(row) for row in rows], [("2002", "invented-2")])
 
     def test_reset_forgets_the_targets(self):
         ingest(self.store, posted(7, 3001))
@@ -260,7 +268,7 @@ class Send(ChannelCase):
         self.store.assign(chat_id, "first")
 
     def answer(self, chat_id, text, key):
-        return enqueue(self.store, "first", chat_id, text, key, 0, 60_000)
+        return enqueue(self.store, "first", chat_id, Text(text), key, 0, 60_000)
 
     def shown(self, queued):
         found = item(self.store, "first", queued.id, 0)

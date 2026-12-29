@@ -233,6 +233,11 @@ def reply_target(event: Mapping[str, object]) -> ReplyTarget | None:
     return None
 
 
+def share_target(event: Mapping[str, object]) -> str | None:
+    shortcut = event.get("shortcut_id")
+    return shortcut if isinstance(shortcut, str) and shortcut else None
+
+
 def actions(event: Mapping[str, object]) -> tuple[Action, ...]:
     listed = event.get("actions")
     found = []

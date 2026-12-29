@@ -34,6 +34,7 @@ from puppetroid.adapter.chat.model import (
     State,
 )
 from puppetroid.adapter.chat.outbox import clock_ms, enqueue, item
+from puppetroid.adapter.chat.payload import Text
 from puppetroid.adapter.chat.service import Limits, Service
 from puppetroid.adapter.chat.status import Board, Down, Status, Up
 from puppetroid.adapter.chat.store import Schema, Store
@@ -50,7 +51,7 @@ CREATE TABLE places (
     id INTEGER PRIMARY KEY CHECK (id = 1),
     place INTEGER NOT NULL
 ) STRICT;
-CREATE VIEW sendable AS SELECT chat_id FROM routes;
+CREATE VIEW sendable AS SELECT chat_id, 'text' AS payload FROM routes;
 """,
     waiting="no_route",
 )
@@ -190,7 +191,9 @@ class ChannelCase(unittest.IsolatedAsyncioTestCase):
     def answer(self, text, key):
         self.store.allow("2002")
         self.store.assign("2002", CLIENT)
-        queued = enqueue(self.store, CLIENT, "2002", text, key, clock_ms(), 60_000)
+        queued = enqueue(
+            self.store, CLIENT, "2002", Text(text), key, clock_ms(), 60_000
+        )
         self.wake.set()
         return queued
 

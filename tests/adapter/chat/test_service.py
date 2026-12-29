@@ -43,6 +43,7 @@ from puppetroid.adapter.chat.model import (
 )
 from puppetroid.adapter.chat.notification import SCHEMA
 from puppetroid.adapter.chat.outbox import Sender, clock_ms, enqueue, item
+from puppetroid.adapter.chat.payload import Text
 from puppetroid.adapter.chat.service import Limits, Service
 from puppetroid.adapter.chat.status import Board, Down, Status, Up
 from puppetroid.adapter.chat.store import Store
@@ -113,7 +114,7 @@ class ServiceCase(unittest.IsolatedAsyncioTestCase):
 
     def answer(self, text, client_key, chat_id="2002"):
         queued = enqueue(
-            self.store, "first", chat_id, text, client_key, clock_ms(), 60_000
+            self.store, "first", chat_id, Text(text), client_key, clock_ms(), 60_000
         )
         self.wake.set()
         return queued

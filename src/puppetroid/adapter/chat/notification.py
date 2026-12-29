@@ -48,6 +48,7 @@ from puppetroid.adapter.notifications import (
     ReplyTarget,
     Unavailable,
     reply_target,
+    share_target,
 )
 
 NO_REPLY_TARGET = "no_reply_target"
@@ -64,7 +65,16 @@ CREATE TABLE notification_targets (
     key TEXT NOT NULL,
     action INTEGER NOT NULL
 ) STRICT;
-CREATE VIEW sendable AS SELECT chat_id FROM notification_targets;
+"""
+
+SHORTCUTS = """
+CREATE TABLE notification_shortcuts (
+    chat_id TEXT PRIMARY KEY REFERENCES chats ON DELETE CASCADE,
+    shortcut TEXT NOT NULL
+) STRICT;
+CREATE VIEW sendable AS
+    SELECT chat_id, 'text' AS payload FROM notification_targets
+    UNION ALL SELECT chat_id, 'file' FROM notification_shortcuts;
 """
 
 SCHEMA = Schema(
@@ -75,6 +85,7 @@ CREATE TABLE cursor (
     seq INTEGER NOT NULL
 ) STRICT;
 {TARGETS}
+{SHORTCUTS}
 """,
     waiting=NO_REPLY_TARGET,
     upgrades=MappingProxyType(
@@ -85,7 +96,8 @@ INSERT INTO notification_targets (chat_id, session, key, action)
     SELECT chat_id, reply_session, reply_key, reply_action FROM chats
     WHERE reply_session IS NOT NULL AND reply_key IS NOT NULL
         AND reply_action IS NOT NULL;
-"""
+""",
+            19: f"DROP VIEW IF EXISTS sendable;{SHORTCUTS}",
         }
     ),
 )
@@ -260,6 +272,7 @@ def _rows(posted: Posted, parsed: Parsed | ParseFailure) -> Write:
         else None
     )
     target = None if chat_id is None else reply_target(posted.event)
+    shortcut = share_target(posted.event)
 
     def write(db: sqlite3.Connection) -> None:
         db.execute(
@@ -271,6 +284,12 @@ def _rows(posted: Posted, parsed: Parsed | ParseFailure) -> Write:
         )
         if chat_id is None:
             return
+        if shortcut is not None:
+            db.execute(
+                "INSERT INTO notification_shortcuts (chat_id, shortcut) VALUES (?, ?)"
+                " ON CONFLICT (chat_id) DO UPDATE SET shortcut = excluded.shortcut",
+                (chat_id, shortcut),
+            )
         if target is None:
             db.execute("DELETE FROM notification_targets WHERE chat_id = ?", (chat_id,))
             return

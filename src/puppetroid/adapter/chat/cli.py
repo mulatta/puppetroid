@@ -42,6 +42,7 @@ from puppetroid.adapter.chat.outbox import (
     enqueue,
     held,
 )
+from puppetroid.adapter.chat.payload import File, Text
 from puppetroid.adapter.chat.service import Limits, Service
 from puppetroid.adapter.chat.status import Board, Down, Status
 from puppetroid.adapter.chat.store import Schema, Store
@@ -298,7 +299,8 @@ def parser(app: Adapter) -> argparse.ArgumentParser:
     ).add_subparsers(dest="action", required=True).add_parser(
         "show",
         help="print an item's ID, chat, client, state, reason, and text, such as"
-        " the one that an audit record's ref outbox:<id> names",
+        " the one that an audit record's ref outbox:<id> names. The text of a file"
+        " is empty, and the file's name follows it",
     ).add_argument("item_id", type=int)
     account = commands.add_parser(
         "account", help=f"start again after the phone changed its {app.title} account"
@@ -660,7 +662,7 @@ def _send(store: Store, chat: str, given: str | None) -> int:
         store,
         OPERATOR,
         chat_id,
-        text,
+        Text(text),
         secrets.token_hex(16),
         clock_ms(),
         LIFETIME_S * 1000,
@@ -873,7 +875,12 @@ def _show(store: Store, item_id: int) -> int:
         return 1
     client, kept = found
     reason = kept.reason or "-"
-    print(kept.id, kept.chat_id, client, kept.state.value, reason, kept.text, sep="\t")
+    match kept.payload:
+        case Text(text=text):
+            sent = (text,)
+        case File(name=name):
+            sent = ("", name)
+    print(kept.id, kept.chat_id, client, kept.state.value, reason, *sent, sep="\t")
     return 0
 
 

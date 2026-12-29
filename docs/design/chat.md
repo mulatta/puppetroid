@@ -164,9 +164,10 @@ the reply again.
 
 A `Schema` holds the channel's tables for a new store, its part of each
 store upgrade, and the reason that a queued reply shows while its chat
-cannot take one. The channel's tables define the view `sendable`, the chats
-that can take a reply now. The outbox sends only to those, and the API's
-`can_reply` is whether a chat is one of them and the client may send to it.
+cannot take one. The channel's tables define the view `sendable`, with a row for
+each chat that can take a `text` now and one for each that can take a `file`. The
+outbox sends only to those. The API's `can_reply` is whether a chat can take a
+text and the client may send to it.
 
 ## The notifications library
 
@@ -583,7 +584,8 @@ before it.
 Among the items that can leave, the one with the lowest ID leaves first. An
 item can leave when its chat can take a send, which a chat without a reply
 target cannot, its client may send to the chat or is the operator, and no
-earlier item of the same client for the same chat is `queued` or `sending`.
+earlier item for the same chat is `queued` or `sending`, whichever client queued
+it.
 The predecessor of an item is such an earlier item, so a piece waits for the
 piece before it by the same rule, and it fails with that piece.
 An item that cannot leave does not hold back an item of another chat, so a
@@ -773,8 +775,8 @@ can send a failed text again after it called `messages`.
 
 ## Store
 
-The store is SQLite at `<state dir>/state.db`, with `PRAGMA user_version = 19`.
-A store at version 0 is created at version 19. One at version 9 gains the
+The store is SQLite at `<state dir>/state.db`, with `PRAGMA user_version = 20`.
+A store at version 0 is created at version 20. One at version 9 gains the
 `seq` of its outbox when it opens, and one at version 10 moves the reply
 target of each chat into `notification_targets`. One at version 11 gains
 the indexes of its messages by time and `messages_text`, which the upgrade
@@ -796,7 +798,9 @@ One at version 17 can serve only chosen senders of a chat. Such a chat becomes a
 denied one, because no client was ever to read the others there. That version
 kept no denial, so a chat that was denied in it is `unlisted` from then on. One
 at version 18 gains the right to read any chat, which no client has until `serve`
-declares it.
+declares it. One at version 19 has only texts in its outbox. The upgrade writes the
+table again, because an item is a text or a file from then on, and an item that waits
+goes on.
 A store at any other version is refused, so an adapter from before version 15
 does not open a store that holds a reply of several pieces. A lock file beside it keeps a
 second `serve` or a `reset` out.
@@ -824,7 +828,7 @@ crash leaves no half file and no message whose file is still to come.
 | `denials` | Chats that `chats deny` closed, for every client (`*`) or for one, with the `seq` at which `chats allow` ended the denial, or null |
 | `clients` | The clients that `serve` declared at its last start, where each may send, and for one that reads any chat the `seq` after which it does |
 | `chat_clients` | One row for each reader of a chat: the `seq` after which it reads, and whether it is the client that answers. A unique index allows one that answers for each chat |
-| `outbox` | Each item of a reply, its client or `@cli` for the operator, key, state, and expiry, and the item before it in its reply. A unique index allows one first item for each client and key, and one item after each item |
+| `outbox` | Each item of a reply, its client or `@cli` for the operator, key, state, and expiry, and the item before it in its reply. An item has a text, or the name, the SHA-256 and the body of a file. A check of the table refuses both and neither. A unique index allows one first item for each client and key, and one item after each item |
 
 `chat.notification` adds its own tables:
 
@@ -832,11 +836,12 @@ crash leaves no half file and no message whose file is still to come.
 | --- | --- |
 | `cursor` | The last notification `seq` of the owner's session that is stored |
 | `notification_targets` | The notification whose reply action answers each chat |
-| `sendable` | A view of the chats in `notification_targets` |
+| `notification_shortcuts` | The shortcut that names each chat to Android's share |
+| `sendable` | A view of the chats in `notification_targets`, which take a `text`, and of those in `notification_shortcuts`, which take a `file` |
 
 `chat.sms` adds its own:
 
 | Table | Holds |
 | --- | --- |
 | `sms_cursor` | The last `sms` and `mms` ID that is stored |
-| `sendable` | A view of the chat IDs in `chats`, `chat_clients` and `outbox` that are one number |
+| `sendable` | A view of the chat IDs in `chats`, `chat_clients` and `outbox` that are one number. Each takes a `text` |

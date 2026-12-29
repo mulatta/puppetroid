@@ -19,6 +19,7 @@ from puppetroid.adapter.chat.model import (
 )
 from puppetroid.adapter.chat.notification import SCHEMA, record
 from puppetroid.adapter.chat.outbox import Sender
+from puppetroid.adapter.chat.payload import File, Text
 from puppetroid.adapter.chat.store import Store
 from puppetroid.adapter.notifications import Posted
 
@@ -42,13 +43,23 @@ LOSSES = {
 }
 
 
-def enqueue(store, chat_id, text, client_key, now_ms=0, client=CLIENT):
-    return outbox.enqueue(store, client, chat_id, text, client_key, now_ms, LIFETIME_MS)
+def enqueue(store, chat_id, payload, client_key, now_ms=0, client=CLIENT):
+    if isinstance(payload, str):
+        payload = Text(payload)
+    return outbox.enqueue(
+        store, client, chat_id, payload, client_key, now_ms, LIFETIME_MS
+    )
 
 
 def pieces(store, chat_id, texts, client_key, now_ms=0, client=CLIENT):
     return outbox.enqueue_pieces(
-        store, client, chat_id, texts, client_key, now_ms, LIFETIME_MS
+        store,
+        client,
+        chat_id,
+        [Text(text) for text in texts],
+        client_key,
+        now_ms,
+        LIFETIME_MS,
     )
 
 
@@ -128,10 +139,71 @@ class Queued(OutboxCase):
         self.store.allow("2002")
         queued = enqueue(self.store, "2002", "invented answer", "key-1")
         self.assertEqual(
-            (queued.chat_id, queued.text, queued.client_key, queued.state),
-            ("2002", "invented answer", "key-1", State.QUEUED),
+            (queued.chat_id, queued.payload, queued.client_key, queued.state),
+            ("2002", Text("invented answer"), "key-1", State.QUEUED),
         )
         self.assertEqual(item(self.store, queued.id), queued)
+
+    def test_file_is_an_item_that_is_no_text(self):
+        self.store.allow("2002")
+        sent = File("invented.png", "a" * 64, "body-1")
+        queued = enqueue(self.store, "2002", sent, "key-1")
+        self.assertEqual((queued.payload, queued.payload.body), (sent, "body-1"))
+        self.assertEqual(item(self.store, queued.id), queued)
+
+    def test_row_holds_a_text_or_a_whole_file_and_never_both_or_neither(self):
+        self.store.allow("2002")
+        queued = enqueue(self.store, "2002", "invented answer", "key-1")
+        for text, name, sha256, body in (
+            (None, None, None, None),
+            ("invented", "a.png", "a" * 64, "body-1"),
+            (None, "a.png", None, "body-1"),
+            (None, "a.png", "a" * 64, None),
+            ("invented", None, None, "body-1"),
+        ):
+            with (
+                self.subTest(text=text, name=name, sha256=sha256, body=body),
+                self.assertRaises(sqlite3.IntegrityError),
+            ):
+                self.store.db.execute(
+                    "UPDATE outbox SET text = ?, file_name = ?, file_sha256 = ?,"
+                    " file_body = ? WHERE id = ?",
+                    (text, name, sha256, body, queued.id),
+                )
+
+    def test_same_client_key_with_the_same_file_returns_the_existing_item(self):
+        self.live("2002")
+        first = enqueue(self.store, "2002", File("a.png", "a" * 64, "body-1"), "key-1")
+        again = enqueue(self.store, "2002", File("a.png", "a" * 64, "body-2"), "key-1")
+        self.assertEqual((again.id, again.payload.body), (first.id, "body-1"))
+        for other in (
+            File("b.png", "a" * 64, "body-3"),
+            File("a.png", "b" * 64, "body-3"),
+            "a.png",
+        ):
+            with self.subTest(other=other):
+                self.assertEqual(
+                    enqueue(self.store, "2002", other, "key-1"), ReusedKey()
+                )
+
+    def test_file_waits_for_a_chat_that_a_share_can_reach(self):
+        self.live("2002")
+        queued = enqueue(self.store, "2002", File("a.png", "a" * 64, "body-1"), "key-1")
+        self.assertEqual(self.shown(queued), (State.QUEUED, "no_share_target"))
+
+    def test_text_waits_behind_a_file_of_its_chat_whoever_queued_it(self):
+        self.store.declare(rights(CLIENT, any=[OTHER]))
+        self.live("2002", "2003")
+        self.store.add_reader("2002", OTHER)
+        enqueue(self.store, "2002", File("a.png", "a" * 64, "body-1"), "key-1")
+        enqueue(self.store, "2002", "invented second", "key-2")
+        enqueue(self.store, "2002", "invented third", "key-1", client=OTHER)
+        enqueue(self.store, "2003", "invented elsewhere", "key-3")
+        owner = FakeChannel()
+        sender = Sender(self.store, owner)
+        while sender.send_next(lambda: 0):
+            pass
+        self.assertEqual(owner.texts(), ["invented elsewhere"])
 
     def test_unknown_item_id(self):
         self.assertIsNone(item(self.store, 404))
@@ -813,7 +885,10 @@ class Pieces(OutboxCase):
 
     def test_each_piece_points_at_the_one_before_it(self):
         queued = pieces(self.store, "2002", [FIRST, SECOND, THIRD], "key-1")
-        self.assertEqual([piece.text for piece in queued], [FIRST, SECOND, THIRD])
+        self.assertEqual(
+            [piece.payload for piece in queued],
+            [Text(FIRST), Text(SECOND), Text(THIRD)],
+        )
         self.assertEqual(
             [piece.predecessor_id for piece in queued],
             [None, queued[0].id, queued[1].id],
@@ -998,7 +1073,7 @@ class Pieces(OutboxCase):
         self.sent(Sender(self.store, owner))
         self.assertEqual(owner.calls, [])
         queued = pieces(self.store, "2002", [SECOND], "key-1")
-        self.assertEqual([piece.text for piece in queued], [SECOND])
+        self.assertEqual([piece.payload for piece in queued], [Text(SECOND)])
 
     def test_same_key_with_the_same_list_returns_the_same_items(self):
         first = pieces(self.store, "2002", [FIRST, SECOND, THIRD], "key-1")

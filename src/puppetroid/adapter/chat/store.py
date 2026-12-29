@@ -52,7 +52,7 @@ type Write = Callable[[sqlite3.Connection], None]
 
 log = logging.getLogger(__name__)
 
-VERSION = 19
+VERSION = 20
 EVERYONE = "*"
 TRIGRAM = 3
 LIKE_ESCAPE = re.compile(r"[\\%_]")
@@ -113,14 +113,20 @@ CREATE TABLE outbox (
     client TEXT NOT NULL,
     client_key TEXT NOT NULL,
     chat_id TEXT NOT NULL,
-    text TEXT NOT NULL,
+    text TEXT,
+    file_name TEXT,
+    file_sha256 TEXT,
+    file_body TEXT,
     state TEXT NOT NULL CHECK (state IN ({", ".join(repr(s.value) for s in State)})),
     reason TEXT,
     sending_at_ms INTEGER,
     expires_at_ms INTEGER,
     seq INTEGER NOT NULL DEFAULT 0,
     predecessor_id INTEGER REFERENCES outbox,
-    CHECK (predecessor_id IS NOT NULL OR expires_at_ms IS NOT NULL)
+    CHECK (predecessor_id IS NOT NULL OR expires_at_ms IS NOT NULL),
+    CHECK ((text IS NULL) = (file_name IS NOT NULL)),
+    CHECK ((file_name IS NULL) = (file_sha256 IS NULL)),
+    CHECK ((file_name IS NULL) = (file_body IS NULL))
 ) STRICT;
 CREATE UNIQUE INDEX outbox_key
     ON outbox (client, client_key, coalesce(predecessor_id, 0));
@@ -129,6 +135,8 @@ CREATE UNIQUE INDEX outbox_successor ON outbox (predecessor_id)
 CREATE INDEX outbox_state ON outbox (state, id);
 CREATE INDEX outbox_sending_at ON outbox (sending_at_ms);
 CREATE INDEX outbox_seq ON outbox (client, seq);
+CREATE UNIQUE INDEX outbox_file_body ON outbox (file_body)
+    WHERE file_body IS NOT NULL;
 """
 
 SCHEMA = f"""
@@ -228,23 +236,28 @@ DROP TABLE former_clients;
 DROP TABLE former_chat_clients;
 """
 
-TO_15 = f"""
+TEXT_ITEM = """
+    id, client, client_key, chat_id, text, state, reason, sending_at_ms,
+    expires_at_ms, seq
+"""
+
+
+def _outbox_anew(columns: str) -> str:
+    return f"""
 CREATE TABLE former_outbox AS SELECT * FROM outbox;
 CREATE TABLE former_item_ids AS
     SELECT seq FROM sqlite_sequence WHERE name = 'outbox';
 DROP TABLE outbox;
 {OUTBOX}
-INSERT INTO outbox
-    (id, client, client_key, chat_id, text, state, reason, sending_at_ms,
-        expires_at_ms, seq)
-    SELECT id, client, client_key, chat_id, text, state, reason, sending_at_ms,
-        expires_at_ms, seq
-    FROM former_outbox;
+INSERT INTO outbox ({columns}) SELECT {columns} FROM former_outbox;
 DELETE FROM sqlite_sequence WHERE name = 'outbox';
 INSERT INTO sqlite_sequence (name, seq) SELECT 'outbox', seq FROM former_item_ids;
 DROP TABLE former_outbox;
 DROP TABLE former_item_ids;
 """
+
+
+TO_15 = _outbox_anew(TEXT_ITEM)
 
 TO_17 = f"""
 CREATE TABLE former_clients AS SELECT name, send, interject FROM clients;
@@ -268,6 +281,8 @@ DROP TABLE allowed_senders;
 UPDATE files SET reason = 'chat_not_allowed' WHERE reason = 'sender_not_allowed';
 """
 
+TO_20 = _outbox_anew(f"{TEXT_ITEM}, predecessor_id")
+
 UPGRADES = {
     9: TO_10,
     10: TO_11,
@@ -279,6 +294,7 @@ UPGRADES = {
     16: TO_17,
     17: TO_18,
     18: READS_FROM,
+    19: TO_20,
 }
 
 
@@ -410,7 +426,7 @@ FROM chats c LEFT JOIN allowlist a USING (chat_id)
 
 ALLOWED_CHATS = f"""
 SELECT c.chat_id, c.name, c.is_group, c.alias,
-    c.chat_id IN (SELECT chat_id FROM sendable)
+    (c.chat_id, 'text') IN (SELECT chat_id, payload FROM sendable)
         AND (c.chat_id, :client) IN ({MAY_SEND}) AS can_reply,
     (
         SELECT m.time_ms FROM messages m

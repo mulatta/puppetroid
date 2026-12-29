@@ -27,6 +27,7 @@ from puppetroid.adapter.chat.model import (
 )
 from puppetroid.adapter.chat.notification import SCHEMA, Cursor, cursor, record
 from puppetroid.adapter.chat.outbox import clock_ms, enqueue, item
+from puppetroid.adapter.chat.payload import File, Text
 from puppetroid.adapter.chat.store import Store
 from puppetroid.adapter.notifications import Posted
 
@@ -536,9 +537,9 @@ class Outbox(ChatsCase):
             store.allow(chat_id)
             store.assign(chat_id, client)
         now = clock_ms()
-        enqueue(store, "first", "2002", "invented answer", "key-1", now, 60_000)
+        enqueue(store, "first", "2002", Text("invented answer"), "key-1", now, 60_000)
         queued = enqueue(
-            store, "second", "2003", "invented\tother", "key-2", now, 60_000
+            store, "second", "2003", Text("invented\tother"), "key-2", now, 60_000
         )
         assert isinstance(queued, Item)
         out, err = io.StringIO(), io.StringIO()
@@ -550,6 +551,25 @@ class Outbox(ChatsCase):
         self.assertEqual(
             out.getvalue(),
             f"{queued.id}\t2003\tsecond\tqueued\tno_reply_target\tinvented\tother\n",
+        )
+
+    def test_a_file_is_shown_by_its_name_behind_an_empty_text(self):
+        store = Store(database(self.state), SCHEMA)
+        self.addCleanup(store.close)
+        store.declare(rights("first"))
+        store.allow("2002")
+        store.assign("2002", "first")
+        sent = File("invented.png", "a" * 64, "invented-body")
+        queued = enqueue(store, "first", "2002", sent, "key-1", clock_ms(), 60_000)
+        assert isinstance(queued, Item)
+        out = io.StringIO()
+        with contextlib.redirect_stdout(out):
+            code = main(
+                APP, ["--state-dir", str(self.state), "outbox", "show", str(queued.id)]
+            )
+        self.assertEqual(
+            (code, out.getvalue()),
+            (0, f"{queued.id}\t2002\tfirst\tqueued\tno_share_target\t\tinvented.png\n"),
         )
 
     def test_an_item_that_is_not_kept_is_an_error(self):
@@ -572,7 +592,7 @@ class Reset(unittest.TestCase):
         ingest(self.store, posted(1, 3001, "2002"))
         ingest(self.store, posted(2, 3002, "2003"))
         queued = enqueue(
-            self.store, "first", "2002", "invented answer", "key-1", 0, 1000
+            self.store, "first", "2002", Text("invented answer"), "key-1", 0, 1000
         )
         assert isinstance(queued, Item)
         self.item = queued
@@ -637,7 +657,7 @@ class Reset(unittest.TestCase):
         assert isinstance(stored, Stored)
         self.assertEqual([new.seq for new in stored.new], [4])
         again = enqueue(
-            self.store, "first", "2002", "invented answer", "key-1", 0, 1000
+            self.store, "first", "2002", Text("invented answer"), "key-1", 0, 1000
         )
         assert isinstance(again, Item)
         self.assertEqual(again.id, self.item.id + 1)
