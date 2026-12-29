@@ -30,9 +30,9 @@ from puppetroid import companion
 from puppetroid.adapter import calls
 from puppetroid.adapter.call_service import cli, desk
 from puppetroid.adapter.call_service.dials import DAY_S
-from puppetroid.adapter.call_service.numbers import Home
 from puppetroid.adapter.call_service.store import Store
 from puppetroid.adapter.frames import Audio, Frame
+from puppetroid.adapter.numbers import Home
 
 ABROAD = "+821000000001"
 SHORT = "15880000"

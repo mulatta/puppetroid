@@ -22,6 +22,7 @@ from typing import Any, Literal
 
 from puppetroid.adapter import SOCKET, Connection, NotSent, Refused, calls, connect
 from puppetroid.adapter.calls import CallAudio, Executed, Failed, Unknown
+from puppetroid.adapter.numbers import Home
 
 from . import dials
 from .call import (
@@ -48,7 +49,7 @@ from .call import (
 )
 from .dials import DAY_S, PER_DAY, Dial, Dials, Placed
 from .holds import Began, Holds, Past
-from .numbers import Home, Numbers, Standing, shown, written
+from .numbers import Numbers, Standing, shown, written
 from .recordings import KEEP_DAYS, Recording, Recordings, Sides, Tape, seconds
 
 log = logging.getLogger(__name__)

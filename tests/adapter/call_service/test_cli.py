@@ -28,8 +28,8 @@ from puppetroid import audio
 from puppetroid.adapter import COMMAND_FD, calls
 from puppetroid.adapter.call_service import cli, numbers, store
 from puppetroid.adapter.call_service.holds import Holds, Past
-from puppetroid.adapter.call_service.numbers import Home
 from puppetroid.adapter.call_service.recordings import UNTOLD, Recording, Recordings
+from puppetroid.adapter.numbers import Home
 from puppetroid.adapter.state import alone
 
 BLOCKED = ("--blocked",)

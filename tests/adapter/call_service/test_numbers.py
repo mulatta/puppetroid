@@ -3,7 +3,6 @@ import unittest
 from pathlib import Path
 
 from puppetroid.adapter.call_service.numbers import (
-    Home,
     Numbers,
     Standing,
     prefixed,
@@ -12,6 +11,7 @@ from puppetroid.adapter.call_service.numbers import (
     written,
 )
 from puppetroid.adapter.call_service.store import Store
+from puppetroid.adapter.numbers import Home
 
 NUMBER = "+821000000001"
 LISTED, BLOCKED = Standing.LISTED, Standing.BLOCKED

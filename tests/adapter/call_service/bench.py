@@ -37,9 +37,10 @@ from puppetroid.adapter.call_service.call import Right
 from puppetroid.adapter.call_service.desk import Desk
 from puppetroid.adapter.call_service.dials import PER_DAY, Dials
 from puppetroid.adapter.call_service.holds import Holds, Past
-from puppetroid.adapter.call_service.numbers import Home, Numbers
+from puppetroid.adapter.call_service.numbers import Numbers
 from puppetroid.adapter.call_service.recordings import Record, Recordings
 from puppetroid.adapter.call_service.store import NAME, Store
+from puppetroid.adapter.numbers import Home
 
 STRANGER = "+15550100199"
 RING = 40
