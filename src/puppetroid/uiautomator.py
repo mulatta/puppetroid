@@ -122,8 +122,11 @@ class Uiautomator:
             answer = json.loads(_post(self._path(self.directory), body, timeout))
         except Unreached as e:
             raise CommandFailed(f"{self.name}: {method} was not sent: {e}") from e
-        except (OSError, ValueError) as e:
+        except OSError as e:
             raise Unanswered(f"{self.name}: {method} got no answer: {e!r}") from e
+        except ValueError as e:
+            why = type(e).__name__
+            raise Unanswered(f"{self.name}: {method} got no answer: {why}") from e
         match answer:
             case {"id": 1, "result": result}:
                 return result

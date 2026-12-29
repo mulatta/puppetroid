@@ -59,7 +59,7 @@ What an agent says is a matter of the agent's own settings.
 | Revoke the phone's USB debugging authorizations once, and accept only the host's key | By hand on the phone. See [the trust boundary](../design/boundary.md#the-phone-acts-without-the-host) |
 | Whether a host turns on the MCP adapter for the screen | Open |
 | Handoff, remote view, `device.info` | Designed and [not built](not-built.md#not-built-yet). How an operator attaches to a session is to be [discussed again](screen.md#open) |
-| A limit on dangerous actions for the CLI and for MCP | Deferred by the operator |
+| A limit on dangerous actions for the CLI, and inside the apps of an MCP adapter | Deferred by the operator |
 
 ## Not planned
 

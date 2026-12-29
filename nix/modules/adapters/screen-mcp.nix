@@ -9,6 +9,7 @@ let
   cfg = config.puppetroid;
   adapters = lib.filterAttrs (_: a: a.screenMcp.enable) cfg.adapters;
   checkClients = import ./clients.nix { inherit lib; };
+  packageName = import ../package-name.nix { inherit lib; };
 in
 {
   options.puppetroid.adapters = mkOption {
@@ -20,9 +21,9 @@ in
             enable = lib.mkEnableOption ''
               the adapter as an MCP server: the module runs
               `puppetroid adapter-mcp ${name}` from the puppetroid package as
-              the service `puppetroid-${name}`, makes its user, and sets
-              `screen = true` in {option}`requires`. An agent reads and drives
-              the screen through its tools without a lease. It and
+              the service `puppetroid-${name}`, and makes its user. An agent
+              reads and drives the {option}`screenMcp.apps` through its tools
+              without a lease. It and
               {option}`chat.enable` both name that service, so one adapter
               that sets both fails evaluation
             '';
@@ -34,6 +35,29 @@ in
                 The address and port of the MCP endpoint `/mcp`, as
                 `HOST:PORT`. It has no TLS, so use an address that only the
                 clients reach. The module opens no firewall port.
+              '';
+            };
+            apps = mkOption {
+              type = types.nullOr (types.either (types.enum [ "all" ]) (types.listOf packageName));
+              default = null;
+              defaultText = lib.literalMD "none, and evaluation fails until it is set";
+              example = [ "com.example.shop" ];
+              description = ''
+                The packages of the apps that the agent may open, read and act
+                on, or `"all"` for the whole screen. The host has to choose,
+                because an agent with the whole screen can read and write in a
+                messenger whose chats another adapter keeps from it. So
+                evaluation fails while this is not set or is an empty list. The
+                settings, the launcher, the notification shade and a permission dialog
+                are apps too. While an app is in front that the list lacks, the
+                agent can go home or open an app of the list, and it is not
+                told which app that is. The owner holds the adapter to the
+                list, see
+                [The apps of an adapter](../design/screen.md#the-apps-of-an-adapter),
+                which also says what a list does not stop. Each app of the list
+                adds `apps.<package>.state = "installed"` to
+                {option}`requires`, and `"all"` adds `screen = true`. The list
+                holds for every client. Two lists need two adapters.
               '';
             };
             clients = mkOption {
@@ -60,7 +84,20 @@ in
               '';
             };
           };
-          config.requires = lib.mkIf config.screenMcp.enable { screen = true; };
+          config.requires =
+            let
+              inherit (config.screenMcp) enable apps;
+            in
+            lib.mkIf (enable && apps != null) (
+              if apps == "all" then
+                { screen = true; }
+              else
+                {
+                  apps = lib.genAttrs apps (_: {
+                    state = "installed";
+                  });
+                }
+            );
         }
       )
     );
@@ -74,6 +111,14 @@ in
           at = "puppetroid.adapters.${name}";
         in
         [
+          {
+            assertion = a.screenMcp.apps != null;
+            message = "${at}.screenMcp.apps is not set. List the packages that the agent may use, such as [ \"com.example.shop\" ], or write \"all\" to give it every app of the phone, the settings and each messenger included.";
+          }
+          {
+            assertion = a.screenMcp.apps != [ ];
+            message = "${at}.screenMcp.apps is empty, so the agent could open nothing. List the packages that it may use, or write \"all\".";
+          }
           {
             assertion = !a.chat.enable;
             message = "${at}: screenMcp and chat each run the service puppetroid-${name}, so enable one of them.";

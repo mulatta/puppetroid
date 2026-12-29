@@ -37,8 +37,15 @@ The operator has read the rest and has not confirmed each point.
   those of a config that is not deployed yet.
 - **The IDs in the file stay short up to the owner.** The owner puts the app's
   package in front, because the fake owner of the tests reads the file without Nix.
-- **MCP and the CLI keep the whole screen.** The limit on dangerous actions stays
-  deferred for them.
+- **An MCP adapter has a list of apps, and the CLI keeps the whole screen.** The
+  operator decided this. Without the list, an agent could open the messenger and go
+  around the allowlist of chats. The owner enforces the list, so a fault in the
+  process that serves the agent opens no other app. The list limits which apps the
+  agent reaches. What it does inside one is not limited, and the limit on
+  dangerous actions stays deferred. See
+  [The apps of an adapter](screen.md#the-apps-of-an-adapter).
+- **A host has to write the list or `"all"`.** A default of the whole screen would
+  open the messenger on a host that never thought of it.
 - **The chat allowlist stays apart.** It changes while the adapter runs, and it
   names chats, which the owner does not know. See
   [the chat core](../guide/chat-service.md#chats-aliases-and-clients).

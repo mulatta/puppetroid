@@ -6,11 +6,12 @@ from pathlib import Path
 from typing import Any, NewType
 
 from . import credential
-from .adapter.access import Grants, Screen, Whole, resource_id
+from .adapter.access import Apps, Grants, Screen, Whole, resource_id
 from .adapter.request import DAY, LEASE_TIMEOUT
 from .adapter.rights import PACKAGE, ConfigError
 from .adapter.rights import fields as _fields
 from .adapter.rights import grant as _grant
+from .adapter.rights import package as _package
 from .adapter.rights import string as _string
 from .adapter.rights import table as _object
 from .adapter.selector import Selector, SelectorError, parse_selector
@@ -263,16 +264,38 @@ def _claims(value: Any, where: str, requires: Desired) -> frozenset[Claim]:
     return frozenset(claims)
 
 
-def _screen(value: Any, where: str, requires: Desired) -> Screen:
+def _listed(value: Any, where: str) -> Apps:
+    if not isinstance(value, list):
+        raise ConfigError(f"{where}: expected a list")
+    if not value:
+        raise ConfigError(f"{where}: names no app, so the adapter could open nothing")
+    return Apps(
+        frozenset(_package(app, f"{where}[{i}]") for i, app in enumerate(value))
+    )
+
+
+def _screen(given: Mapping[str, Any], where: str, requires: Desired) -> Screen:
     macros = {
-        macro: _grant(grant, f"{where}.{macro}")
-        for macro, grant in _object(value, where).items()
+        macro: _grant(grant, f"{where}.grants.{macro}")
+        for macro, grant in _object(given.get("grants", {}), f"{where}.grants").items()
     }
     if macros and requires.screen:
         raise ConfigError(
-            f"{where}: requires.screen gives the whole screen, "
+            f"{where}.grants: requires.screen gives the whole screen, "
             "so the grants would limit nothing"
         )
+    if "apps" in given:
+        apps = _listed(given["apps"], f"{where}.apps")
+        if requires.screen:
+            raise ConfigError(
+                f"{where}.apps: requires.screen gives the whole screen, "
+                "so the list would limit nothing"
+            )
+        if macros:
+            raise ConfigError(
+                f"{where}.apps: an adapter has a list of apps or grants, not both"
+            )
+        return apps
     if requires.screen:
         return Whole()
     return Grants(macros) if macros else None
@@ -456,7 +479,7 @@ def parse_config(value: Any, environ: Mapping[str, str] = os.environ) -> Config:
     for name, adapter in _object(top.get("adapters", {}), "adapters").items():
         where = f"adapters.{name}"
         fields = _fields(
-            adapter, where, {"device", "user", "requires", "claims", "grants"}
+            adapter, where, {"device", "user", "requires", "claims", "grants", "apps"}
         )
         device = _string(fields.get("device"), f"{where}.device")
         if device not in devices:
@@ -472,7 +495,7 @@ def parse_config(value: Any, environ: Mapping[str, str] = os.environ) -> Config:
                 raise ConfigError(
                     f"{where}.claims: {other} already claims {claim} on device {device}"
                 )
-        screen = _screen(fields.get("grants", {}), f"{where}.grants", requires)
+        screen = _screen(fields, where, requires)
         adapters[name] = Adapter(device, user, requires, claims, screen)
     operators = top.get("operators", [])
     if not isinstance(operators, list) or not all(
@@ -527,6 +550,7 @@ def rights_json(adapter: Adapter) -> dict[str, Any]:
         ],
         "claims": sorted(adapter.claims),
         "screen": isinstance(screen, Whole),
+        "apps": sorted(screen.packages) if isinstance(screen, Apps) else [],
         "grants": {
             name: {
                 "app": grant.app,

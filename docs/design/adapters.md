@@ -57,7 +57,8 @@ An adapter registers itself under `puppetroid.adapters.<name>`. For an
 adapter built on the [chat core](chat.md), the registration
 also runs it: with `chat.enable`, puppetroid's module makes the
 adapter's user and its service. With `screenMcp.enable`, the module runs
-[the MCP adapter](mcp.md#the-mcp-adapter) as the adapter. With `calls.enable`, it runs
+[the MCP adapter](mcp.md#the-mcp-adapter) as the adapter, held to the apps of
+`screenMcp.apps`. With `calls.enable`, it runs
 [the call service](../guide/call-service.md). Any other adapter's own NixOS module defines
 its systemd service, because such an adapter picks its own language, state
 directory, and the API it opens to consumers.

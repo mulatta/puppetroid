@@ -570,7 +570,7 @@ The owner refuses the request with an error in these cases of its own:
 
 ### `app.start`
 
-With `package` alone, starts the app's launcher activity in a cleared task and brings it to the front. With `url`, opens the link with a `VIEW` intent of the category `BROWSABLE`, in the app of `package` when it is given, or else in the app that Android picks.
+With `package` alone, starts the app's launcher activity in a cleared task and brings it to the front. With `url`, opens the link with a `VIEW` intent of the category `BROWSABLE`, in the app of `package` when it is given, or else in the app that Android picks. An adapter with a list of apps names one of them in `package`, also beside `url`.
 
 - Peers: `screen`, `cli`
 - Claim: none
@@ -580,7 +580,7 @@ With `package` alone, starts the app's launcher activity in a cleared task and b
 | --- | --- | --- | --- | --- | --- |
 | `package` | `string` | no |  | `plain` | The package of the app. The request brings `package`, `url`, or both. |
 | `url` | `string` | no |  | `private` | The link to open. |
-| `seen` | `integer` | no |  | `plain` | The `version` of the screen that the caller saw last. Only an adapter with `screen` sends it, and only outside a lease. See [A phone op outside a lease](../design/screen.md#a-phone-op-outside-a-lease). |
+| `seen` | `integer` | no |  | `plain` | The `version` of the screen that the caller saw last. Only an adapter with the whole screen or with a list of apps sends it, and only outside a lease. See [A phone op outside a lease](../design/screen.md#a-phone-op-outside-a-lease). |
 | `then` | `string` | no | one of `read` | `plain` | With `read`, the owner waits after the write until the screen comes to rest, and then reads every node, as `screen.read` with `all` does. The result then holds `screen`. See [Phone ops](../design/screen.md#phone-ops). |
 | `rest` | `integer` | no | at least 0 | `plain` | The whole seconds that the owner waits for the screen to come to rest before the read of `then`, from 0 to the timeout of the lease, or outside a lease to the device's `leaseTimeout`. The default is 5, or that limit when it is lower. `rest` without `then` is an error. |
 
@@ -592,14 +592,14 @@ The result is a JSON object of these fields:
 | `reason` | `string` | no |  | With a `failed` outcome, why the op did not run, such as `no_match`, `ambiguous`, `disabled` or `stale`. See [Phone ops](../design/screen.md#phone-ops). |
 | `detail` | `string` | no |  | With a `failed` outcome, a text about it, when there is one. |
 | `nodes` | `array` | no |  | With the reason `ambiguous`, the matches of the selector. With `disabled`, the one node that it matches. |
-| `version` | `integer` | no |  | With the reason `stale`, the count of the writes that ran on the device. |
-| `popup` | `string` | no |  | With the reason `stale`, the name of the rule of the [known popup](../design/screen.md#known-popups) that the owner closed. |
+| `version` | `integer` | no |  | With the reason `stale` or `outside_grant`, or with `unread` `outside_grant`, the count of the writes that ran on the device. |
+| `popup` | `string` | no |  | With the reason `stale`, the name of the rule of the [known popup](../design/screen.md#known-popups) that the owner closed. It is left out when the adapter has a list of apps that lacks the app of the popup. |
 | `screen` | `object` | no |  | With `then`, what the owner read after the write: `nodes`, `package`, `version`, and `rested`, which says whether the screen came to rest within `rest`. |
-| `unread` | `string` | no |  | `too_large` when the `screen` of `then` would make the response line too long. The owner then leaves `screen` out, because the write already ran and an error would hide that. |
+| `unread` | `string` | no |  | Why the `screen` of `then` is left out. `too_large` when it would make the response line too long. The write already ran, and an error would hide that. `outside_grant` when an app is in front that an adapter with [a list of apps](../design/screen.md#the-apps-of-an-adapter) may not use. |
 
 ### `screen.read`
 
-Returns the `nodes` of the screen in document order, the `package` of the window that it read, and `version`.
+Returns the `nodes` of the screen in document order, the `package` of the window that it read, and `version`. While an app is in front that the caller may not use, the op answers the `outcome` `failed`, the `reason` `outside_grant` and `version`, and none of its other fields. See [The apps of an adapter](../design/screen.md#the-apps-of-an-adapter).
 
 - Peers: `screen`, `cli`
 - Claim: none
@@ -620,7 +620,7 @@ The result is a JSON object of these fields:
 
 ### `screen.wait`
 
-Waits until the node that `selector` names is `present` or `absent`, or until the screen is `idle`.
+Waits until the node that `selector` names is `present` or `absent`, or until the screen is `idle`. While an app is in front that the caller may not use, the op answers the `outcome` `failed`, the `reason` `outside_grant` and `version`, and none of its other fields. See [The apps of an adapter](../design/screen.md#the-apps-of-an-adapter).
 
 - Peers: `screen`, `cli`
 - Claim: none
@@ -642,7 +642,7 @@ The result is a JSON object of these fields:
 
 ### `screen.info`
 
-Returns the `width` and `height` of the display in pixels, its `rotation` in quarter turns from the natural orientation, the `package` of the window in front, and `version`.
+Returns the `width` and `height` of the display in pixels, its `rotation` in quarter turns from the natural orientation, the `package` of the window in front, and `version`. While an app is in front that the caller may not use, the op answers the `outcome` `failed`, the `reason` `outside_grant` and `version`, and none of its other fields. See [The apps of an adapter](../design/screen.md#the-apps-of-an-adapter).
 
 - Peers: `screen`, `cli`
 - Claim: none
@@ -662,7 +662,7 @@ The result is a JSON object of these fields:
 
 ### `screen.toast`
 
-Returns the `text` of the last toast since the server started, or null, and `version`.
+Returns the `text` of the last toast since the server started, or null, and `version`. While an app is in front that the caller may not use, the op answers the `outcome` `failed`, the `reason` `outside_grant` and `version`, and none of its other fields. See [The apps of an adapter](../design/screen.md#the-apps-of-an-adapter). The op is refused to an adapter with a list of apps, because the server does not keep which app showed the toast.
 
 - Peers: `screen`, `cli`
 - Claim: none
@@ -690,7 +690,7 @@ Searches the container for the target and scrolls it in `direction`. `found` say
 | `container` | `selector` | yes |  | `selector` | A selector of the node that scrolls. |
 | `target` | `selector` | yes |  | `selector` | A selector of a node under it. |
 | `direction` | `string` | no | one of `vertical`, `horizontal`, "vertical" by default | `plain` | `horizontal` is for a container that scrolls sideways. |
-| `seen` | `integer` | no |  | `plain` | The `version` of the screen that the caller saw last. Only an adapter with `screen` sends it, and only outside a lease. See [A phone op outside a lease](../design/screen.md#a-phone-op-outside-a-lease). |
+| `seen` | `integer` | no |  | `plain` | The `version` of the screen that the caller saw last. Only an adapter with the whole screen or with a list of apps sends it, and only outside a lease. See [A phone op outside a lease](../design/screen.md#a-phone-op-outside-a-lease). |
 | `then` | `string` | no | one of `read` | `plain` | With `read`, the owner waits after the write until the screen comes to rest, and then reads every node, as `screen.read` with `all` does. The result then holds `screen`. See [Phone ops](../design/screen.md#phone-ops). |
 | `rest` | `integer` | no | at least 0 | `plain` | The whole seconds that the owner waits for the screen to come to rest before the read of `then`, from 0 to the timeout of the lease, or outside a lease to the device's `leaseTimeout`. The default is 5, or that limit when it is lower. `rest` without `then` is an error. |
 
@@ -702,10 +702,10 @@ The result is a JSON object of these fields:
 | `reason` | `string` | no |  | With a `failed` outcome, why the op did not run, such as `no_match`, `ambiguous`, `disabled` or `stale`. See [Phone ops](../design/screen.md#phone-ops). |
 | `detail` | `string` | no |  | With a `failed` outcome, a text about it, when there is one. |
 | `nodes` | `array` | no |  | With the reason `ambiguous`, the matches of the selector. With `disabled`, the one node that it matches. |
-| `version` | `integer` | no |  | With the reason `stale`, the count of the writes that ran on the device. |
-| `popup` | `string` | no |  | With the reason `stale`, the name of the rule of the [known popup](../design/screen.md#known-popups) that the owner closed. |
+| `version` | `integer` | no |  | With the reason `stale` or `outside_grant`, or with `unread` `outside_grant`, the count of the writes that ran on the device. |
+| `popup` | `string` | no |  | With the reason `stale`, the name of the rule of the [known popup](../design/screen.md#known-popups) that the owner closed. It is left out when the adapter has a list of apps that lacks the app of the popup. |
 | `screen` | `object` | no |  | With `then`, what the owner read after the write: `nodes`, `package`, `version`, and `rested`, which says whether the screen came to rest within `rest`. |
-| `unread` | `string` | no |  | `too_large` when the `screen` of `then` would make the response line too long. The owner then leaves `screen` out, because the write already ran and an error would hide that. |
+| `unread` | `string` | no |  | Why the `screen` of `then` is left out. `too_large` when it would make the response line too long. The write already ran, and an error would hide that. `outside_grant` when an app is in front that an adapter with [a list of apps](../design/screen.md#the-apps-of-an-adapter) may not use. |
 | `found` | `boolean` | no |  | When the outcome is `done`, whether the target is in view at the end. |
 
 ### `input.tap`
@@ -722,7 +722,7 @@ Taps the centre of the node that `selector` names, or the point `x` and `y`. Wit
 | `x` | `integer` | no |  | `plain` | The x of the point to tap. |
 | `y` | `integer` | no |  | `plain` | The y of the point to tap. |
 | `long` | `boolean` | no | false by default | `plain` | True for a long press. |
-| `seen` | `integer` | no |  | `plain` | The `version` of the screen that the caller saw last. Only an adapter with `screen` sends it, and only outside a lease. See [A phone op outside a lease](../design/screen.md#a-phone-op-outside-a-lease). |
+| `seen` | `integer` | no |  | `plain` | The `version` of the screen that the caller saw last. Only an adapter with the whole screen or with a list of apps sends it, and only outside a lease. See [A phone op outside a lease](../design/screen.md#a-phone-op-outside-a-lease). |
 | `then` | `string` | no | one of `read` | `plain` | With `read`, the owner waits after the write until the screen comes to rest, and then reads every node, as `screen.read` with `all` does. The result then holds `screen`. See [Phone ops](../design/screen.md#phone-ops). |
 | `rest` | `integer` | no | at least 0 | `plain` | The whole seconds that the owner waits for the screen to come to rest before the read of `then`, from 0 to the timeout of the lease, or outside a lease to the device's `leaseTimeout`. The default is 5, or that limit when it is lower. `rest` without `then` is an error. |
 
@@ -734,10 +734,10 @@ The result is a JSON object of these fields:
 | `reason` | `string` | no |  | With a `failed` outcome, why the op did not run, such as `no_match`, `ambiguous`, `disabled` or `stale`. See [Phone ops](../design/screen.md#phone-ops). |
 | `detail` | `string` | no |  | With a `failed` outcome, a text about it, when there is one. |
 | `nodes` | `array` | no |  | With the reason `ambiguous`, the matches of the selector. With `disabled`, the one node that it matches. |
-| `version` | `integer` | no |  | With the reason `stale`, the count of the writes that ran on the device. |
-| `popup` | `string` | no |  | With the reason `stale`, the name of the rule of the [known popup](../design/screen.md#known-popups) that the owner closed. |
+| `version` | `integer` | no |  | With the reason `stale` or `outside_grant`, or with `unread` `outside_grant`, the count of the writes that ran on the device. |
+| `popup` | `string` | no |  | With the reason `stale`, the name of the rule of the [known popup](../design/screen.md#known-popups) that the owner closed. It is left out when the adapter has a list of apps that lacks the app of the popup. |
 | `screen` | `object` | no |  | With `then`, what the owner read after the write: `nodes`, `package`, `version`, and `rested`, which says whether the screen came to rest within `rest`. |
-| `unread` | `string` | no |  | `too_large` when the `screen` of `then` would make the response line too long. The owner then leaves `screen` out, because the write already ran and an error would hide that. |
+| `unread` | `string` | no |  | Why the `screen` of `then` is left out. `too_large` when it would make the response line too long. The write already ran, and an error would hide that. `outside_grant` when an app is in front that an adapter with [a list of apps](../design/screen.md#the-apps-of-an-adapter) may not use. |
 
 ### `input.text`
 
@@ -751,7 +751,7 @@ Replaces the content of the field. It does not use the keyboard, so it takes any
 | --- | --- | --- | --- | --- | --- |
 | `selector` | `selector` | yes |  | `selector` | The field. |
 | `text` | `string` | yes |  | `text` | The new content of the field. |
-| `seen` | `integer` | no |  | `plain` | The `version` of the screen that the caller saw last. Only an adapter with `screen` sends it, and only outside a lease. See [A phone op outside a lease](../design/screen.md#a-phone-op-outside-a-lease). |
+| `seen` | `integer` | no |  | `plain` | The `version` of the screen that the caller saw last. Only an adapter with the whole screen or with a list of apps sends it, and only outside a lease. See [A phone op outside a lease](../design/screen.md#a-phone-op-outside-a-lease). |
 | `then` | `string` | no | one of `read` | `plain` | With `read`, the owner waits after the write until the screen comes to rest, and then reads every node, as `screen.read` with `all` does. The result then holds `screen`. See [Phone ops](../design/screen.md#phone-ops). |
 | `rest` | `integer` | no | at least 0 | `plain` | The whole seconds that the owner waits for the screen to come to rest before the read of `then`, from 0 to the timeout of the lease, or outside a lease to the device's `leaseTimeout`. The default is 5, or that limit when it is lower. `rest` without `then` is an error. |
 
@@ -763,10 +763,10 @@ The result is a JSON object of these fields:
 | `reason` | `string` | no |  | With a `failed` outcome, why the op did not run, such as `no_match`, `ambiguous`, `disabled` or `stale`. See [Phone ops](../design/screen.md#phone-ops). |
 | `detail` | `string` | no |  | With a `failed` outcome, a text about it, when there is one. |
 | `nodes` | `array` | no |  | With the reason `ambiguous`, the matches of the selector. With `disabled`, the one node that it matches. |
-| `version` | `integer` | no |  | With the reason `stale`, the count of the writes that ran on the device. |
-| `popup` | `string` | no |  | With the reason `stale`, the name of the rule of the [known popup](../design/screen.md#known-popups) that the owner closed. |
+| `version` | `integer` | no |  | With the reason `stale` or `outside_grant`, or with `unread` `outside_grant`, the count of the writes that ran on the device. |
+| `popup` | `string` | no |  | With the reason `stale`, the name of the rule of the [known popup](../design/screen.md#known-popups) that the owner closed. It is left out when the adapter has a list of apps that lacks the app of the popup. |
 | `screen` | `object` | no |  | With `then`, what the owner read after the write: `nodes`, `package`, `version`, and `rested`, which says whether the screen came to rest within `rest`. |
-| `unread` | `string` | no |  | `too_large` when the `screen` of `then` would make the response line too long. The owner then leaves `screen` out, because the write already ran and an error would hide that. |
+| `unread` | `string` | no |  | Why the `screen` of `then` is left out. `too_large` when it would make the response line too long. The write already ran, and an error would hide that. `outside_grant` when an app is in front that an adapter with [a list of apps](../design/screen.md#the-apps-of-an-adapter) may not use. |
 
 ### `input.key`
 
@@ -779,7 +779,7 @@ Presses the key `back`, `home`, or `enter`.
 | Argument | Kind | Required | Limits | Audit | Description |
 | --- | --- | --- | --- | --- | --- |
 | `key` | `string` | yes | one of `back`, `home`, `enter` | `plain` | The key to press. |
-| `seen` | `integer` | no |  | `plain` | The `version` of the screen that the caller saw last. Only an adapter with `screen` sends it, and only outside a lease. See [A phone op outside a lease](../design/screen.md#a-phone-op-outside-a-lease). |
+| `seen` | `integer` | no |  | `plain` | The `version` of the screen that the caller saw last. Only an adapter with the whole screen or with a list of apps sends it, and only outside a lease. See [A phone op outside a lease](../design/screen.md#a-phone-op-outside-a-lease). |
 | `then` | `string` | no | one of `read` | `plain` | With `read`, the owner waits after the write until the screen comes to rest, and then reads every node, as `screen.read` with `all` does. The result then holds `screen`. See [Phone ops](../design/screen.md#phone-ops). |
 | `rest` | `integer` | no | at least 0 | `plain` | The whole seconds that the owner waits for the screen to come to rest before the read of `then`, from 0 to the timeout of the lease, or outside a lease to the device's `leaseTimeout`. The default is 5, or that limit when it is lower. `rest` without `then` is an error. |
 
@@ -791,10 +791,10 @@ The result is a JSON object of these fields:
 | `reason` | `string` | no |  | With a `failed` outcome, why the op did not run, such as `no_match`, `ambiguous`, `disabled` or `stale`. See [Phone ops](../design/screen.md#phone-ops). |
 | `detail` | `string` | no |  | With a `failed` outcome, a text about it, when there is one. |
 | `nodes` | `array` | no |  | With the reason `ambiguous`, the matches of the selector. With `disabled`, the one node that it matches. |
-| `version` | `integer` | no |  | With the reason `stale`, the count of the writes that ran on the device. |
-| `popup` | `string` | no |  | With the reason `stale`, the name of the rule of the [known popup](../design/screen.md#known-popups) that the owner closed. |
+| `version` | `integer` | no |  | With the reason `stale` or `outside_grant`, or with `unread` `outside_grant`, the count of the writes that ran on the device. |
+| `popup` | `string` | no |  | With the reason `stale`, the name of the rule of the [known popup](../design/screen.md#known-popups) that the owner closed. It is left out when the adapter has a list of apps that lacks the app of the popup. |
 | `screen` | `object` | no |  | With `then`, what the owner read after the write: `nodes`, `package`, `version`, and `rested`, which says whether the screen came to rest within `rest`. |
-| `unread` | `string` | no |  | `too_large` when the `screen` of `then` would make the response line too long. The owner then leaves `screen` out, because the write already ran and an error would hide that. |
+| `unread` | `string` | no |  | Why the `screen` of `then` is left out. `too_large` when it would make the response line too long. The write already ran, and an error would hide that. `outside_grant` when an app is in front that an adapter with [a list of apps](../design/screen.md#the-apps-of-an-adapter) may not use. |
 
 ### `input.swipe`
 
@@ -811,7 +811,7 @@ Swipes from one point to another, or across the node that `selector` names in a 
 | `from` | `point` | no |  | `plain` | The point `{"x", "y"}` where the swipe starts. |
 | `to` | `point` | no |  | `plain` | The point `{"x", "y"}` where the swipe ends. |
 | `ms` | `integer` | no | from 0 to 10000 | `plain` | The duration of a swipe from `from` to `to`, in milliseconds. |
-| `seen` | `integer` | no |  | `plain` | The `version` of the screen that the caller saw last. Only an adapter with `screen` sends it, and only outside a lease. See [A phone op outside a lease](../design/screen.md#a-phone-op-outside-a-lease). |
+| `seen` | `integer` | no |  | `plain` | The `version` of the screen that the caller saw last. Only an adapter with the whole screen or with a list of apps sends it, and only outside a lease. See [A phone op outside a lease](../design/screen.md#a-phone-op-outside-a-lease). |
 | `then` | `string` | no | one of `read` | `plain` | With `read`, the owner waits after the write until the screen comes to rest, and then reads every node, as `screen.read` with `all` does. The result then holds `screen`. See [Phone ops](../design/screen.md#phone-ops). |
 | `rest` | `integer` | no | at least 0 | `plain` | The whole seconds that the owner waits for the screen to come to rest before the read of `then`, from 0 to the timeout of the lease, or outside a lease to the device's `leaseTimeout`. The default is 5, or that limit when it is lower. `rest` without `then` is an error. |
 
@@ -823,10 +823,10 @@ The result is a JSON object of these fields:
 | `reason` | `string` | no |  | With a `failed` outcome, why the op did not run, such as `no_match`, `ambiguous`, `disabled` or `stale`. See [Phone ops](../design/screen.md#phone-ops). |
 | `detail` | `string` | no |  | With a `failed` outcome, a text about it, when there is one. |
 | `nodes` | `array` | no |  | With the reason `ambiguous`, the matches of the selector. With `disabled`, the one node that it matches. |
-| `version` | `integer` | no |  | With the reason `stale`, the count of the writes that ran on the device. |
-| `popup` | `string` | no |  | With the reason `stale`, the name of the rule of the [known popup](../design/screen.md#known-popups) that the owner closed. |
+| `version` | `integer` | no |  | With the reason `stale` or `outside_grant`, or with `unread` `outside_grant`, the count of the writes that ran on the device. |
+| `popup` | `string` | no |  | With the reason `stale`, the name of the rule of the [known popup](../design/screen.md#known-popups) that the owner closed. It is left out when the adapter has a list of apps that lacks the app of the popup. |
 | `screen` | `object` | no |  | With `then`, what the owner read after the write: `nodes`, `package`, `version`, and `rested`, which says whether the screen came to rest within `rest`. |
-| `unread` | `string` | no |  | `too_large` when the `screen` of `then` would make the response line too long. The owner then leaves `screen` out, because the write already ran and an error would hide that. |
+| `unread` | `string` | no |  | Why the `screen` of `then` is left out. `too_large` when it would make the response line too long. The write already ran, and an error would hide that. `outside_grant` when an app is in front that an adapter with [a list of apps](../design/screen.md#the-apps-of-an-adapter) may not use. |
 
 ### `device.observe`
 

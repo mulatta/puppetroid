@@ -126,7 +126,9 @@ reason. `checkable` and `parent` in a node keep it too, and so does `reason`
 beside the `error` of a refusal. `grant` on `lease.open`, `app` in its
 result, and the reason `outside_grant` keep it too. Only an adapter with
 `grants` in the host's config sends or reads them, and the owner refused each
-op on the screen to such an adapter before. `why` of an `ended` event may be
+op on the screen to such an adapter before. `version` beside that reason keeps
+it as well, and so does the value `outside_grant` of `unread`, which only an
+adapter with `apps` meets. `why` of an `ended` event may be
 `audio_link` or `unattended` only on a device that declares an audio link, so
 these values keep it as well. `held` on `call.end` keeps it too: an owner from
 before reads over it, and then ends the call in any state.
@@ -158,7 +160,7 @@ adapter library, which the owner uses too, with this list.
 | `notifications` | an adapter whose `requires` names an app with `notifications` |
 | `sms` | an adapter whose `requires` sets `sms` |
 | `calls` | an adapter whose `requires` sets `calls` |
-| `screen` | an adapter whose `requires` sets `screen`, or one with `grants` |
+| `screen` | an adapter whose `requires` sets `screen`, or one with `grants` or a list of `apps` |
 | `cli` | a connection from root, the owner's user, or an operator, which says no `hello` |
 
 An adapter with `notifications`, `sms`, `calls` or `screen` is an `adapter`
@@ -174,7 +176,12 @@ argument to such an adapter. `tests/test_grants.py` walks this file. It fails
 when an op with the peer `screen`, other than `lease.open` and `lease.close`,
 has no entry there, or when the test's own tables of allowed and refused
 requests leave out an op or an argument. The rows below that name an adapter
-with `screen` and no lease, or with `seen`, hold for the whole screen only.
+with `screen` and no lease, or with `seen`, do not hold for grants.
+
+For an adapter with `apps`, `screen` opens the ops as far as
+[its list of apps](../docs/design/screen.md#the-apps-of-an-adapter) goes. `LISTED`
+in the same file lists the arguments that the list allows, and
+`tests/test_screen_apps.py` walks this file in the same way.
 
 `claim` marks an op that acts on a channel, and names the kind of claim it
 needs: `notifications`, `sms` or `calls`. An op without `claim` needs none.

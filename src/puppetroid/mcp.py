@@ -13,7 +13,7 @@ from typing import Any
 from . import phone
 from .adapter import SOCKET, Connection, Refused, connect, mcp
 from .adapter.request import MAX_REF
-from .adapter.screen import WAIT, Device, Element, Failed, Selector, Unsupported
+from .adapter.screen import WAIT, Device, Element, Failed, Selector, Unsupported, ask
 from .adapter.screen import selector as step
 from .adapter.screen import write as _write
 from .adapter.selector import parse_selector
@@ -22,6 +22,7 @@ NAME = 80
 BUDGET = 3000
 REFS = 4096
 SCREENS = 64
+READS = frozenset({"screen.read", "screen.wait", "screen.info"})
 LETTERS = "bcdfghjkmnpqrstvwxz"
 INSTRUCTIONS = (
     "Drive one Android phone. Read the screen with nodes first. An answer that"
@@ -33,7 +34,9 @@ INSTRUCTIONS = (
     " you named when they are few, or the whole screen. When the answer to a"
     " write never came, repeat it with the same screen: two writes never run"
     " on one screen. Name the node of a write by its ref, the number in"
-    " brackets on a screen you read, or by a selector."
+    " brackets on a screen you read, or by a selector. The host may let you use"
+    " some apps only. While another app is in front, an answer names a screen"
+    " and shows nothing of the app: press home or start an app that you may use."
 )
 NO_SCREEN = (
     "Nothing was done: the argument screen is missing, mistyped or too old. It"
@@ -58,6 +61,12 @@ NO_REF = (
     "No screen you read lately has a ref {}. Read the screen with nodes, and"
     " name a node by a ref that it shows."
 )
+HIDDEN = (
+    "an app is in front that you may not use, so nothing of it is shown. Go on"
+    " from this screen with press and home, or with app_start and an app that you"
+    " may use."
+)
+HIDDEN_AFTER = "Screen {} after {}: {}"
 SHOWN = "Screen {} after {}, {}:"
 SAME = "Screen {} after {}, {}, shows the same lines as screen {}."
 CHANGED = (
@@ -170,14 +179,12 @@ class Screens:
         self.lock = threading.Lock()
         self.shown: OrderedDict[str, Screen] = OrderedDict()
 
-    def add(self, read: Message, within: Selector | None) -> str:
-        lines = _lines(read["nodes"])
-        whole = lines if within is None and _fits(lines) else None
+    def add(self, version: int, package: str, whole: list[str] | None) -> str:
         with self.lock:
             name = _letters()
             while name in self.shown:
                 name = _letters()
-            self.shown[name] = Screen(name, read["version"], read["package"], whole)
+            self.shown[name] = Screen(name, version, package, whole)
             while len(self.shown) > SCREENS:
                 self.shown.popitem(last=False)
         return name
@@ -213,7 +220,9 @@ class Caller:
         if given is not None:
             args |= {"seen": given.version, "then": "read"}
         result = self.link.call(op, self.record, **args)
-        if op == "screen.read":
+        if _hidden(result):
+            result["name"] = self.agent.screens.add(result["version"], "", None)
+        elif op == "screen.read":
             self._show(result, args.get("within"))
         if "screen" in result:
             screen = result["screen"]
@@ -230,7 +239,9 @@ class Caller:
 
     def _show(self, read: Message, within: Selector | None) -> None:
         read["nodes"] = self.agent.refs.number(read, within)
-        read["name"] = self.agent.screens.add(read, within)
+        lines = _lines(read["nodes"])
+        whole = lines if within is None and _fits(lines) else None
+        read["name"] = self.agent.screens.add(read["version"], read["package"], whole)
 
     def node(self, arguments: Message, own: frozenset[str]) -> Selector:
         if "ref" not in arguments:
@@ -241,6 +252,12 @@ class Caller:
         if not isinstance(ref, int) or isinstance(ref, bool):
             raise Invalid("ref is not a whole number")
         return self.agent.refs.selector(ref)
+
+
+def _hidden(result: Message) -> bool:
+    if "screen" in result or "version" not in result:
+        return False
+    return "outside_grant" in (result.get("unread"), result.get("reason"))
 
 
 def _name(node: Message) -> str:
@@ -488,6 +505,8 @@ def selector(arguments: Message, own: frozenset[str]) -> Selector:
 
 def after(result: Message, event: str = "it") -> str:
     screen = result.get("screen")
+    if _hidden(result):
+        return HIDDEN_AFTER.format(result["name"], event, HIDDEN)
     if screen is None:
         unread = TOO_LARGE if result.get("unread") == "too_large" else UNREAD_AFTER
         return unread.format(event)
@@ -512,7 +531,7 @@ def nodes(call: Call, arguments: Message) -> str:
     if within is not None and not isinstance(within, dict):
         raise Invalid("within is not a selector")
     under = {} if within is None else {"within": selector(within, frozenset())}
-    read = call("screen.read", all=True, **under)
+    read = ask(call, "screen.read", lambda result: result, all=True, **under)
     return f"Screen {read['name']}:\n{show(read['nodes'])}"
 
 
@@ -576,7 +595,7 @@ def swipe(call: Caller, arguments: Message) -> str:
 
 
 def info(call: Call, arguments: Message) -> str:
-    window = call("screen.info")
+    window = ask(call, "screen.info", lambda result: result)
     return (
         f"{window['width']}x{window['height']}, rotation {window['rotation']},"
         f" {window['package']} in front"
@@ -824,6 +843,8 @@ def _failure(e: Failed) -> str:
             return STALE
         closed = CLOSED.format(json.dumps(popup, ensure_ascii=False))
         return f"{closed}\n{after(e.result, 'the popup closed')}"
+    if e.reason == "outside_grant" and e.op in READS:
+        return f"Screen {e.result['name']}: {HIDDEN}"
     if e.reason == "unknown":
         return UNKNOWN
     said = str(e)

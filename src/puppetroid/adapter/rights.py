@@ -44,7 +44,7 @@ def _resource_ids(value: Any, where: str, app: str) -> frozenset[str]:
     return frozenset(resource_id(app, name) for name in value)
 
 
-def _package(value: Any, where: str) -> str:
+def package(value: Any, where: str) -> str:
     if not PACKAGE.fullmatch(string(value, where)):
         raise ConfigError(f"{where}: {value!r} is not a package name")
     return value
@@ -52,7 +52,7 @@ def _package(value: Any, where: str) -> str:
 
 def grant(value: Any, where: str) -> Grant:
     given = fields(value, where, {"app", "tap", "text"})
-    app = _package(given.get("app"), f"{where}.app")
+    app = package(given.get("app"), f"{where}.app")
     return Grant(
         app,
         _resource_ids(given.get("tap", []), f"{where}.tap", app),
@@ -69,7 +69,7 @@ def read_rights(adapter: str, path: Path) -> Adapter:
     given = fields(file, where, {"app", "claims", "macro"})
     app = given.get("app")
     if app is not None:
-        _package(app, f"{where}: app")
+        package(app, f"{where}: app")
     channels = _channels(given.get("claims", []), f"{where}: claims")
     macros = table(given.get("macro", {}), f"{where}: macro")
     needs = [f"macro.{name}" for name in sorted(macros)]

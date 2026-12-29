@@ -101,20 +101,37 @@ let
       inherit sendsPerMinute;
     }).systemd.services.puppetroid-invented.serviceConfig.ExecStart;
 
-  mcp =
+  screened =
     settings:
     machine {
-      adapters.agent = {
-        device = "phone1";
-        screenMcp = lib.mkMerge [
-          {
+      adapters.agent = lib.mkMerge [
+        {
+          device = "phone1";
+          screenMcp = {
             enable = true;
             clients.first.tokenHash = hash "0";
-          }
-          settings
-        ];
-      };
+          };
+        }
+        settings
+      ];
     };
+
+  mcp =
+    settings:
+    screened {
+      screenMcp = lib.mkMerge [
+        { apps = "all"; }
+        settings
+      ];
+    };
+
+  shopper = screened {
+    screenMcp.apps = [
+      "com.example.shop"
+      "com.example.messenger"
+      "com.example.shop"
+    ];
+  };
 
   driven = mcp {
     listen = "10.0.0.1:7442";
@@ -995,6 +1012,61 @@ assert expect "an MCP adapter's user and its screen"
     adapters = true;
     screen = true;
   };
+assert expect "an MCP adapter's list of apps, which the phone has to have installed"
+  {
+    inherit ((json shopper).adapters.agent) apps;
+    inherit ((json shopper).adapters.agent.requires) screen;
+    installed = lib.mapAttrs (_: app: app.state) (json shopper).adapters.agent.requires.apps;
+    onDevice = (json shopper).devices.phone1.apps."com.example.shop".state;
+    whole = (json driven).adapters.agent ? apps;
+    failed = failed shopper;
+  }
+  {
+    apps = [
+      "com.example.messenger"
+      "com.example.shop"
+    ];
+    screen = false;
+    installed = {
+      "com.example.messenger" = "installed";
+      "com.example.shop" = "installed";
+    };
+    onDevice = "installed";
+    whole = false;
+    failed = [ ];
+  };
+assert expect "an MCP adapter without its apps, with none, or with a second right"
+  (map failed [
+    (screened { })
+    (screened { screenMcp.apps = [ ]; })
+    (screened {
+      screenMcp.apps = [ "com.example.shop" ];
+      requires.screen = true;
+    })
+    (screened {
+      screenMcp.apps = [ "com.example.shop" ];
+      grants.fetch.app = "com.example.shop";
+    })
+  ])
+  [
+    [
+      "puppetroid.adapters.agent.screenMcp.apps is not set. List the packages that the agent may use, such as [ \"com.example.shop\" ], or write \"all\" to give it every app of the phone, the settings and each messenger included."
+    ]
+    [
+      "puppetroid.adapters.agent.screenMcp.apps is empty, so the agent could open nothing. List the packages that it may use, or write \"all\"."
+    ]
+    [
+      "puppetroid.adapters.agent.screenMcp.apps: requires.screen gives the whole screen, so the list would limit nothing. Remove one of the two."
+    ]
+    [
+      "puppetroid.adapters.agent.grants: an adapter has a list of apps or grants, not both. Remove screenMcp.apps or the grants fetch."
+    ]
+  ];
+assert expect "an MCP adapter with a list that names no package" (map fails [
+  (screened { screenMcp.apps = "com.example.shop"; })
+  (screened { screenMcp.apps = [ "com..example" ]; })
+  (screened { screenMcp.apps = [ "com.example.*" ]; })
+]) (lib.replicate 3 true);
 assert expect "an MCP adapter's unit"
   {
     inherit (driver) requires;
@@ -1029,6 +1101,7 @@ assert expect "an MCP adapter with an empty, a bad, or a shared client, or besid
         package = invented;
         screenMcp = {
           enable = true;
+          apps = "all";
           clients.first.tokenHash = hash "0";
         };
         chat = {
@@ -1697,6 +1770,7 @@ assert expect "grants beside the whole screen"
     (stated macros {
       screenMcp = {
         enable = true;
+        apps = "all";
         clients.first.tokenHash = hash "0";
       };
     })

@@ -11,8 +11,10 @@ the write turn, so that no other party moves the screen under it. [The
 uiautomator server](#the-uiautomator-server) says when its server runs. The
 CLI needs a lease. An adapter whose `requires` sets `screen` either opens a
 lease or takes the turn for one op, see [A phone op outside a
-lease](#a-phone-op-outside-a-lease). An adapter with grants needs a lease, and
-its grant limits each op, see [The screen of a macro](#the-screen-of-a-macro).
+lease](#a-phone-op-outside-a-lease). So does an adapter with a list of apps, and
+the list limits each op, see [The apps of an adapter](#the-apps-of-an-adapter).
+An adapter with grants needs a lease, and its grant limits each op, see
+[The screen of a macro](#the-screen-of-a-macro).
 The owner turns each op into calls to that server, except `app.start`, which
 goes over adb. An adapter never sees those calls, so the server can change
 without a new protocol version.
@@ -62,7 +64,9 @@ for a [known popup](#known-popups), which reads the screen after the popup
 closed. When the wait or the read after the write gets no answer, the op still
 answers its outcome, without `screen`, and the next op starts the server anew,
 as after `unknown`. A `screen` too large for the response is left out with
-`unread` `too_large`, see above. `rest` without `then` is an error.
+`unread` `too_large`, see above. The `screen` of an app that the adapter may not
+use is left out with `unread` `outside_grant`, see [The apps of an
+adapter](#the-apps-of-an-adapter). `rest` without `then` is an error.
 
 The wait ends with a quiet second, so five seconds fit a screen that draws for
 about four. A web view on a real phone showed all but two of its nodes 4.4
@@ -148,7 +152,7 @@ A write has one of three outcomes, the same three as a reply:
 | `stale` | A write with `seen` met a device on which another write ran since that version, that was unplugged since then, or on which the owner just closed a [known popup](#known-popups). `version` is the current one, and `popup` names the popup the owner closed. With `popup` and `then` `read`, `screen` holds the screen after the popup closed, at that `version` |
 | `no_launcher` | Android found no launcher activity in the package of `app.start`, or the phone lacks the package |
 | `no_handler` | Android found no activity that opens the `url` of `app.start`, in its `package` when it is given |
-| `outside_grant` | In a lease with a grant, another app than the grant's is in front, and the op needs that app there. Nothing was pressed, swiped, or scrolled. `screen.info` and `screen.toast` answer it too, with the outcome `failed` |
+| `outside_grant` | An app is in front that the adapter's [list of apps](#the-apps-of-an-adapter) lacks, or, in a lease with a grant, another app than the grant's, and the op needs its app there. Nothing was pressed, typed, swiped, or scrolled. `version` is the current one. The reads answer it too, with the outcome `failed` |
 | `rejected` | The phone did not take the touch, the key, or the text. A field that cannot be edited rejects a text |
 | `error` | The server answered with an error, or `am start` did not report that the activity started. `detail` has its text |
 
@@ -291,8 +295,8 @@ comes, the owner compares `seen` with the count, and again after it started
 a server for the op. When they differ, it runs
 nothing and answers `failed` with the reason `stale` and the current
 `version`. Otherwise it runs the op, which moves the count, so the caller's
-next write needs a new read. Only an adapter with `screen` may send `seen`,
-and only outside a lease; the CLI gets
+next write needs a new read. Only an adapter with the whole screen or with a
+list of apps may send `seen`, and only outside a lease; the CLI gets
 `seen is for an adapter with the screen`, and a write with `seen` inside a
 lease gets `an op inside a lease takes no seen`. A write with neither a lease
 nor `seen` gets `this op needs lease.open first`, as before. The record of
@@ -393,8 +397,8 @@ An adapter with [`grants`](adapters.md#adapter-options) drives the screen in mac
 each lease that it opens belongs to one. `lease.open` names the macro in
 `grant`, and the lease keeps that grant until it ends. The owner refuses a
 lease without `grant` to such an adapter, and a `grant` to the CLI and to an
-adapter with the whole screen. An adapter with grants runs no phone op outside
-a lease and sends no `seen`.
+adapter with the whole screen or with a list of apps. An adapter with grants runs
+no phone op outside a lease and sends no `seen`.
 
 | Op | What the grant allows |
 | --- | --- |
@@ -488,6 +492,97 @@ When the reload took the adapter's last grant and gave it no `screen`, the
 owner refuses `lease.close` too, and the lease ends when its connection closes
 or at its timeout. When it gave the adapter `screen`, the open lease goes on,
 limited to the app of its old grant.
+
+## The apps of an adapter
+
+An adapter with a list of `apps` in the owner's config reads and drives those
+apps and no other. It may run each phone op outside a lease with `seen`, as an
+adapter with the whole screen does, and it may open a lease, which names no
+grant. The status bar's shade, the settings, the launcher, a permission dialog and
+the dialog in which Android asks for an app to open a link are apps too. The
+adapter may use them only when the list names their package.
+
+| Op | What the list allows |
+| --- | --- |
+| `app.start` | A listed `package`, whatever is in front. A `url` only beside such a `package` |
+| `input.key` | `home` always. `back` and `enter` while a listed app is in front |
+| `input.tap`, `input.text`, `input.swipe`, `screen.scroll` | By selector only, while a listed app is in front |
+| `screen.read`, `screen.wait`, `screen.info` | While a listed app is in front. A read shows the nodes of listed apps |
+| `screen.toast` | Never. See below |
+| `lease.open`, `lease.close`, `files.put` | Always |
+| `share.send` | A listed `package`, when the adapter also holds the claim of that app. See [Who may share](share.md#who-may-share) |
+
+The two places that hold a macro to its grant hold such an adapter to its list,
+see [The screen of a macro](#the-screen-of-a-macro).
+
+**The gate** has a second table, `LISTED`, with a rule for each argument of each
+op. What it does not list is refused with
+`adapter '<name>' may use only <the listed packages>, and this <op> asks for more`.
+A selector may name a `package` when it is listed.
+
+**`Confined`** asks for the package of the window in front before each call of
+the op, so the last such question comes right before the touch or the key. A
+read asks nothing: the dump shows by its first node which app was in front when
+the owner read it. A selector step without a `package` gets the app in front, on
+the server and in the owner's own search. Nodes of another listed app inside the
+window in front are in a read, and a selector reaches one when it names that
+`package`.
+
+While an app is in front that the list lacks, the op ends with `outside_grant` and
+the current `version`, and with nothing else. The adapter sends that `version` as
+`seen` to press `home` or to start a listed app. A write that led to such an app
+is `done`: the phone took it. With `then` `read` its result has `unread`
+`outside_grant` and `version` in place of `screen`. Neither says which app it is.
+
+The owner reads the list again at each question, so a reload that changes it counts
+at the next request, in an open lease and with a warm server too. An op that
+waited for the turn meanwhile goes by the new list. An op that the owner
+took before the reload replaced `"all"` by a list still runs with the whole screen.
+
+The owner taps the [known popups](#known-popups) of the device before a write of
+such an adapter as before any other. The adapter learns the rule's name only when
+the popup's app is listed. Otherwise the `stale` holds the `version` alone.
+A server error on the way to a popup tells no adapter more than that it failed.
+
+A toast has no app. It is no part of the window in front, any app can show one over a
+listed app, and the server keeps the text of the last toast and not its app. The
+owner cannot tell whose text it is, so it refuses `screen.toast` to an adapter with
+a list. No tool of the MCP adapter reads a toast.
+
+The list does not stop these:
+
+- **An app that a listed app opens.** It comes to the front, although the adapter
+  can neither read nor touch it. A tap on a link or on a button to share can bring
+  any app there, and the app may act on what it was given.
+- **What a listed app does.** The adapter reaches every screen of it. A browser
+  on the list reaches every web page, also the web page of an app that the list lacks.
+- **A listed app that shows what another app sent it**, such as a widget, a
+  preview of a file, or a web view. Its nodes carry the package of the listed app
+  when that app draws them.
+- **The moment between the question and the act.** They are two calls. An app that
+  comes to the front between them gets the touch or the key. On the emulator
+  of the `lease` check the question took 9 ms. `scrollTo` runs for up to 60
+  swipes after one question. It looks for the container before each swipe, with
+  the package that the question found.
+- **What covers a node.** A tap goes to a point. A keyboard or a floating window
+  of another app over that point takes the touch.
+- **Time.** An answer tells when an app that is not listed is in front, and a wait
+  until `idle` hears the changes of every window.
+
+`spec/screen_apps.qnt` models an op that looks for a node, touches it and reads the
+screen, while the app in front changes at any moment and a reload changes the list.
+What the op touches and shows belongs to the app that was in front, and on the list,
+at the owner's last question. TLC checks it in 4284 distinct states with three apps.
+`spec/screen_apps_test.qnt` shows the traces that break it when the owner:
+
+- decides from the request alone,
+- asks once at the start of the op,
+- reads after a write without a question, or
+- keeps the list of the time of the request.
+
+The model takes the question and the act as one step. A last trace shows what the
+moment between them leaves open: the touch lands in an app that came in it, and the
+read after it still shows nothing.
 
 ## The uiautomator server
 

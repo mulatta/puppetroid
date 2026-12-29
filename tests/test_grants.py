@@ -548,7 +548,9 @@ class Front(Granted):
             self.show(screen, OTHER)
             for op, args in self.ACTS:
                 with self.subTest(op=op):
-                    self.assertEqual(await adapter.call(op, **args), OUTSIDE)
+                    result = await adapter.call(op, **args)
+                    self.assertIsInstance(result.pop("version"), int)
+                    self.assertEqual(result, OUTSIDE)
                     self.assertEqual(
                         self.recorded.records("op")[-1]["result"],
                         "failed: outside_grant",

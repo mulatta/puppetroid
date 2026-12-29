@@ -27,7 +27,7 @@ Start with [the overview](design/overview.md) and
 | [Reconcile](design/reconcile.md) | What a run reads from the phone, how it applies the difference, and what it records |
 | [The owner](design/owner.md) | The process that owns the phones, its socket, and who may call which op |
 | [The write turn](design/write-turn.md) | How one party at a time writes a phone |
-| [The screen](design/screen.md) | The phone ops, the grants of a macro, and the uiautomator server |
+| [The screen](design/screen.md) | The phone ops, the grants of a macro, the apps of an adapter, and the uiautomator server |
 | [Media and SMS](design/messages.md) | The files of a notification's message, and the SMS ops |
 | [Files and shares](design/share.md) | How an adapter hands a file to an app, and what it has to wait for |
 | [Calls](design/calls.md) | The call ops, the audio of a call, and the dialer role |

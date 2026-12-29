@@ -8,6 +8,7 @@ from unittest import mock
 
 from fakescreen import DUMP, INFO, PACKAGE, SHOP
 from test_mcp import LINES, UNCHECKED, WRITES, Served, envelope
+from test_seen import DECLARED
 
 from puppetroid import socket as socket_module
 
@@ -149,6 +150,18 @@ class Answers(Served):
 
         self.phone.answers["waitForWindowUpdate"] = True
         await self.answer("wait_idle", timeout=1)
+        self.phone.answers["waitForWindowUpdate"] = False
+        await self.answer("nodes")
+
+        limited = json.loads(json.dumps(DECLARED))
+        limited["adapters"]["agent"] = {
+            "device": "phone",
+            "user": "agent",
+            "apps": ["org.example.shop"],
+        }
+        self.config.write_text(json.dumps(limited))
+        self.assertTrue(self.owner.load(), self.owner.config_error)
+        await self.answer("press", key="home")
 
         self.assertEqual(self.reached.keys(), PARTS.keys())
         for name, part in PARTS.items():
