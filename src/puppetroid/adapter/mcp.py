@@ -175,6 +175,19 @@ def _error(id: object, code: int, message: str) -> Message:
     return {"jsonrpc": "2.0", "id": id, "error": {"code": code, "message": message}}
 
 
+def body_length(headers: Headers) -> int | None:
+    lengths = headers.get_all("Content-Length") or ["0"]
+    length = lengths[0]
+    if (
+        "Transfer-Encoding" in headers
+        or len(lengths) > 1
+        or not length.isascii()
+        or not length.isdigit()
+    ):
+        return None
+    return int(length)
+
+
 class Server(ThreadingHTTPServer):
     daemon_threads = True
 
@@ -201,20 +214,19 @@ class Handler(BaseHTTPRequestHandler):
         pass
 
     def do_GET(self) -> None:
+        self.close_connection = self.close_connection or body_length(self.headers) != 0
         self._send(HTTPStatus.METHOD_NOT_ALLOWED, None, Allow="POST")
 
-    def do_DELETE(self) -> None:
-        self._send(HTTPStatus.METHOD_NOT_ALLOWED, None, Allow="POST")
+    do_DELETE = do_GET
 
     def do_POST(self) -> None:
         server = self.server
         assert isinstance(server, Server)
-        length = self.headers.get("Content-Length") or "0"
-        if not length.isascii() or not length.isdigit():
+        length = body_length(self.headers)
+        if length is None:
             self.close_connection = True
             self._send(HTTPStatus.BAD_REQUEST, None)
             return
-        length = int(length)
         if length > MAX_REQUEST:
             self.close_connection = True
             self._send(HTTPStatus.REQUEST_ENTITY_TOO_LARGE, None)

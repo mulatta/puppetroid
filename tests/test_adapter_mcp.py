@@ -1,5 +1,6 @@
 import hashlib
 import json
+import socket
 import threading
 import unittest
 import urllib.error
@@ -78,6 +79,40 @@ class Invented(unittest.TestCase):
             ),
         )
         self.assertEqual(self.greeted, [Call("alice", 7, {"name": "Bob"})])
+
+    def test_a_body_whose_end_is_unclear_is_not_read_as_a_request(self):
+        call = json.dumps(
+            {
+                "jsonrpc": "2.0",
+                "id": 7,
+                "method": "tools/call",
+                "params": {"name": "greet", "arguments": {"name": "Bob"}},
+            }
+        )
+        inner = (
+            f"POST /mcp HTTP/1.1\r\nAuthorization: Bearer {TOKEN}\r\n"
+            f"Content-Length: {len(call)}\r\n\r\n{call}"
+        )
+        for method, header in (
+            ("POST", "Transfer-Encoding: chunked"),
+            ("POST", "Transfer-Encoding: chunked\r\nContent-Length: 0"),
+            ("POST", f"Content-Length: 0\r\nContent-Length: {len(inner)}"),
+            ("GET", f"Content-Length: {len(inner)}"),
+            ("DELETE", f"Content-Length: {len(inner)}"),
+        ):
+            with (
+                self.subTest(method=method, header=header),
+                socket.create_connection(
+                    ("127.0.0.1", self.server.server_address[1]), timeout=10
+                ) as client,
+            ):
+                client.sendall(
+                    f"{method} /mcp HTTP/1.1\r\n{header}\r\n\r\n{inner}".encode()
+                )
+                said = b"".join(iter(lambda: client.recv(65536), b""))
+                self.assertEqual(said.count(b"HTTP/1.1 "), 1)
+                self.assertTrue(said.startswith(b"HTTP/1.1 40"))
+        self.assertEqual(self.greeted, [])
 
     def test_an_unknown_token_runs_nothing(self):
         refused = self.post(

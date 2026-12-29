@@ -764,6 +764,10 @@ chat that does not exist. Errors are a status and `{"error": …}`:
 `store_replaced` (412), `too_large` (413), `no_files` and `unsupported_type` (415),
 and `unavailable` (503).
 
+A body ends where its one `Content-Length` says. A request with a
+`Transfer-Encoding` or a second `Content-Length` gets `invalid_request`, and the
+connection closes, so that no part of its body is read as the next request.
+
 ## MCP
 
 `POST /mcp` serves the same chats to an agent as MCP tools. It takes the tokens

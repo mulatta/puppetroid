@@ -894,6 +894,36 @@ class SentFiles(ApiCase):
             self.assertEqual((response.status, response.will_close), (status, False))
             response.read()
 
+    def test_body_whose_end_is_unclear_is_not_read_as_a_request(self):
+        text = json.dumps({"chat_id": "2002", "text": "invented", "client_key": "key"})
+        inner = (
+            f"POST /v1/outbox HTTP/1.1\r\nHost: invented\r\n"
+            f"Authorization: Bearer {TOKEN}\r\n"
+            f"Content-Length: {len(text)}\r\n\r\n{text}"
+        )
+        self.notify()
+        for path in (self.path(), "/v1/outbox"):
+            for unclear in (
+                "Transfer-Encoding: chunked",
+                "Transfer-Encoding: chunked\r\nContent-Length: 0",
+                f"Content-Length: 0\r\nContent-Length: {len(inner)}",
+            ):
+                with (
+                    self.subTest(path=path, unclear=unclear),
+                    socket.create_connection(
+                        self.server.server_address, timeout=WAIT
+                    ) as client,
+                ):
+                    client.sendall(
+                        f"POST {path} HTTP/1.1\r\nHost: invented\r\n"
+                        f"Authorization: Bearer {TOKEN}\r\n"
+                        f"{unclear}\r\n\r\n{inner}".encode()
+                    )
+                    said = b"".join(iter(lambda: client.recv(65536), b""))
+                    self.assertEqual(said.count(b"HTTP/1.1 "), 1)
+                    self.assertTrue(said.startswith(b"HTTP/1.1 400 "))
+        self.assertEqual(self.rows(), [])
+
     def test_body_that_breaks_off_leaves_nothing(self):
         with socket.create_connection(self.server.server_address) as client:
             client.sendall(

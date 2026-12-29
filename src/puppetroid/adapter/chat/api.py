@@ -209,11 +209,11 @@ class Handler(BaseHTTPRequestHandler):
         }
 
     def _length(self) -> int:
-        length = self.headers.get("Content-Length", "0")
-        if not length.isascii() or not length.isdigit():
+        length = mcp.body_length(self.headers)
+        if length is None:
             self.close_connection = True
             raise INVALID
-        return int(length)
+        return length
 
     def _read_body(self) -> bytes:
         if self.unread > MAX_BODY:
