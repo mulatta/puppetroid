@@ -321,6 +321,10 @@ later messages of a national number come in a new chat, whose ID is the number's
 digits as written. The old chat keeps its ID, its messages and its clients. Allow
 the new chat with `chats allow`, and take the old one away from its clients with
 `chats deny`.
+A denial stays with the old ID too, so a client that reads any chat gets the new chat
+of a number that was denied. Before the upgrade, deny each such number again by its
+digits, such as `chats deny 0600000001`, with the same `--client` when the denial has
+one. The CLI takes an ID that no chat has yet.
 
 ## API
 
