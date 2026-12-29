@@ -3291,7 +3291,8 @@ The bytes of the files that one adapter has on the phone at once, to
 share them to an app\. A piece beyond it is refused with ` too_large `\.
 The phone keeps a file until the connection that put it closes, and the
 owner keeps no copy, so it bounds the phone’s storage and not the owner’s memory\. The
-app that gets a file may take less\. It belongs to the device, so an
+app that gets a file may take less\. A chat adapter refuses a larger file at
+the request of its client\. It belongs to the device, so an
 adapter that sets it in ` requires ` fails evaluation and parsing\. See
 [Files and shares](\.\./design/share\.md)\.
 

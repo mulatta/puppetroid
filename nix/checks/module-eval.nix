@@ -798,6 +798,8 @@ assert expect "a chat adapter's unit"
       "20971520"
       "--max-total-bytes"
       "104857600"
+      "--max-sent-file-bytes"
+      "104857600"
     ];
     User = "puppetroid-invented";
     Group = "puppetroid-invented";
@@ -813,6 +815,23 @@ assert expect "the sends per minute that a host sets"
     sendsPerMinute = 45;
   }).systemd.services.puppetroid-invented.serviceConfig.ExecStart
   ''${unit.serviceConfig.ExecStart} "--sends-per-minute" "45"'';
+assert expect "the largest file that a client of a chat adapter sends" (lib.hasInfix
+  ''"--max-sent-file-bytes" "10"''
+  (machine {
+    devices.phone1.share.maxBytes = 10;
+    adapters.invented = {
+      device = "phone1";
+      package = invented;
+      chat = {
+        enable = true;
+        clients.first = {
+          tokenHash = hash "0";
+          send = "listed";
+        };
+      };
+    };
+  }).systemd.services.puppetroid-invented.serviceConfig.ExecStart
+) true;
 assert lib.all
   (
     sendsPerMinute:

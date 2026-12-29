@@ -80,8 +80,9 @@ that service:
 - `ExecStart=` runs `puppetroid-<name> serve` with `--listen`,
   `--client <client>=<hash>`, `--read <client>=listed|any` and
   `--send <client>=none|listed|any` for each client, `--reply-lifetime`,
-  `--max-file-bytes`, `--max-total-bytes`, and `--sends-per-minute` when
-  the host sets `chat.sendsPerMinute`.
+  `--max-file-bytes`, `--max-total-bytes`, `--max-sent-file-bytes` with the
+  `share.maxBytes` of the device, and `--sends-per-minute` when the host sets
+  `chat.sendsPerMinute`.
 - `StateDirectory=puppetroid-<name>` with mode `0700`, the core's default
   state directory, and `UMask=0077`.
 - The sandbox: no capabilities, `ProtectSystem=strict`, `ProtectHome`,

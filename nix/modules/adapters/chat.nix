@@ -235,6 +235,8 @@ in
                 (toString a.chat.maxFileBytes)
                 "--max-total-bytes"
                 (toString a.chat.maxTotalBytes)
+                "--max-sent-file-bytes"
+                (toString cfg.devices.${a.device}.share.maxBytes)
               ]
               ++ lib.optionals (a.chat.sendsPerMinute != null) [
                 "--sends-per-minute"
