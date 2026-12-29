@@ -82,7 +82,12 @@ WHERE o.state = :queued
     AND (
         :limit IS NULL
         OR (SELECT count(*) FROM outbox WHERE sending_at_ms > :window_start)
-            < :limit - iif(o.id > :file_ahead, 1, 0)
+            < :limit - (
+                SELECT count(*) FROM outbox ahead
+                WHERE ahead.id = :file_ahead
+                    AND ahead.id < o.id
+                    AND ahead.state = :queued
+            )
     )
 ORDER BY o.id
 """
@@ -312,7 +317,6 @@ class _FileClaim:
     store: Store
     item_id: int
     clock: Callable[[], int]
-    turn: Turn
     sends_per_minute: int | None
     made: bool = False
 
@@ -321,11 +325,8 @@ class _FileClaim:
             claimed = _claim(
                 db, "file", self.clock(), self.sends_per_minute, self.item_id
             )
-        if claimed is None:
-            return False
-        self.made = True
-        self.turn.file = None
-        return True
+        self.made = self.made or claimed is not None
+        return claimed is not None
 
 
 class FileSender:
@@ -354,9 +355,7 @@ class FileSender:
         row = self._next(now_ms)
         if row is None:
             return None
-        claim = _FileClaim(
-            self._store, row["id"], clock, self._turn, self._sends_per_minute
-        )
+        claim = _FileClaim(self._store, row["id"], clock, self._sends_per_minute)
         carrying = asyncio.create_task(self._carry(row, claim))
         try:
             await asyncio.wait([carrying])

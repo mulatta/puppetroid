@@ -316,6 +316,30 @@ class Limited(FilesCase):
         await self.sender(2).send_next(lambda: self.now_ms)
         self.assertEqual(passed[0].id, text.id)
 
+    async def assert_text_goes_after(self, end, reason):
+        def end_and_send():
+            end()
+            text = self.queue(Text("invented"), "text-0", "2004")
+            passed.append((self.send_text(1).id, text.id))
+
+        file = self.file()
+        passed = []
+        self.phone.at_upload = end_and_send
+        await self.sender(1).send_next(lambda: self.now_ms)
+        self.assertEqual(self.shown(file), (State.FAILED, reason))
+        self.assertEqual(*passed[0])
+
+    async def test_file_denied_in_its_upload_holds_back_no_text(self):
+        await self.assert_text_goes_after(
+            lambda: self.store.deny("2002"), "chat_not_allowed"
+        )
+
+    async def test_file_that_expired_in_its_upload_holds_back_no_text(self):
+        def pass_time():
+            self.now_ms = LIFETIME_MS
+
+        await self.assert_text_goes_after(pass_time, "expired")
+
     async def test_file_that_failed_lets_a_text_go(self):
         self.phone.before = Retry("lost")
         self.file()
