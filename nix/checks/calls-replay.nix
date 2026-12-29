@@ -8,23 +8,11 @@ let
   src = lib.fileset.toSource {
     root = ../../.;
     fileset = lib.fileset.unions [
-      ../../contract
+      (import ./call-files.nix { inherit lib; })
       ../../spec/call_service.qnt
       ../../spec/call_service_replay.qnt
       ../../spec/call_service_replay_test.qnt
-      ../../src
       ../../tests/adapter/call_service
-      ../../tests/audio_helper/clock.py
-      ../../tests/credentials.py
-      ../../tests/fakecompanion.py
-      ../../tests/fakelink.py
-      ../../tests/fakephone.py
-      ../../tests/fakescreen.py
-      ../../tests/fakeserver.py
-      ../../tests/recorded.py
-      ../../tests/test_bond.py
-      ../../tests/test_call_audio.py
-      ../../tests/test_call_ops.py
     ];
   };
   sampled = 40;

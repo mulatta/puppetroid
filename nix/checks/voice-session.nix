@@ -19,21 +19,12 @@ let
   src = lib.fileset.toSource {
     root = ../../.;
     fileset = lib.fileset.unions [
-      ../../contract
-      ../../src/puppetroid
+      (import ./call-files.nix { inherit lib; })
+      ../../contract/public/voice-api.json
       ../../src/puppetroid_voice
-      ../../tests/adapter/call_service
-      ../../tests/audio_helper/clock.py
-      ../../tests/credentials.py
-      ../../tests/fakecompanion.py
-      ../../tests/fakelink.py
-      ../../tests/fakephone.py
-      ../../tests/fakescreen.py
-      ../../tests/fakeserver.py
-      ../../tests/recorded.py
-      ../../tests/test_bond.py
-      ../../tests/test_call_audio.py
-      ../../tests/test_call_ops.py
+      ../../tests/adapter/call_service/between.py
+      ../../tests/adapter/call_service/breakages.py
+      ../../tests/adapter/call_service/line_scene.py
       ../../tests/voice/bench
       ../../tests/voice/session
     ];

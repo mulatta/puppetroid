@@ -27,21 +27,7 @@ let
   src = lib.fileset.toSource {
     root = ../../.;
     fileset = lib.fileset.unions [
-      ../../contract
-      ../../src/puppetroid
-      ../../tests/adapter/call_service/bench.py
-      ../../tests/adapter/call_service/contract.py
-      ../../tests/audio_helper/clock.py
-      ../../tests/credentials.py
-      ../../tests/fakecompanion.py
-      ../../tests/fakelink.py
-      ../../tests/fakephone.py
-      ../../tests/fakescreen.py
-      ../../tests/fakeserver.py
-      ../../tests/recorded.py
-      ../../tests/test_bond.py
-      ../../tests/test_call_audio.py
-      ../../tests/test_call_ops.py
+      (import ./call-files.nix { inherit lib; })
       ../../tests/voice/bench
     ];
   };
