@@ -1,4 +1,4 @@
-from collections.abc import Callable, Mapping
+from collections.abc import Callable, Container, Mapping
 from dataclasses import dataclass, field
 from enum import StrEnum
 from typing import Any
@@ -47,7 +47,12 @@ class Grants:
     macros: Mapping[str, Grant]
 
 
-type Screen = Whole | Grants | None
+@dataclass(frozen=True)
+class Apps:
+    packages: frozenset[str]
+
+
+type Screen = Whole | Apps | Grants | None
 
 
 @dataclass(frozen=True)
@@ -104,26 +109,27 @@ def resource_id(app: str, name: str) -> str:
     return f"{app}:id/{name}"
 
 
-type Rule = Callable[[Grant, str, Any], bool]
+type Rule[T] = Callable[[T, str, Any], bool]
+type Table[T] = Mapping[str, Mapping[str, Rule[T]]]
 
 
-def _any(grant: Grant, name: str, value: Any) -> bool:
+def _any(right: object, name: str, value: Any) -> bool:
     return True
+
+
+def _named(apps: Container[str], name: str, value: Any) -> Step | None:
+    selector = parse_selector(value, name)
+    if any(step.package is not None and step.package not in apps for step in selector):
+        return None
+    return selector[-1]
 
 
 def _app(grant: Grant, name: str, value: Any) -> bool:
     return value == grant.app
 
 
-def _named(grant: Grant, name: str, value: Any) -> Step | None:
-    selector = parse_selector(value, name)
-    if any(step.package not in (None, grant.app) for step in selector):
-        return None
-    return selector[-1]
-
-
 def _node(grant: Grant, name: str, value: Any) -> bool:
-    return _named(grant, name, value) is not None
+    return _named({grant.app}, name, value) is not None
 
 
 def _node_or_none(grant: Grant, name: str, value: Any) -> bool:
@@ -131,12 +137,12 @@ def _node_or_none(grant: Grant, name: str, value: Any) -> bool:
 
 
 def _tapped(grant: Grant, name: str, value: Any) -> bool:
-    step = _named(grant, name, value)
+    step = _named({grant.app}, name, value)
     return step is not None and step.res_id in grant.tap
 
 
 def _filled(grant: Grant, name: str, value: Any) -> bool:
-    step = _named(grant, name, value)
+    step = _named({grant.app}, name, value)
     return step is not None and step.res_id in grant.text
 
 
@@ -148,8 +154,8 @@ def _home_or_back(grant: Grant, name: str, value: Any) -> bool:
     return value in ("home", "back")
 
 
-THEN: dict[str, Rule] = {"then": _any, "rest": _any}
-GRANTED: dict[str, dict[str, Rule]] = {
+THEN: dict[str, Rule[object]] = {"then": _any, "rest": _any}
+GRANTED: Table[Grant] = {
     "share.send": {"package": _app, "shortcut": _any, "files": _any},
     "app.start": {"package": _app, **THEN},
     "screen.read": {"within": _node_or_none, "all": _any},
@@ -164,19 +170,56 @@ GRANTED: dict[str, dict[str, Rule]] = {
 }
 
 
+def _listed(apps: Apps, name: str, value: Any) -> bool:
+    return isinstance(value, str) and value in apps.packages
+
+
+def _in_listed(apps: Apps, name: str, value: Any) -> bool:
+    return _named(apps.packages, name, value) is not None
+
+
+def _in_listed_or_none(apps: Apps, name: str, value: Any) -> bool:
+    return value is None or _in_listed(apps, name, value)
+
+
+def _pressed(apps: Apps, name: str, value: Any) -> bool:
+    return isinstance(value, str) and value in KEYS
+
+
+KEYS = frozenset({"home", "back", "enter"})
+WRITE: dict[str, Rule[object]] = {**THEN, "seen": _any}
+LISTED: Table[Apps] = {
+    "lease.open": {"timeout": _any, "wait": _any},
+    "lease.close": {},
+    "files.put": {"file": _any, "data": _any, "last": _any},
+    "share.send": {"package": _listed, "shortcut": _any, "files": _any},
+    "app.start": {"package": _listed, "url": _any, **WRITE},
+    "screen.read": {"within": _in_listed_or_none, "all": _any},
+    "screen.wait": {"selector": _in_listed_or_none, "until": _any, "timeout": _any},
+    "screen.info": {},
+    "screen.scroll": {
+        "container": _in_listed,
+        "target": _in_listed,
+        "direction": _any,
+        **WRITE,
+    },
+    "input.tap": {"selector": _in_listed, "long": _any, **WRITE},
+    "input.text": {"selector": _in_listed, "text": _any, **WRITE},
+    "input.key": {"key": _pressed, **WRITE},
+    "input.swipe": {"selector": _in_listed, "direction": _any, **WRITE},
+}
+
+
 def decide(
     rules: Rules, who: Who, op: str, args: Mapping[str, Any], state: State
 ) -> Allowed | Refused:
     peers = rules.peers.get(op, frozenset())
     if not _roles(who) & peers:
         return Refused(_error(who, op, peers))
-    if isinstance(who, Adapter) and isinstance(who.screen, Grants):
-        if Role.SCREEN in peers:
-            granted = _granted(who.name, who.screen, op, args, state.macro)
-            if isinstance(granted, Refused):
-                return granted
-    elif op == "lease.open" and args.get("grant") is not None:
-        return Refused("grant is for an adapter with grants")
+    if Role.SCREEN in peers:
+        limited = _on_screen(who, op, args, state.macro)
+        if isinstance(limited, Refused):
+            return limited
     channel = rules.claims.get(op)
     if channel is None or not isinstance(who, Adapter):
         return Allowed()
@@ -233,6 +276,24 @@ def _claimed(who: Adapter, claim: str) -> Allowed | Refused:
     return Refused(f"adapter {who.name!r} holds no claim {claim}", claim)
 
 
+def _on_screen(
+    who: Who, op: str, args: Mapping[str, Any], macro: Macro | None
+) -> Allowed | Refused:
+    match who:
+        case Adapter(name, screen=Grants() as grants):
+            return _granted(name, grants, op, args, macro)
+        case _ if op == "lease.open" and args.get("grant") is not None:
+            return Refused("grant is for an adapter with grants")
+        case Adapter(name, screen=Apps() as apps):
+            listed = ", ".join(sorted(apps.packages))
+            beyond = f"may use only {listed}, and this {op} asks for more"
+            return _obeyed(
+                LISTED, apps, op, args, Refused(f"adapter {name!r} {beyond}")
+            )
+        case _:
+            return Allowed()
+
+
 def _granted(
     name: str, screen: Grants, op: str, args: Mapping[str, Any], macro: Macro | None
 ) -> Allowed | Refused:
@@ -255,15 +316,19 @@ def _granted(
             f"the grant {macro.name!r} changed after lease.open, so open a new lease"
         )
     ungranted = Refused(f"adapter {name!r} has no grant for {op}")
-    rules = GRANTED.get(op)
+    return _obeyed(GRANTED, macro.grant, op, args, ungranted)
+
+
+def _obeyed[T](
+    table: Table[T], right: T, op: str, args: Mapping[str, Any], refused: Refused
+) -> Allowed | Refused:
+    rules = table.get(op)
     if rules is None or any(
         value is not None and arg not in rules for arg, value in args.items()
     ):
-        return ungranted
+        return refused
     try:
-        allowed = all(
-            rule(macro.grant, arg, args.get(arg)) for arg, rule in rules.items()
-        )
+        allowed = all(rule(right, arg, args.get(arg)) for arg, rule in rules.items())
     except SelectorError as e:
         return Refused(str(e), kept=e.kept)
-    return Allowed() if allowed else ungranted
+    return Allowed() if allowed else refused
