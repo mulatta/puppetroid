@@ -64,6 +64,7 @@ REFUSED = "refused"
 TOO_LONG = "too_long"
 SHARE = "share"
 PASSING = frozenset({"locked", "asleep", "lost"})
+REFUSED_UNSHARED = frozenset({"unknown_file", "incomplete", "lost", NOT_CONNECTED})
 TYPES = mimetypes.MimeTypes()
 LOOK_S = 30.0
 LOOK_AGAIN_S = 0.5
@@ -299,7 +300,7 @@ class SharingChannel(NotificationChannel):
         try:
             shared = await screen.share(shortcut, [file], ref)
         except Refused as e:
-            return Retry(e.reason or REFUSED)
+            return Retry(e.reason) if e.reason in REFUSED_UNSHARED else Unknown()
         match shared:
             case {"outcome": "failed", "reason": reason} if reason in PASSING:
                 return Retry(reason)

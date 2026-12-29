@@ -130,13 +130,27 @@ class NotShared(SharingCase):
                 await self.ended(self.file(reason), (State.FAILED, reason))
         self.assertEqual(len(self.owner.shares), len(reasons))
 
-    async def test_share_that_the_owner_refuses_goes_again(self):
-        self.owner.refuse = {"share.send": "the lease timed out"}
+    async def test_refusal_that_does_not_say_what_happened_is_unknown(self):
+        self.owner.refuse = {"share.send": "the owner failed: OSError"}
         self.serve()
         await self.live()
         queued = self.file()
-        await self.eventually(lambda: self.shown(queued) == (State.QUEUED, "refused"))
+        await self.ended(queued, UNKNOWN)
         self.owner.refuse = {}
+        await asyncio.sleep(0.05)
+        self.assertEqual((self.shown(queued), self.owner.shares), (UNKNOWN, []))
+
+    async def test_share_of_a_file_that_the_owner_does_not_hold_goes_again(self):
+        self.serve(retry_s=0.05)
+        await self.live()
+        async with self.owner._turn:
+            queued = self.file()
+            await self.eventually(lambda: [*self.owner.files.values()] == [b"invented"])
+            for peer in self.owner._peers:
+                peer.files.clear()
+        await self.eventually(
+            lambda: self.shown(queued) == (State.QUEUED, "unknown_file")
+        )
         await self.ended(queued, EXECUTED)
         self.assertEqual(len(self.owner.shares), 1)
 
