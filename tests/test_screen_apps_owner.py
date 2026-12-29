@@ -291,6 +291,15 @@ class Shown(Listed):
                 response = await adapter.request(op, **args)
                 self.assertNotIn(SECRET, json.dumps(response, ensure_ascii=False))
 
+    async def test_error_beside_a_popup_tells_nothing_of_it(self):
+        rule = {"when": {"text": SECRET}, "tap": {"text": SECRET}}
+        self.declare([PACKAGE], popups={OTHER: {"notice": rule}})
+        adapter = await self.adapter()
+        seen = await self.seen(adapter)
+        self.phone.errors = {EXIST: f"UiSelector[TEXT={SECRET}, PACKAGE={OTHER}]"}
+        said = await adapter.request("input.key", key="home", **seen)
+        self.assertEqual(said["error"], f"{EXIST}: it failed on the phone")
+
     async def test_only_a_popup_of_a_listed_app_is_named(self):
         rule = {"when": ROW, "tap": ROW}
         for package, screen, told in (

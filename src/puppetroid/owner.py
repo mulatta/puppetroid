@@ -61,6 +61,7 @@ from .phone import (
     await_closed,
     open_share,
     open_url,
+    quiet,
     shown,
     start_app,
     tap_popup,
@@ -687,17 +688,17 @@ class Owner:
     async def _close_popups(
         self, name: str, server: Uiautomator
     ) -> tuple[Popup | None, bool]:
-        turn = self.turns[name]
+        turn, call = self.turns[name], quiet(server.call)
         left = list(self.popups.get(name, ()))
         closed, answered = None, True
         while left:
-            popup = await self._write(shown, server.call, left)
+            popup = await self._write(shown, call, left)
             if popup is None:
                 break
             left.remove(popup)
             started = time.monotonic()
             turn.version += 1
-            outcome = await self._write(tap_popup, server.call, popup)
+            outcome = await self._write(tap_popup, call, popup)
             ms = round((time.monotonic() - started) * 1000)
             self.audit.record(
                 PopupRecord(name, popup.app, popup.name, _result(outcome), ms)
@@ -705,7 +706,7 @@ class Owner:
             closed, answered = popup, not isinstance(outcome, Unknown)
             if not isinstance(outcome, Done):
                 break
-            await self._write(await_closed, server.call, popup)
+            await self._write(await_closed, call, popup)
         return closed, answered
 
     async def alone[T](

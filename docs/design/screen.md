@@ -542,6 +542,7 @@ took before the reload replaced `"all"` by a list still runs with the whole scre
 The owner taps the [known popups](#known-popups) of the device before a write of
 such an adapter as before any other. The adapter learns the rule's name only when
 the popup's app is listed. Otherwise the `stale` holds the `version` alone.
+A server error on the way to a popup tells no adapter more than that it failed.
 
 A toast has no app. It is no part of the window in front, any app can show one over a
 listed app, and the server keeps the text of the last toast and not its app. The

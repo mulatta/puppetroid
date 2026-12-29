@@ -123,9 +123,20 @@ class OutsideGrant(Exception):
     pass
 
 
+def quiet(call: Call) -> Call:
+    def asked(method: str, params: list[Any], timeout: float) -> Any:
+        try:
+            return call(method, params, timeout)
+        except MethodFailed as e:
+            shown = NOT_FOUND if NOT_FOUND in str(e) else "it failed on the phone"
+            raise MethodFailed(f"{method}: {shown}") from e
+
+    return asked
+
+
 class Confined:
     def __init__(self, call: Call, apps: Callable[[], frozenset[str]], front: bool):
-        self._call = call
+        self._call = quiet(call)
         self._apps = apps
         self._front = front
         self._app: str | None = None
@@ -140,7 +151,7 @@ class Confined:
                 self._look()
             except Unanswered as e:
                 raise CommandFailed(str(e)) from e
-        return self._ask(
+        return self._call(
             method,
             [
                 self._own(param) if isinstance(param, dict) else param
@@ -166,17 +177,10 @@ class Confined:
         )
 
     def _look(self) -> Any:
-        info = self._ask("deviceInfo", [], CALL_TIMEOUT)
+        info = self._call("deviceInfo", [], CALL_TIMEOUT)
         front = info.get("currentPackageName") if isinstance(info, dict) else None
         self._app = self.admit(front)
         return info
-
-    def _ask(self, method: str, params: list[Any], timeout: float) -> Any:
-        try:
-            return self._call(method, params, timeout)
-        except MethodFailed as e:
-            shown = NOT_FOUND if NOT_FOUND in str(e) else "it failed on the phone"
-            raise MethodFailed(f"{method}: {shown}") from e
 
     def _own(self, selector: dict[str, Any]) -> dict[str, Any]:
         inner = [self._own(step) for step in selector["childOrSiblingSelector"]]

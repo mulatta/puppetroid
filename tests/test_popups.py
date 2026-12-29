@@ -329,7 +329,7 @@ class Leaving(Seen):
         self.assertEqual(self.clicks(), [CLOSE])
         self.assertNotIn("setText", [method for method, _ in self.phone.calls])
 
-    async def fails_after_the_tap(self, failure: Exception) -> None:
+    async def fails_after_the_tap(self, failure: Exception, told: str) -> None:
         call = self.phone.call
         self.phone.answers[DUMP] = NOTICE
 
@@ -340,17 +340,17 @@ class Leaving(Seen):
 
         self.phone.call = failing
         holder = await self.leased()
-        with self.assertRaisesRegex(AssertionError, "exist failed"):
+        with self.assertRaisesRegex(AssertionError, told):
             await holder.call("input.tap", **TAP)
         [record] = self.recorded.records("popup")
         self.assertEqual((record["popup"], record["result"]), ("notice", "done"))
         self.assertEqual(self.clicks(), [CLOSE])
 
     async def test_the_tap_is_recorded_when_the_server_fails_after_it(self):
-        await self.fails_after_the_tap(MethodFailed("exist failed"))
+        await self.fails_after_the_tap(MethodFailed("exist failed"), "it failed")
 
     async def test_the_tap_is_recorded_when_the_server_does_not_answer_after_it(self):
-        await self.fails_after_the_tap(Unanswered("exist failed"))
+        await self.fails_after_the_tap(Unanswered("no answer"), "no answer")
 
     async def test_a_node_the_app_lacks_is_looked_up_once_after_the_popup(self):
         self.show(NOTICE, LEAVING, NOTES)
