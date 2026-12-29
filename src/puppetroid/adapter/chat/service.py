@@ -46,6 +46,7 @@ from puppetroid.adapter.chat.outbox import (
     LIFETIME_S,
     FileSender,
     Sender,
+    Turn,
     clock_ms,
     remove_ended,
 )
@@ -256,6 +257,7 @@ class Service:
 
     def _start(self, channel: Channel, lost: threading.Event) -> Sending:
         task = asyncio.current_task()
+        turn = Turn()
         texts = asyncio.get_running_loop().run_in_executor(
             None,
             send_until_lost,
@@ -268,15 +270,16 @@ class Service:
             self.link.retry_s,
             self.sends_per_minute,
             self.lifetime_ms,
+            turn,
         )
         texts.add_done_callback(_cancel_on_failure(task))
         if not isinstance(channel, FileChannel):
             return Sending(lost, texts, None)
-        files = asyncio.create_task(self._send_files(channel))
+        files = asyncio.create_task(self._send_files(channel, turn))
         files.add_done_callback(_cancel_on_failure(task))
         return Sending(lost, texts, files)
 
-    async def _send_files(self, channel: FileChannel) -> None:
+    async def _send_files(self, channel: FileChannel, turn: Turn) -> None:
         def changed(item: Item) -> None:
             self.feed.publish(item.seq)
             self.wake.set()
@@ -288,10 +291,12 @@ class Service:
                 self.bodies,
                 changed,
                 self.link.retry_s,
+                turn,
                 self.sends_per_minute,
             )
             while True:
-                if await sender.send_next(clock_ms) is None:
+                sent = await sender.send_next(clock_ms)
+                if sent is None or sent.state is State.QUEUED:
                     await asyncio.sleep(IDLE_S)
 
     async def _stop(self, sending: Sending | None) -> None:
@@ -342,10 +347,11 @@ def send_until_lost(
     retry_s: float,
     sends_per_minute: int | None,
     lifetime_ms: int,
+    turn: Turn,
 ) -> None:
     store = Store(database, schema)
     try:
-        sender = Sender(store, channel, sends_per_minute, lifetime_ms)
+        sender = Sender(store, channel, sends_per_minute, lifetime_ms, turn)
         while not lost.is_set():
             wake.clear()
             sent = sender.send_next(clock_ms)

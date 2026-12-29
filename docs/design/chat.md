@@ -635,6 +635,10 @@ the limit lets through fail as `expired`.
 A file that did not reach its chat waits before its next try, and files of other
 chats go meanwhile. Among the files that may go again, the one that waited longest
 goes first.
+With a limit of sends, a file counts toward it only at its claim, which comes after
+the upload. So a text with a higher ID than the file whose turn it is leaves one
+send of the limit to it, also while the limit is used up. A file that did not reach
+its chat gives that send up until its next turn.
 
 The host gives each client one right to send, `none`, `listed` or `any`, with
 `serve --send <name>=<right>`. A client with `listed` or `any` queues a reply to

@@ -79,7 +79,9 @@ class ServiceCase(unittest.IsolatedAsyncioTestCase):
         logging.getLogger("puppetroid.adapter").addHandler(quiet)
         self.addCleanup(logging.getLogger("puppetroid.adapter").removeHandler, quiet)
 
-    def service(self, adapter="invented", limits=None, retry_s=0.01):
+    def service(
+        self, adapter="invented", limits=None, retry_s=0.01, sends_per_minute=None
+    ):
         link = Link(self.owner.path, adapter, retry_s)
         return Service(
             self.database,
@@ -91,10 +93,11 @@ class ServiceCase(unittest.IsolatedAsyncioTestCase):
             self.files,
             self.bodies,
             limits or Limits(),
+            sends_per_minute,
         )
 
-    def serve(self, adapter="invented", limits=None, retry_s=0.01):
-        task = asyncio.create_task(self.service(adapter, limits, retry_s).run())
+    def serve(self, *given, **named):
+        task = asyncio.create_task(self.service(*given, **named).run())
 
         async def stop():
             task.cancel()

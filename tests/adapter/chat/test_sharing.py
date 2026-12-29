@@ -6,7 +6,7 @@ from unittest import mock
 
 from test_service import WAIT, ServiceCase
 
-from puppetroid.adapter.chat import notification, service
+from puppetroid.adapter.chat import notification, outbox, service
 from puppetroid.adapter.chat.model import State
 from puppetroid.adapter.chat.outbox import FileSender, clock_ms, enqueue
 from puppetroid.adapter.chat.payload import File
@@ -172,6 +172,16 @@ class NotShared(SharingCase):
 
 
 class Beside(SharingCase):
+    async def test_file_leaves_under_a_limit_that_later_texts_use_up(self):
+        self.enterContext(mock.patch.object(outbox, "WINDOW_MS", 200))
+        self.serve(sends_per_minute=1)
+        await self.live()
+        await self.live(2, 3002, "2003")
+        queued = self.file()
+        texts = [self.answer(f"invented {n}", f"text-{n}", "2003") for n in range(20)]
+        await self.ended(queued, EXECUTED)
+        self.assertEqual(self.shown(texts[-1]), (State.QUEUED, None))
+
     async def test_text_of_another_chat_passes_a_file_on_its_way(self):
         self.serve()
         await self.live()

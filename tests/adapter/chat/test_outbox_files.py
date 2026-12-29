@@ -11,7 +11,7 @@ from puppetroid.adapter.chat import outbox
 from puppetroid.adapter.chat.channel import Executed, Failed, Retry, Unknown
 from puppetroid.adapter.chat.files import Files
 from puppetroid.adapter.chat.model import State
-from puppetroid.adapter.chat.outbox import FileSender, Sender
+from puppetroid.adapter.chat.outbox import FileSender, Sender, Turn
 from puppetroid.adapter.chat.payload import File, Text
 from puppetroid.adapter.chat.store import Store
 
@@ -64,6 +64,7 @@ class FilesCase(unittest.IsolatedAsyncioTestCase):
             self.store.allow(chat_id)
             self.store.assign(chat_id, CLIENT)
         self.phone = Phone()
+        self.turn = Turn()
         self.changes = []
         self.now_ms = 0
 
@@ -81,8 +82,13 @@ class FilesCase(unittest.IsolatedAsyncioTestCase):
         return FileSender(
             *(self.store, self.phone, self.bodies, self.changes.append),
             retry_s,
+            self.turn,
             sends_per_minute,
         )
+
+    def send_text(self, sends_per_minute):
+        sender = Sender(self.store, self.phone, sends_per_minute, turn=self.turn)
+        return sender.send_next(lambda: self.now_ms)
 
     async def send(self, sends_per_minute=None):
         return await self.sender(sends_per_minute).send_next(lambda: self.now_ms)
@@ -245,6 +251,77 @@ class Waiting(FilesCase):
         first, second = self.file(), self.file("key-2", "2003")
         tried = [(await sender.send_next(lambda: 0)).id for _ in range(4)]
         self.assertEqual(tried, [first.id, second.id] * 2)
+
+
+class Limited(FilesCase):
+    def setUp(self):
+        super().setUp()
+        ingest(self.store, posted(3, 3003, "2004"))
+        self.store.allow("2004")
+        self.store.assign("2004", CLIENT)
+
+    async def test_file_keeps_its_wait_while_the_limit_is_used_up(self):
+        sender = self.sender(1, retry_s=60)
+        self.phone.before = Retry("lost")
+        files = [self.file(), self.file("key-2", "2003")]
+        tried = []
+        for number in range(3):
+            sent = await sender.send_next(lambda: self.now_ms)
+            tried.append(None if sent is None else sent.id)
+            self.queue(Text("invented"), f"text-{number}", "2004")
+            self.assertIsNotNone(self.send_text(1))
+            self.assertIsNone(await sender.send_next(lambda: self.now_ms))
+            self.now_ms += outbox.WINDOW_MS
+        self.assertEqual(tried, [files[0].id, files[1].id, None])
+
+    async def test_later_text_leaves_the_last_send_to_a_file_on_its_way(self):
+        def send_texts():
+            passed.extend((self.send_text(2), self.send_text(2)))
+
+        passed = []
+        file = self.file()
+        texts = [self.queue(Text("invented"), f"text-{n}", "2004") for n in range(2)]
+        self.phone.at_upload = send_texts
+        await self.sender(2).send_next(lambda: self.now_ms)
+        self.assertEqual(self.shown(file), (State.EXECUTED, None))
+        self.assertEqual(passed[0].id, texts[0].id)
+        self.assertIsNone(passed[1])
+
+    async def test_file_that_waits_for_the_limit_goes_before_a_later_text(self):
+        earlier = self.queue(Text("invented"), "text-0", "2003")
+        file = self.file()
+        later = self.queue(Text("invented"), "text-1", "2004")
+        sender = self.sender(1)
+        self.assertEqual(self.send_text(1).id, earlier.id)
+        self.assertIsNone(await sender.send_next(lambda: self.now_ms))
+        self.now_ms = outbox.WINDOW_MS
+        self.assertIsNone(self.send_text(1))
+        self.assertEqual((await sender.send_next(lambda: self.now_ms)).id, file.id)
+        self.now_ms *= 2
+        self.assertEqual(self.send_text(1).id, later.id)
+
+    async def test_file_does_not_hold_back_an_earlier_text(self):
+        earlier = self.queue(Text("invented"), "text-0", "2003")
+        self.file()
+        passed = []
+        self.phone.at_upload = lambda: passed.append(self.send_text(1))
+        await self.sender(1).send_next(lambda: self.now_ms)
+        self.assertEqual(passed[0].id, earlier.id)
+
+    async def test_file_that_has_its_send_holds_back_no_other(self):
+        self.file()
+        text = self.queue(Text("invented"), "text-0", "2004")
+        passed = []
+        self.phone.at_share = lambda: passed.append(self.send_text(2))
+        await self.sender(2).send_next(lambda: self.now_ms)
+        self.assertEqual(passed[0].id, text.id)
+
+    async def test_file_that_failed_lets_a_text_go(self):
+        self.phone.before = Retry("lost")
+        self.file()
+        text = self.queue(Text("invented"), "text-0", "2004")
+        await self.sender(1).send_next(lambda: self.now_ms)
+        self.assertEqual(self.send_text(1).id, text.id)
 
 
 class Stopped(FilesCase):

@@ -81,7 +81,8 @@ WHERE o.state = :queued
     AND NOT EXISTS (SELECT 1 FROM account WHERE mismatch)
     AND (
         :limit IS NULL
-        OR (SELECT count(*) FROM outbox WHERE sending_at_ms > :window_start) < :limit
+        OR (SELECT count(*) FROM outbox WHERE sending_at_ms > :window_start)
+            < :limit - iif(o.id > :file_ahead, 1, 0)
     )
 ORDER BY o.id
 """
@@ -259,6 +260,11 @@ def remove_ended(store: Store, bodies: Files) -> None:
             bodies.remove((body,))
 
 
+@dataclass(slots=True)
+class Turn:
+    file: int | None = None
+
+
 class Sender:
     def __init__(
         self,
@@ -266,16 +272,24 @@ class Sender:
         channel: Sends,
         sends_per_minute: int | None = None,
         lifetime_ms: int = LIFETIME_S * 1000,
+        turn: Turn | None = None,
     ) -> None:
         self._store = store
         self._channel = channel
         self._sends_per_minute = sends_per_minute
         self._lifetime_ms = lifetime_ms
+        self._turn = turn or Turn()
 
     def send_next(self, clock: Callable[[], int]) -> Item | None:
         with self._store.transaction() as db:
             now_ms = clock()
-            row = _claim(db, "text", now_ms, self._sends_per_minute)
+            row = _claim(
+                db,
+                "text",
+                now_ms,
+                self._sends_per_minute,
+                file_ahead=self._turn.file,
+            )
         if row is None:
             return None
         result = self._channel.send(
@@ -298,6 +312,7 @@ class _FileClaim:
     store: Store
     item_id: int
     clock: Callable[[], int]
+    turn: Turn
     sends_per_minute: int | None
     made: bool = False
 
@@ -306,8 +321,11 @@ class _FileClaim:
             claimed = _claim(
                 db, "file", self.clock(), self.sends_per_minute, self.item_id
             )
-        self.made = self.made or claimed is not None
-        return claimed is not None
+        if claimed is None:
+            return False
+        self.made = True
+        self.turn.file = None
+        return True
 
 
 class FileSender:
@@ -318,6 +336,7 @@ class FileSender:
         bodies: Files,
         changed: Callable[[Item], None],
         retry_s: float,
+        turn: Turn,
         sends_per_minute: int | None = None,
     ) -> None:
         self._store = store
@@ -325,6 +344,7 @@ class FileSender:
         self._bodies = bodies
         self._changed = changed
         self._retry_s = retry_s
+        self._turn = turn
         self._sends_per_minute = sends_per_minute
         self._tried_at: dict[int, float] = {}
 
@@ -334,7 +354,9 @@ class FileSender:
         row = self._next(now_ms)
         if row is None:
             return None
-        claim = _FileClaim(self._store, row["id"], clock, self._sends_per_minute)
+        claim = _FileClaim(
+            self._store, row["id"], clock, self._turn, self._sends_per_minute
+        )
         carrying = asyncio.create_task(self._carry(row, claim))
         try:
             await asyncio.wait([carrying])
@@ -344,20 +366,25 @@ class FileSender:
             await asyncio.wait([carrying])
             raise
         finally:
+            self._turn.file = None
             self._tried_at[row["id"]] = time.monotonic()
             if carrying.done() and not carrying.cancelled():
                 self._end(row["id"], claim, _outcome(carrying, claim.made))
         return self._found(row["id"], clock())
 
     def _next(self, now_ms: int) -> sqlite3.Row | None:
-        leaving = _leaving(self._store.db, "file", now_ms, self._sends_per_minute)
-        rows = {row["id"]: row for row in leaving}
-        self._tried_at = {id: at for id, at in self._tried_at.items() if id in rows}
+        waiting = {row["id"] for row in _leaving(self._store.db, "file", now_ms, None)}
+        self._tried_at = {id: at for id, at in self._tried_at.items() if id in waiting}
         ready = time.monotonic() - self._retry_s
-        due = [id for id in rows if self._tried_at.get(id, -math.inf) <= ready]
-        if not due:
+        due = [id for id in waiting if self._tried_at.get(id, -math.inf) <= ready]
+        self._turn.file = min(
+            due, key=lambda id: (self._tried_at.get(id, -math.inf), id), default=None
+        )
+        if self._turn.file is None:
             return None
-        return rows[min(due, key=lambda id: (self._tried_at.get(id, -math.inf), id))]
+        return _leaving(
+            self._store.db, "file", now_ms, self._sends_per_minute, self._turn.file
+        ).fetchone()
 
     async def _carry(self, row: sqlite3.Row, claim: _FileClaim) -> SendResult | None:
         with self._bodies.open(row["file_body"]) as body:
@@ -412,6 +439,7 @@ def _leaving(
     now_ms: int,
     sends_per_minute: int | None,
     item_id: int | None = None,
+    file_ahead: int | None = None,
 ) -> sqlite3.Cursor:
     return db.execute(
         LEAVING,
@@ -422,6 +450,7 @@ def _leaving(
             "sending": State.SENDING.value,
             "window_start": now_ms - WINDOW_MS,
             "limit": sends_per_minute,
+            "file_ahead": file_ahead,
         },
     )
 
@@ -432,9 +461,10 @@ def _claim(
     now_ms: int,
     sends_per_minute: int | None,
     item_id: int | None = None,
+    file_ahead: int | None = None,
 ) -> sqlite3.Row | None:
     _expire(db, now_ms)
-    row = _leaving(db, kind, now_ms, sends_per_minute, item_id).fetchone()
+    row = _leaving(db, kind, now_ms, sends_per_minute, item_id, file_ahead).fetchone()
     if row is not None:
         _move(db, row["id"], State.QUEUED, State.SENDING, sending_at_ms=now_ms)
     return row
