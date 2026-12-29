@@ -223,6 +223,10 @@ on. Without a path it makes a socket of its own, and `owner.path` names it.
 | `delay` | The seconds between an act and its screen in `after`. The phone shows the old screen until then. A test with `delay=0.2` fails when the macro forgets to wait |
 | `done` | The acts that reached the phone, in order |
 | `toast` | The text of the last toast, or `None` |
+| `files` | The bytes of each file that `put_file` has on the phone now |
+| `shares` | The shares that reached the owner, each with its `package`, `shortcut`, `ref` and `files`. A file has its `name`, `mime` and `data` |
+| `share_answers` | The results of the next shares, such as `{"outcome": "failed", "reason": "locked"}`. `None` answers nothing. Without an entry, a share is `executed` |
+| `on_put` | A function that the fake calls with each piece of a file and whether it is the last |
 | `refuse` | A dictionary from an op to the error that the owner answers it with, such as `{"input.tap": "the lease timed out"}` |
 
 `done` and `after` write an act as a tuple. A node is named by its short
@@ -234,6 +238,7 @@ resource ID, or else by its text, its description or its class:
 | `d(…).click()` | `("input.tap", "save")` |
 | `d(…).set_text("milk")` | `("input.text", "note", "milk")` |
 | `press("back")` | `("input.key", "back")` |
+| `share("friend-7", [file])` | `("share.send", APP)`, unless the result is `failed` |
 | `d(…).scroll.to(…)` | `("screen.scroll", "list", "vertical")` |
 
 `Screen(app, *views)` is what the app in front shows. `View(res_id, text)` is one

@@ -1,4 +1,5 @@
 import asyncio
+import base64
 import json
 import tempfile
 from collections.abc import Callable, Mapping, Sequence
@@ -123,11 +124,18 @@ class _Lease:
     timer: asyncio.TimerHandle | None = None
 
 
+@dataclass
+class _File:
+    data: bytes = b""
+    whole: bool = False
+
+
 class _Peer:
     def __init__(self, writer: asyncio.StreamWriter):
         self.writer = writer
         self.greeted = False
         self.lease: _Lease | None = None
+        self.files: dict[str, _File] = {}
         self.tasks: set[asyncio.Task[None]] = set()
 
     def send(self, message: Message) -> None:
@@ -193,6 +201,9 @@ class FakeOwner:
         self.unlinked = False
         self.sends: list[Message] = []
         self.send_answers: list[Message | None] = []
+        self.on_put: Callable[[bytes, bool], None] = lambda data, last: None
+        self.shares: list[Message] = []
+        self.share_answers: list[Message | None] = []
         self._server: asyncio.Server | None = None
         self._turn = asyncio.Lock()
         self._packages: dict[str, dict[str, str]] = {}
@@ -203,6 +214,12 @@ class FakeOwner:
     @property
     def connections(self) -> int:
         return len(self._peers)
+
+    @property
+    def files(self) -> dict[str, bytes]:
+        return {
+            id: file.data for peer in self._peers for id, file in peer.files.items()
+        }
 
     async def __aenter__(self) -> Self:
         await self.start()
@@ -328,7 +345,52 @@ class FakeOwner:
             return {}
         if op.startswith(("app.", "screen.", "input.")):
             return await self._on_screen(peer.held(), op, args)
+        if op == "files.put":
+            return self._put(peer, args)
+        if op == "share.send":
+            return self._share(peer.held(), args, request.get("ref"))
         return await self._on_channel(peer, op, args, request.get("ref"))
+
+    def _put(self, peer: _Peer, args: Message) -> Message:
+        id, last = named(args, "file"), flag(args, "last")
+        data = base64.b64decode(arg(args, "data", str))
+        file = peer.files.setdefault(id, _File())
+        if file.whole:
+            raise RequestError("the file ended with its last piece", "ended")
+        self.on_put(data, last)
+        file.data += data
+        file.whole = last
+        return {}
+
+    def _share(self, lease: _Lease, args: Message, ref: str | None) -> Message | None:
+        held = {id: file for peer in self._peers for id, file in peer.files.items()}
+        files = []
+        for given in arg(args, "files", list):
+            file = held.get(named(given, "file"))
+            if file is None:
+                raise RequestError("the adapter put no file of this ID", "unknown_file")
+            if not file.whole:
+                raise RequestError("the file has no last piece yet", "incomplete")
+            files.append(
+                {
+                    "name": named(given, "name"),
+                    "mime": named(given, "mime"),
+                    "data": file.data,
+                }
+            )
+        app = lease.macro.grant.app
+        self.shares.append(
+            {
+                "package": app,
+                "shortcut": named(args, "shortcut"),
+                "ref": ref,
+                "files": files,
+            }
+        )
+        answer = self.share_answers.pop(0) if self.share_answers else EXECUTED
+        if answer is None or answer["outcome"] != "failed":
+            self._did("share.send", app)
+        return answer
 
     async def _open(self, peer: _Peer, args: Message) -> Message:
         timeout, wait = lease_times(args, LEASE_TIMEOUT, LEASE_TIMEOUT)

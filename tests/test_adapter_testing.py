@@ -1,4 +1,5 @@
 import asyncio
+import io
 import re
 import subprocess
 import sys
@@ -47,6 +48,12 @@ text = ["field"]
 
 [macro.watch]
 """
+SHARING = f"""
+app = "{APP}"
+claims = ["notifications"]
+
+[macro.share]
+"""
 NOTES = f"""
 app = "{APP}"
 
@@ -59,7 +66,7 @@ text = ["note"]
 EMPTY = Screen(APP, View("note", clickable=True), View("save", "Save"))
 GONE = {"selector": {"text": "비밀 설정"}, "timeout": 0}
 UNLIKE = {"screen.info": ("width", "height", "rotation"), "input.text": ("screen",)}
-NOT_FAKED = {"files.put", "share.send"}
+NOT_COMPARED = {"files.put", "share.send"}
 SAVED = Screen(APP, View("list", children=(View(text="milk"),)))
 
 
@@ -126,9 +133,9 @@ class Parity(Beside):
         said = {
             op: [await self.compare(adapters, op, args) for args in rows]
             for op, rows in (*ALLOWED.items(), *REFUSED.items())
-            if op not in NOT_FAKED
+            if op not in NOT_COMPARED
         }
-        self.assertEqual(set(said), set(ALLOWED) - NOT_FAKED)
+        self.assertEqual(set(said), set(ALLOWED) - NOT_COMPARED)
 
     async def compare(self, adapters: list[Adapter], op: str, args: Any) -> Any:
         with self.subTest(op=op, args=args):
@@ -348,6 +355,63 @@ class Notes(unittest.IsolatedAsyncioTestCase):
                 await d.nodes()
         async with phone.screen("read", wait=0):
             pass
+
+
+class Share(unittest.IsolatedAsyncioTestCase):
+    async def asyncSetUp(self):
+        rights = Path(self.enterContext(tempfile.TemporaryDirectory())) / "r.toml"
+        rights.write_text(SHARING)
+        self.owner = await self.enterAsyncContext(
+            FakeOwner("notes", rights, after={("share.send", APP): SAVED})
+        )
+        self.phone = await asyncio.wait_for(connect("notes", self.owner.path), WAIT)
+        self.addAsyncCleanup(self.phone.close)
+
+    async def test_an_app_gets_the_bytes_of_a_share_and_shows_its_screen(self):
+        data = bytes(range(256)) * 1000
+        async with self.phone.put_file("a.png", "image/png", io.BytesIO(data)) as file:
+            self.assertEqual([*self.owner.files.values()], [data])
+            async with self.phone.screen("share") as d:
+                shared = await d.share("friend-7", [file], ref="invented:1")
+                self.assertTrue(await d(resourceId="list").exists)
+        self.assertEqual(shared, {"outcome": "executed"})
+        self.assertEqual(
+            self.owner.shares,
+            [
+                {
+                    "package": APP,
+                    "shortcut": "friend-7",
+                    "ref": "invented:1",
+                    "files": [{"name": "a.png", "mime": "image/png", "data": data}],
+                }
+            ],
+        )
+        async with asyncio.timeout(WAIT):
+            while self.owner.files:
+                await asyncio.sleep(0.01)
+
+    async def test_a_share_that_failed_reaches_no_app(self):
+        self.owner.share_answers = [{"outcome": "failed", "reason": "locked"}]
+        async with (
+            self.phone.put_file("a.png", "image/png", io.BytesIO(b"a")) as file,
+            self.phone.screen("share") as d,
+        ):
+            self.assertEqual(
+                await d.share("friend-7", [file]),
+                {"outcome": "failed", "reason": "locked"},
+            )
+            self.assertFalse(await d(resourceId="list").exists)
+
+    async def test_a_file_that_the_phone_lacks_is_refused_with_the_owners_reason(self):
+        async with self.phone.screen("share") as d:
+            gone = {"file": "gone", "name": "a.png", "mime": "image/png"}
+            with self.assertRaises(Refused) as refused:
+                await d.share("friend-7", [gone])
+            self.assertEqual(refused.exception.reason, "unknown_file")
+            await self.phone.call("files.put", file="half", data="aGkh", last=False)
+            with self.assertRaises(Refused) as refused:
+                await d.share("friend-7", [gone | {"file": "half"}])
+            self.assertEqual(refused.exception.reason, "incomplete")
 
 
 class File(unittest.TestCase):

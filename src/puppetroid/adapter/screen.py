@@ -209,9 +209,15 @@ class Device:
             **{name: value for name, value in given.items() if value is not None},
         )
 
-    def share(self, shortcut: str, files: Sequence[SharedFile]) -> Any:
+    def share(
+        self, shortcut: str, files: Sequence[SharedFile], ref: str | None = None
+    ) -> Any:
         return self._call(
-            "share.send", package=self._app, shortcut=shortcut, files=list(files)
+            "share.send",
+            ref=ref,
+            package=self._app,
+            shortcut=shortcut,
+            files=list(files),
         )
 
     def press(self, key: str) -> Any:
