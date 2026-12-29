@@ -11,6 +11,7 @@ pkgs.mkShellNoCC {
     ]))
     formatter
     pkgs.android-tools
+    pkgs.flac
     pkgs.scrcpy
     pkgs.ruff
     pkgs.ty
