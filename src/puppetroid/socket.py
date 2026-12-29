@@ -7,14 +7,15 @@ import struct
 import sys
 import time
 from collections.abc import Awaitable, Callable, Mapping, Sequence
-from dataclasses import asdict, replace
+from dataclasses import asdict, dataclass, replace
+from enum import Enum, auto
 from functools import partial
 from pathlib import Path
 from typing import TYPE_CHECKING, Any
 
 from . import phone
 from .adapter import access, frames
-from .adapter.access import Channel, Grants, Macro, Whole
+from .adapter.access import Apps, Channel, Grants, Macro, Whole
 from .adapter.frames import Frame, FrameError
 from .adapter.nodes import (
     Failed,
@@ -124,6 +125,11 @@ class Untrusted(Exception):
         self.outcome = outcome
 
 
+class Behind(Exception):
+    def __init__(self, version: int):
+        self.version = version
+
+
 def peer_uid(sock: socket.socket) -> int:
     if sys.platform == "linux":
         credentials = sock.getsockopt(
@@ -171,18 +177,36 @@ def _point(value: object, name: str) -> Point:
     return Point(_arg(value, "x", int), _arg(value, "y", int))
 
 
-def _reach(server: Uiautomator, macro: Macro | None, front: bool) -> Call:
-    if macro is None:
+class Needs(Enum):
+    NOTHING = auto()
+    ITS_NODES = auto()
+    ITS_FRONT = auto()
+
+
+@dataclass(frozen=True)
+class Reach:
+    apps: Callable[[], frozenset[str]]
+    fronted: frozenset[Needs]
+
+
+def _reached(server: Uiautomator, reach: Reach | None, needs: Needs) -> Call:
+    if reach is None:
         return server.call
-    apps = frozenset({macro.grant.app})
-    return Confined(server.call, lambda: apps, front)
+    return Confined(server.call, reach.apps, needs in reach.fronted)
 
 
-def _look(rest: int, macro: Macro | None, server: Uiautomator) -> Message:
-    call = _reach(server, macro, front=False)
-    rested = phone.rest(call, rest)
-    nodes = phone.read(call, None, True)
+def _look(rest: int, reach: Reach | None, server: Uiautomator) -> Message:
+    rested = phone.rest(_reached(server, reach, Needs.NOTHING), rest)
+    try:
+        nodes = phone.read(_reached(server, reach, Needs.ITS_NODES), None, True)
+    except OutsideGrant:
+        return {"unread": Failure.OUTSIDE_GRANT}
     return screen_json(nodes) | {"rested": rested}
+
+
+def _shown(screen: Message, version: int) -> Message:
+    counted = screen | {"version": version}
+    return counted if "unread" in screen else {"screen": counted}
 
 
 def _outcome(outcome: Outcome | Scrolled) -> Message:
@@ -284,8 +308,9 @@ class Connection:
             if unavailable is not None and request["op"] in WRITES:
                 raise RequestError(f"audit unavailable: {unavailable}")
             result = await OPS[request["op"]](self, args)
-        except OutsideGrant:
-            result = _outcome(Failed(Failure.OUTSIDE_GRANT))
+        except Behind as e:
+            outside = _outcome(Failed(Failure.OUTSIDE_GRANT))
+            result = outside | {"version": e.version}
         except RequestError as e:
             named = {} if e.reason is None else {"reason": e.reason}
             return {"id": id, "ok": False, "error": str(e)} | named, e.kept
@@ -406,11 +431,11 @@ class Connection:
 
     def alone(self) -> bool:
         live = self.lease is not None and self.lease.ended is None
-        return not live and self.whole()
+        return not live and self.leaseless()
 
-    def whole(self) -> bool:
+    def leaseless(self) -> bool:
         who = self.who()
-        return isinstance(who, access.Adapter) and isinstance(who.screen, Whole)
+        return isinstance(who, access.Adapter) and isinstance(who.screen, Whole | Apps)
 
     def screen(self) -> str:
         if self.alone():
@@ -422,15 +447,26 @@ class Connection:
             return self.owner.lease_timeouts[self.screen()]
         return self.held().timeout
 
-    def macro(self) -> Macro | None:
-        return None if self.lease is None or self.alone() else self.lease.macro
+    def listed(self) -> frozenset[str]:
+        spec = self.owner.adapters.get(self.bound())
+        screen = None if spec is None else spec.screen
+        return screen.packages if isinstance(screen, Apps) else frozenset()
 
-    async def look[T](self, work: Callable[[Call], T], front: bool) -> tuple[T, int]:
-        macro = self.macro()
+    def reach(self) -> Reach | None:
+        who = self.who()
+        if isinstance(who, access.Adapter) and isinstance(who.screen, Apps):
+            return Reach(self.listed, frozenset({Needs.ITS_NODES, Needs.ITS_FRONT}))
+        if self.lease is None or self.lease.macro is None or self.alone():
+            return None
+        apps = frozenset({self.lease.macro.grant.app})
+        return Reach(lambda: apps, frozenset({Needs.ITS_FRONT}))
+
+    async def look[T](self, work: Callable[[Call], T], needs: Needs) -> tuple[T, int]:
+        reach = self.reach()
 
         def looked(server: Uiautomator) -> T | OutsideGrant:
             try:
-                return work(_reach(server, macro, front))
+                return work(_reached(server, reach, needs))
             except OutsideGrant as e:
                 return e
 
@@ -439,27 +475,27 @@ class Connection:
         else:
             found, version = await self.owner.op(self.held(), looked)
         if isinstance(found, OutsideGrant):
-            raise found
+            raise Behind(version)
         return found, version
 
     async def act(
         self,
         args: dict[str, Any],
         work: Callable[[Call], Outcome | Scrolled],
-        front: bool,
+        needs: Needs,
     ) -> Message:
         rest = rest_time(args, self.longest)
-        macro = self.macro()
-        look = None if rest is None else partial(_look, rest, macro)
+        reach = self.reach()
+        look = None if rest is None else partial(_look, rest, reach)
 
         def then(server: Uiautomator) -> tuple[Outcome | Scrolled, Message | None]:
             try:
-                outcome = work(_reach(server, macro, front))
+                outcome = work(_reached(server, reach, needs))
             except OutsideGrant:
                 outcome = Failed(Failure.OUTSIDE_GRANT)
             if isinstance(outcome, Unknown):
                 raise Untrusted(outcome)
-            if macro is not None and isinstance(outcome, Failed):
+            if reach is not None and isinstance(outcome, Failed):
                 outcome = replace(outcome, detail=None)
             if look is None:
                 return outcome, None
@@ -475,7 +511,7 @@ class Connection:
                 )
             else:
                 seen = _arg(args, "seen", int)
-                if not self.whole():
+                if not self.leaseless():
                     raise RequestError("seen is for an adapter with the screen")
                 if not self.alone():
                     raise RequestError("an op inside a lease takes no seen")
@@ -486,18 +522,21 @@ class Connection:
             if e.__cause__ is not None:
                 log(f"{self.screen()}: no read after a popup: {e.__cause__}")
             stale = {"outcome": "failed", "reason": "stale", "version": e.version}
-            if e.popup is not None:
-                stale["popup"] = e.popup
-            if e.screen is not None:
-                stale["screen"] = e.screen | {"version": e.version}
-            return stale
+            if e.popup is None or (
+                reach is not None and e.popup.app not in reach.apps()
+            ):
+                return stale
+            shown = {} if e.screen is None else _shown(e.screen, e.version)
+            return stale | {"popup": e.popup.name} | shown
         except Untrusted as e:
             if e.__cause__ is not None:
                 log(f"{self.screen()}: no read after a write: {e.__cause__}")
             return _outcome(e.outcome)
-        if screen is None:
-            return _outcome(outcome)
-        return _outcome(outcome) | {"screen": screen | {"version": version}}
+        if screen is not None:
+            return _outcome(outcome) | _shown(screen, version)
+        if outcome == Failed(Failure.OUTSIDE_GRANT):
+            return _outcome(outcome) | {"version": version}
+        return _outcome(outcome)
 
     def companion(self) -> tuple[str, Companion]:
         name = self.bound()
@@ -774,19 +813,29 @@ async def share_send(connection: Connection, args: dict[str, Any]) -> Message:
     )
 
 
+def _admitted[T: str | None](call: Call, app: T) -> T:
+    if isinstance(call, Confined):
+        call.admit(app)
+    return app
+
+
 async def app_start(connection: Connection, args: dict[str, Any]) -> Message:
     owner = connection.owner
     if args.get("url") is None:
         package = _named(args, "package")
         device = connection.screen()
         return await connection.act(
-            args, lambda call: owner.launch(device, package), front=False
+            args,
+            lambda call: owner.launch(device, _admitted(call, package)),
+            Needs.NOTHING,
         )
     url = _url(args)
     app = None if args.get("package") is None else _named(args, "package")
     device = connection.screen()
     return await connection.act(
-        args, lambda call: owner.view(device, url, app), front=False
+        args,
+        lambda call: owner.view(device, url, _admitted(call, app)),
+        Needs.NOTHING,
     )
 
 
@@ -795,7 +844,7 @@ async def screen_read(connection: Connection, args: dict[str, Any]) -> Message:
     scope = None if within is None else _selector(within, "within")
     every = _flag(args, "all")
     nodes, version = await connection.look(
-        lambda call: phone.read(call, scope, every), front=False
+        lambda call: phone.read(call, scope, every), Needs.ITS_NODES
     )
     return screen_json(nodes) | {"version": version}
 
@@ -804,11 +853,11 @@ async def screen_wait(connection: Connection, args: dict[str, Any]) -> Message:
     until, selector, timeout = awaited(args, connection.longest)
     if selector is None:
         rested, version = await connection.look(
-            lambda call: phone.rest(call, timeout), front=False
+            lambda call: phone.rest(call, timeout), Needs.ITS_NODES
         )
         return {"met": rested, "version": version}
     waited, version = await connection.look(
-        lambda call: phone.wait(call, selector, until, timeout), front=False
+        lambda call: phone.wait(call, selector, until, timeout), Needs.ITS_NODES
     )
     if waited.nodes is None:
         return {"met": waited.met, "version": version}
@@ -820,12 +869,12 @@ async def screen_wait(connection: Connection, args: dict[str, Any]) -> Message:
 
 
 async def screen_info(connection: Connection, args: dict[str, Any]) -> Message:
-    window, version = await connection.look(phone.window, front=True)
+    window, version = await connection.look(phone.window, Needs.ITS_FRONT)
     return asdict(window) | {"version": version}
 
 
 async def screen_toast(connection: Connection, args: dict[str, Any]) -> Message:
-    text, version = await connection.look(phone.last_toast, front=True)
+    text, version = await connection.look(phone.last_toast, Needs.ITS_FRONT)
     return {"text": text, "version": version}
 
 
@@ -836,7 +885,7 @@ async def screen_scroll(connection: Connection, args: dict[str, Any]) -> Message
     return await connection.act(
         args,
         lambda call: phone.scroll(call, container, target, along),
-        front=True,
+        Needs.ITS_FRONT,
     )
 
 
@@ -852,7 +901,7 @@ async def input_tap(connection: Connection, args: dict[str, Any]) -> Message:
     )
     long = _flag(args, "long")
     return await connection.act(
-        args, lambda call: phone.tap(call, target, long), front=False
+        args, lambda call: phone.tap(call, target, long), Needs.ITS_NODES
     )
 
 
@@ -860,15 +909,14 @@ async def input_text(connection: Connection, args: dict[str, Any]) -> Message:
     selector = _selector(args.get("selector"), "selector")
     text = _arg(args, "text", str)
     return await connection.act(
-        args, lambda call: phone.set_text(call, selector, text), front=False
+        args, lambda call: phone.set_text(call, selector, text), Needs.ITS_NODES
     )
 
 
 async def input_key(connection: Connection, args: dict[str, Any]) -> Message:
     key = _choice(args, "key", {key.name.lower(): key for key in Key})
-    return await connection.act(
-        args, lambda call: phone.press_key(call, key), front=key is not Key.HOME
-    )
+    needs = Needs.NOTHING if key is Key.HOME else Needs.ITS_FRONT
+    return await connection.act(args, lambda call: phone.press_key(call, key), needs)
 
 
 async def input_swipe(connection: Connection, args: dict[str, Any]) -> Message:
@@ -884,13 +932,13 @@ async def input_swipe(connection: Connection, args: dict[str, Any]) -> Message:
         return await connection.act(
             args,
             lambda call: phone.swipe_across(call, selector, toward),
-            front=True,
+            Needs.ITS_FRONT,
         )
     start = _point(args.get("from"), "from")
     end = _point(args.get("to"), "to")
     ms = _whole(args, "ms", MAX_SWIPE_MS)
     return await connection.act(
-        args, lambda call: phone.swipe(call, start, end, ms), front=True
+        args, lambda call: phone.swipe(call, start, end, ms), Needs.ITS_FRONT
     )
 
 

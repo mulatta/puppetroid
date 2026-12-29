@@ -193,6 +193,7 @@ def _rights(given: dict[str, Any]) -> list[str]:
     ]
     return [
         *(["the whole screen"] if given["screen"] else []),
+        *(f"the screen of {app}" for app in given["apps"]),
         *(f"reads {channel}" for channel in given["reads"]),
         *(f"acts on {claim}" for claim in given["claims"]),
         *macros,

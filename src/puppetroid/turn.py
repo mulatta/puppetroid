@@ -11,6 +11,7 @@ from typing import Any, Literal
 from .adapter.access import Macro
 from .adapter.request import NO_LEASE, TIMED_OUT
 from .peer import Peer
+from .phone import Popup
 
 
 class LeaseError(Exception):
@@ -56,7 +57,7 @@ class Stale(Exception):
     def __init__(
         self,
         version: int,
-        popup: str | None = None,
+        popup: Popup | None = None,
         screen: dict[str, Any] | None = None,
     ):
         super().__init__(f"the screen changed since version {version}")

@@ -431,7 +431,7 @@ class FakeOwner:
             case "screen.wait":
                 return await self._wait(lease, args) | {"version": self.version}
             case "screen.info" | "screen.toast" if self.shown.app != app:
-                return failed_json(Failed(Failure.OUTSIDE_GRANT))
+                return self._outside()
             case "screen.info":
                 size = {"width": WIDTH, "height": HEIGHT, "rotation": 0}
                 return size | {"package": app} | version
@@ -445,6 +445,9 @@ class FakeOwner:
         return outcome | {
             "screen": seen | {"rested": _rests(rest), "version": self.version}
         }
+
+    def _outside(self) -> Message:
+        return failed_json(Failed(Failure.OUTSIDE_GRANT)) | {"version": self.version}
 
     def _nodes(self, app: str) -> list[Node]:
         return of_apps(self.shown.nodes, {app})
@@ -477,7 +480,7 @@ class FakeOwner:
                 return {"outcome": "done"}
             case "input.key":
                 if behind and args["key"] != "home":
-                    return failed_json(Failed(Failure.OUTSIDE_GRANT))
+                    return self._outside()
                 self._did(op, args["key"])
                 return {"outcome": "done"}
             case "screen.scroll":
@@ -485,7 +488,7 @@ class FakeOwner:
                 target = selector(args.get("target"), "target")
                 along = axis(args)
                 if behind:
-                    return failed_json(Failed(Failure.OUTSIDE_GRANT))
+                    return self._outside()
                 node = pick(nodes, container)
                 if isinstance(node, Failed):
                     return failed_json(node)
@@ -501,7 +504,7 @@ class FakeOwner:
             case "input.swipe":
                 more = (direction(args).value,)
                 if behind:
-                    return failed_json(Failed(Failure.OUTSIDE_GRANT))
+                    return self._outside()
             case _:
                 more = ()
         node = pick_enabled(nodes, wanted)

@@ -32,6 +32,11 @@ RIGHTS: dict[str, Any] = CONFIG | {
             },
         },
         "plain": {"device": "phone", "user": "plain"},
+        "shopper": {
+            "device": "phone",
+            "user": "shopper",
+            "apps": [APP, "com.example.cafe"],
+        },
     },
 }
 PRINTED = """\
@@ -45,6 +50,8 @@ messenger on phone: macro send taps open
 messenger on phone: macro send taps submit
 messenger on phone: macro send fills message
 plain on phone: no rights
+shopper on phone: the screen of com.example.cafe
+shopper on phone: the screen of com.example.messenger
 texts on tablet: reads calls
 texts on tablet: reads sms
 texts on tablet: acts on sms
@@ -62,7 +69,7 @@ class Running(Operated):
         await super().asyncSetUp()
         self.users.uids |= {
             name: self.users.stranger + n
-            for n, name in enumerate(("agent", "messenger", "plain"), 1)
+            for n, name in enumerate(("agent", "messenger", "plain", "shopper"), 1)
         }
         self.assertTrue(self.owner.load(), self.owner.config_error)
 
@@ -127,6 +134,7 @@ class Given(Forwarded):
         for adapter, said in (
             ({"claims": ["sms"]}, "adapters.plain.claims"),
             ({"grants": {"send": {}}}, "adapters.plain.grants.send.app"),
+            ({"apps": []}, "adapters.plain.apps"),
             ({"device": "gone"}, "adapters.plain.device"),
         ):
             with self.subTest(adapter=adapter):

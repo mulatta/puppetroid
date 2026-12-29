@@ -663,15 +663,15 @@ class Owner:
                 version = turn.version
                 if closed is not None and seen:
                     if not answered:
-                        raise Stale(version, closed.name)
+                        raise Stale(version, closed)
                     try:
                         screen = (
                             None if look is None else await self._write(look, server)
                         )
                     except CommandFailed as e:
-                        raise Stale(version, closed.name) from e
+                        raise Stale(version, closed) from e
                     turn.server_started(connection)
-                    raise Stale(version, closed.name, screen)
+                    raise Stale(version, closed, screen)
                 if not answered:
                     raise Untrusted(Unknown())
                 turn.version += 1

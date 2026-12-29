@@ -83,13 +83,16 @@ connection before its `hello`, an adapter, an adapter with `notifications`,
 with `sms`, with `calls`, or with `screen`, or the CLI. It answers when the
 op's `peers` names one of them. No handler checks the peer again, so the file
 is the whole rule, and an op that the file does not list is refused to every
-peer. An adapter is `screen` when its `requires` sets `screen` or when it has
-[`grants`](adapters.md#adapter-options), whether or not its device has a companion. The
+peer. An adapter is `screen` when its `requires` sets `screen`, when it has
+[`grants`](adapters.md#adapter-options), or when it has a list of apps, whether
+or not its device has a companion. The
 lease and the [phone ops](screen.md#phone-ops) list `screen` and the CLI, so an adapter
 with neither gets `adapter '<name>' requires no screen`, and nothing reaches
 the phone. For an adapter with grants the gate then checks the op and its
 arguments against the grant of the lease, see
-[The screen of a macro](screen.md#the-screen-of-a-macro).
+[The screen of a macro](screen.md#the-screen-of-a-macro). For an adapter with a
+list of apps it checks them against the list, see
+[The apps of an adapter](screen.md#the-apps-of-an-adapter).
 
 The gate is the function `decide` in
 [`access.py`](../../src/puppetroid/adapter/access.py) of the adapter package. It
@@ -164,7 +167,7 @@ joins.
 | `call.subscribe`, `call.answer`, `call.dial`, `call.end`, `call.audio` | Follows the phone's calls, answers one, places one, ends or declines one, and carries the audio of one. They need no lease. See [Call ops](calls.md#call-ops) |
 | `call.recording` | Writes the hashes of a recording that the adapter keeps of a call into the audit. It reaches no phone. See [Recordings of a call](calls.md#recordings-of-a-call) |
 | `health.report` | Stores the adapter's findings about state inside its app. The owner writes them to `status.json` with the reason `UNHEALTHY` |
-| `lease.open`, `lease.close` | Takes and gives back the device's write turn, with a timeout, for the CLI and for an adapter whose `requires` sets `screen` or that has `grants`. See [The write turn](write-turn.md#the-write-turn) and [A lease of the CLI](#a-lease-of-the-cli) |
+| `lease.open`, `lease.close` | Takes and gives back the device's write turn, with a timeout, for the CLI and for an adapter whose `requires` sets `screen` or that has `grants` or a list of apps. See [The write turn](write-turn.md#the-write-turn) and [A lease of the CLI](#a-lease-of-the-cli) |
 | `device.info` | Planned. Reads the OS state of the phone: battery level and temperature, whether the screen is on, and the app in front. It needs no lease |
 | `screen.capture` | Planned in [the control plan](../plan/screen.md#tasks). Returns an image of the screen with its `version`. Only an adapter whose `requires` sets `screen` calls it |
 | `handoff.request`, `handoff.take`, `handoff.return` | Planned. Moves the write turn between an adapter and an operator. See [Handoff](../plan/handoff.md#handoff) |
@@ -432,6 +435,7 @@ entry for each adapter that the owner runs with. `puppetroid access` prints it.
 | `reads` | The channels that it may read: `calls`, `sms`, and `notifications/<package>` |
 | `claims` | The channels that it may act on |
 | `screen` | Whether it has the whole screen |
+| `apps` | The packages of [its list of apps](screen.md#the-apps-of-an-adapter), or an empty list |
 | `grants` | For each macro, `app`, `tap` and `text`, with the IDs as [the adapter's file](adapters.md#the-adapters-file) writes them |
 
 The owner answers from the config that it runs with. The file on the host can
