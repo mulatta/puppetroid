@@ -765,8 +765,9 @@ chat that does not exist. Errors are a status and `{"error": …}`:
 and `unavailable` (503).
 
 A body ends where its one `Content-Length` says. A request with a
-`Transfer-Encoding` or a second `Content-Length` gets `invalid_request`, and the
-connection closes, so that no part of its body is read as the next request.
+`Transfer-Encoding`, a second `Content-Length` or a header line that cannot be read
+gets `invalid_request`, and the connection closes, so that no part of its body is
+read as the next request.
 
 ## MCP
 

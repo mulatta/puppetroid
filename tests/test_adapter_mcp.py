@@ -97,6 +97,7 @@ class Invented(unittest.TestCase):
             ("POST", "Transfer-Encoding: chunked"),
             ("POST", "Transfer-Encoding: chunked\r\nContent-Length: 0"),
             ("POST", f"Content-Length: 0\r\nContent-Length: {len(inner)}"),
+            ("POST", f"Content-Length : {len(inner)}"),
             ("GET", f"Content-Length: {len(inner)}"),
             ("DELETE", f"Content-Length: {len(inner)}"),
         ):

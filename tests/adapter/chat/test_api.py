@@ -907,6 +907,7 @@ class SentFiles(ApiCase):
                 "Transfer-Encoding: chunked",
                 "Transfer-Encoding: chunked\r\nContent-Length: 0",
                 f"Content-Length: 0\r\nContent-Length: {len(inner)}",
+                f"Content-Length : {len(inner)}",
             ):
                 with (
                     self.subTest(path=path, unclear=unclear),

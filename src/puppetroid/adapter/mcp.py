@@ -1,4 +1,5 @@
 import base64
+import email.errors
 import email.message
 import json
 import socket
@@ -180,6 +181,10 @@ def body_length(headers: Headers) -> int | None:
     length = lengths[0]
     if (
         "Transfer-Encoding" in headers
+        or any(
+            isinstance(defect, email.errors.MissingHeaderBodySeparatorDefect)
+            for defect in headers.defects
+        )
         or len(lengths) > 1
         or not length.isascii()
         or not length.isdigit()
