@@ -69,6 +69,7 @@ testers.runNixOSTest {
           device = "phone1";
           package = invented;
           claims = [ "notifications/${testPackage}" ];
+          grants.share.app = testPackage;
           requires.apps.${testPackage} = {
             state = "installed";
             apk = companion-test;
@@ -121,12 +122,19 @@ testers.runNixOSTest {
         assert not answer["isError"], answer
         return json.loads(answer["text"])
 
+    def call(token, path, options=""):
+        said = machine.succeed(
+            f"curl -s -w '\n%{{http_code}}' -H 'Authorization: Bearer {token}' {options} http://127.0.0.1:7441/v1/{path}"
+        )
+        body, status = said.rsplit("\n", 1)
+        return int(status), json.loads(body)
+
     with subtest("an agent lists the chats, reads a message of the test app and answers it once"):
         adb = "ADB_SERVER_SOCKET=localfilesystem:/run/puppetroid/adb/adb.sock adb -s emulator-5554"
         first, third = "${tokens.first}", "${tokens.third}"
 
-        def write(message):
-            machine.succeed(f"{adb} shell am broadcast --include-stopped-packages -n ${testPackage}/.Invented --es chat 2003 --el message {message} >&2")
+        def write(message, extras=""):
+            machine.succeed(f"{adb} shell am broadcast --include-stopped-packages -n ${testPackage}/.Invented --es chat 2003 --el message {message} {extras} >&2")
 
         machine.wait_until_succeeds("journalctl -u puppetroid | grep -q 'phone1: companion link up'", timeout=300)
         machine.succeed("puppetroid-invented chats allow 2003 --send first --read third")
@@ -166,6 +174,60 @@ testers.runNixOSTest {
         machine.sleep(5)
         replies = machine.succeed(f"{adb} logcat -d -s PuppetroidTestApp:I -v raw | grep '^reply: '").splitlines()
         assert replies == ["reply: invented by an agent"], replies
+
+    def converse(message, shortcut):
+        machine.succeed(f"{adb} shell am broadcast --include-stopped-packages -n ${testPackage}/.Friend --es id {shortcut} >&2")
+        write(message, f"--es shortcut {shortcut}")
+        machine.wait_until_succeeds(f"puppetroid-invented messages --chat 2003 | wc -l | grep -qx {message}", timeout=60)
+
+    def post_file(name):
+        return call(first, f"'outbox/files?chat_id=2003&client_key={name}&name={name}'", f"--data-binary @/tmp/{name}")
+
+    def becomes(item, state):
+        machine.wait_until_succeeds(
+            f"curl -sf -H 'Authorization: Bearer {first}' http://127.0.0.1:7441/v1/outbox/{item['id']} | grep -q '\"state\": \"{state}\"'",
+            timeout=120,
+        )
+
+    def said_by_the_app(shortcut):
+        logged = machine.succeed(f"{adb} logcat -d -v raw -s PuppetroidTestApp:I").splitlines()
+        return [line for line in logged if shortcut in line]
+
+    def nothing_stays_behind():
+        machine.wait_until_succeeds("test -z \"$(ls -A /var/lib/puppetroid-invented/outgoing)\"", timeout=30)
+        machine.wait_until_succeeds(f"test -z \"$({adb} shell su 0 ls /data/data/puppetroid.companion/cache/files 2>/dev/null)\"", timeout=30)
+
+    with subtest("a file goes from a request to the app that shows it"):
+        machine.succeed(f"{adb} shell 'svc power stayon true; input keyevent WAKEUP'")
+        machine.succeed("head -c 1048576 /dev/urandom > /tmp/a.png; head -c 1048576 /dev/urandom > /tmp/b.png")
+        converse(3, "friend-7")
+        status, queued = post_file("a.png")
+        assert (status, queued["state"]) == (202, "queued"), (status, queued)
+        becomes(queued, "executed")
+        sha256 = machine.succeed("sha256sum /tmp/a.png").split()[0]
+        assert said_by_the_app("friend-7") == [
+            "share: 1 to friend-7",
+            f"shared: friend-7 a.png 1048576 image/png {sha256}",
+        ], said_by_the_app("friend-7")
+        assert post_file("a.png") == (202, queued | {"state": "executed"})
+        nothing_stays_behind()
+
+    with subtest("a file whose service was killed after the share is unknown and never goes again"):
+        converse(4, "opens-after-20")
+        status, queued = post_file("b.png")
+        assert (status, queued["state"]) == (202, "queued"), (status, queued)
+        machine.wait_until_succeeds(f"{adb} logcat -d -s PuppetroidTestApp:I | grep -q 'share: 1 to opens-after-20'", timeout=60)
+        becomes(queued, "sending")
+        machine.succeed("systemctl kill -s KILL puppetroid-invented.service")
+        becomes(queued, "unknown")
+        nothing_stays_behind()
+        machine.wait_until_succeeds("curl -sf http://127.0.0.1:7441/healthz", timeout=60)
+        assert post_file("b.png") == (202, queued | {"state": "unknown"})
+        machine.sleep(30)
+        assert said_by_the_app("opens-after-20") == [
+            "share: 1 to opens-after-20",
+            "shared: opens-after-20 FileNotFoundException",
+        ], said_by_the_app("opens-after-20")
         machine.succeed("puppetroid-invented chats deny 2003")
 
     with subtest("a client reads a photo by the ID that its message lists"):
@@ -185,13 +247,6 @@ testers.runNixOSTest {
         machine.succeed(f"{api}/files/{file['id']} | cmp - /tmp/photo")
         machine.fail(f"{api}/files/{photo['seq']}")
         machine.fail(f"curl -sf http://127.0.0.1:7441/v1/files/{file['id']}")
-
-    def call(token, path, options=""):
-        said = machine.succeed(
-            f"curl -s -w '\n%{{http_code}}' -H 'Authorization: Bearer {token}' {options} http://127.0.0.1:7441/v1/{path}"
-        )
-        body, status = said.rsplit("\n", 1)
-        return int(status), json.loads(body)
 
     def answer(token, key):
         body = json.dumps({"chat_id": "2002", "text": "invented answer", "client_key": key})

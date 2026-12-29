@@ -40,6 +40,7 @@ public final class Invented extends BroadcastReceiver {
                 .build();
         manager.notify(ID, new Notification.Builder(context, "chat")
                 .setSmallIcon(android.R.drawable.ic_dialog_email)
+                .setShortcutId(intent.getStringExtra("shortcut"))
                 .setStyle(new Notification.MessagingStyle(new Person.Builder().setName("나").build())
                         .addMessage(said))
                 .addExtras(chat)
