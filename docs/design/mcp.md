@@ -2,7 +2,8 @@
 
 `puppetroid adapter-mcp` lets an agent read and drive the screen of one
 device over MCP. It is an adapter like any other: it runs as its own user,
-says `hello` with its name, and its `requires` sets `screen`. It holds no
+says `hello` with its name, and its host says in `screenMcp.apps` which apps it
+may use, or `"all"`, see [The apps of an agent](#the-apps-of-an-agent). It holds no
 lease. Each tool call is one op, run [outside a lease](screen.md#a-phone-op-outside-a-lease),
 and one audit record of `adapter:<name>` whose `ref` is
 `<client>:<JSON-RPC id>`.
@@ -330,6 +331,14 @@ These were not chosen:
   and has no service that the module declares, unlike the chat adapters.
 
 ## The apps of an agent
+
+A host sets `screenMcp.apps` to a list of packages or to `"all"`. There is no default,
+and evaluation fails without it. An agent with the whole screen can open a messenger
+and read or write in a chat that [a chat adapter](chat.md) keeps from every
+agent, so the host has to choose that. The list belongs to the adapter and holds for
+each of its clients. A host with two lists declares two adapters. Each app of the
+list becomes `apps.<package>.state = "installed"` in `requires`, as the app of
+[the adapter's file](adapters.md#the-adapters-file) does.
 
 The owner holds the adapter to [its list of apps](screen.md#the-apps-of-an-adapter),
 and the adapter checks nothing itself. While an app is in front that the list

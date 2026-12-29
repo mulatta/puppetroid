@@ -26,7 +26,9 @@ let
       ];
     }).config;
 
-  packageName = types.strMatching "[A-Za-z][A-Za-z0-9_]*(\\.[A-Za-z][A-Za-z0-9_]*)*";
+  packageName = import ./package-name.nix { inherit lib; };
+
+  listed = a: lib.optionals (a.screenMcp.enable && lib.isList a.screenMcp.apps) a.screenMcp.apps;
 
   resourceNames =
     what:
@@ -164,6 +166,9 @@ let
         inherit (a) device user;
         claims = lib.sort lib.lessThan (lib.unique a.claims);
         requires = deviceJson (requires a);
+      }
+      // lib.optionalAttrs (listed a != [ ]) {
+        apps = lib.sort lib.lessThan (lib.unique (listed a));
       }
       // lib.optionalAttrs (a.grants != { }) {
         grants = lib.mapAttrs (_: grant: {
@@ -396,9 +401,9 @@ in
                   What each macro of the adapter may do on the screen, by the
                   macro's name. {option}`rights` sets them from the adapter's
                   file, and an adapter without a file sets them here. An
-                  adapter has grants or the whole screen, so grants beside
-                  `screen = true` in {option}`requires`, which
-                  {option}`screenMcp.enable` sets too, fail evaluation and
+                  adapter has grants, a list of apps or the whole screen, so
+                  grants beside {option}`screenMcp.apps` or beside
+                  `screen = true` in {option}`requires` fail evaluation and
                   parsing. The owner holds each lease of such an adapter to
                   one grant, and refuses a tap or a text on any other ID, see
                   [The screen of a macro](../design/screen.md#the-screen-of-a-macro).
@@ -420,7 +425,8 @@ in
                   merges it into the declaration of {option}`device`. When the
                   device and an adapter, or two adapters, give one item
                   different values, evaluation fails. An adapter gets the
-                  whole screen only when it sets `screen = true` here, see
+                  whole screen only when it sets `screen = true` here, as
+                  {option}`screenMcp.apps` does with `"all"`, see
                   [The socket](../design/owner.md#the-socket).
                 '';
               };
@@ -554,6 +560,14 @@ in
     ++ lib.mapAttrsToList (name: a: {
       assertion = a.grants == { } || !(requires a).screen;
       message = "puppetroid.adapters.${name}.grants: requires.screen gives the whole screen, so the grants ${lib.concatStringsSep ", " (lib.attrNames a.grants)} would limit nothing. Remove one of the two.";
+    }) cfg.adapters
+    ++ lib.mapAttrsToList (name: a: {
+      assertion = listed a == [ ] || a.grants == { };
+      message = "puppetroid.adapters.${name}.grants: an adapter has a list of apps or grants, not both. Remove screenMcp.apps or the grants ${lib.concatStringsSep ", " (lib.attrNames a.grants)}.";
+    }) cfg.adapters
+    ++ lib.mapAttrsToList (name: a: {
+      assertion = listed a == [ ] || !(requires a).screen;
+      message = "puppetroid.adapters.${name}.screenMcp.apps: requires.screen gives the whole screen, so the list would limit nothing. Remove one of the two.";
     }) cfg.adapters
     ++ lib.concatLists (
       lib.mapAttrsToList (

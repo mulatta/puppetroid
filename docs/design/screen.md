@@ -397,8 +397,8 @@ An adapter with [`grants`](adapters.md#adapter-options) drives the screen in mac
 each lease that it opens belongs to one. `lease.open` names the macro in
 `grant`, and the lease keeps that grant until it ends. The owner refuses a
 lease without `grant` to such an adapter, and a `grant` to the CLI and to an
-adapter with the whole screen. An adapter with grants runs no phone op outside
-a lease and sends no `seen`.
+adapter with the whole screen or with a list of apps. An adapter with grants runs
+no phone op outside a lease and sends no `seen`.
 
 | Op | What the grant allows |
 | --- | --- |

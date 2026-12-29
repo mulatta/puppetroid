@@ -9,6 +9,7 @@
 let
   testPackage = "puppetroid.testapp";
   token = "a-bearer-token-made-for-this-test";
+  limitedToken = "another-bearer-token-made-for-this-test";
 
   emulator = callPackage ./emulator.nix { };
 
@@ -44,7 +45,17 @@ testers.runNixOSTest {
           };
           screenMcp = {
             enable = true;
+            apps = "all";
             clients.first.tokenHash = "sha256:${builtins.hashString "sha256" token}";
+          };
+        };
+        adapters.limited = {
+          device = "phone";
+          screenMcp = {
+            enable = true;
+            apps = [ testPackage ];
+            listen = "127.0.0.1:7443";
+            clients.first.tokenHash = "sha256:${builtins.hashString "sha256" limitedToken}";
           };
         };
         adapters.test = {
@@ -61,6 +72,7 @@ testers.runNixOSTest {
       users.groups.test-adapter = { };
 
       systemd.services.puppetroid-agent.wantedBy = lib.mkForce [ ];
+      systemd.services.puppetroid-limited.wantedBy = lib.mkForce [ ];
 
       environment.systemPackages = [
         pkgs.android-tools
@@ -431,6 +443,76 @@ testers.runNixOSTest {
         owned = [r["ms"] for r in calls("adapter:agent") if r["op"] == "input.tap"][-5:]
         print(f"owner's input.tap of each step: {owned} ms")
         print(f"agent step of click: median {statistics.median(per_step):.2f} s of {len(per_step)}, from {min(per_step):.2f} to {max(per_step):.2f}, each " + ", ".join(f"{t:.2f}" for t in per_step))
+
+    with subtest("an agent with a list of apps uses the one on it, and gets nothing of another that comes to the front"):
+        adb = "ADB_SERVER_SOCKET=localfilesystem:/run/puppetroid/adb/adb.sock adb -s emulator-5554"
+        settings = "com.android.settings"
+        hidden = "an app is in front that you may not use, so nothing of it is shown."
+        spoken = "목록에 있는 앱"
+
+        def limited(*steps):
+            output = machine.succeed(f"mcp-client http://127.0.0.1:7443/mcp ${limitedToken} {shlex.quote(json.dumps(steps))}")
+            return show([json.loads(line) for line in output.splitlines()])[1:]
+
+        def in_front():
+            _, read = adapter("test-adapter", "test", ["screen.read", {"all": True}])
+            return read["result"]["package"], [n["text"] for n in read["result"]["nodes"] if n["text"]]
+
+        machine.succeed("systemctl start puppetroid-limited.service")
+        machine.wait_for_open_port(7443)
+        machine.succeed(f"{adb} shell input keyevent KEYCODE_HOME")
+        machine.sleep(3)
+        launcher, refused, by_link, opened, typed, sent = limited(
+            ["nodes", {}],
+            ["app_start", {"package_name": settings}],
+            ["app_start", {"url": "puppetroid-test://notice"}],
+            ["app_start", {"package_name": "${testPackage}"}],
+            ["set_text", {**field, "text": spoken}],
+            ["click", send],
+        )
+        assert launcher["isError"] and unnamed(launcher).startswith(f"Screen NAME: {hidden}"), launcher
+        for answer in (refused, by_link):
+            assert answer["isError"] and "may use only ${testPackage}" in answer["text"], answer
+        assert [(a["isError"], said(a)) for a in (opened, typed, sent)] == [(False, "done")] * 3, (opened, typed, sent)
+        assert 'button "보내기" [' in opened["text"] and f'\n+ text "{spoken}"' in sent["text"], (opened, sent)
+
+        machine.succeed(f"{adb} shell am start -W -a android.settings.SETTINGS")
+        machine.sleep(3)
+        front, texts = in_front()
+        assert front == settings and len(texts) > 5, (front, texts)
+        seen_there = {"text": texts[-1]}
+        whole = {"className": "android.widget.FrameLayout", "instance": 0}
+        before = len(calls("adapter:limited"))
+        behind = limited(
+            ["nodes", {}],
+            ["nodes", {"within": whole}],
+            ["wait", {**seen_there, "timeout": 1}],
+            ["wait", {**seen_there, "exists": False, "timeout": 1}],
+            ["wait_idle", {"timeout": 2}],
+            ["info", {}],
+            ["click", seen_there],
+            ["long_click", seen_there],
+            ["set_text", {"className": "android.widget.EditText", "text": spoken}],
+            ["scroll", {"container": whole, "text": texts[-1]}],
+            ["swipe", {**whole, "direction": "up"}],
+            ["press", {"key": "back"}],
+            ["press", {"key": "enter"}],
+        )
+        assert all(a["isError"] and hidden in a["text"] for a in behind), behind
+        assert in_front() == (settings, texts), (texts, in_front())
+        made = calls("adapter:limited")[before:]
+        assert [r["result"] for r in made] == ["failed: outside_grant"] * len(behind), made
+        told = json.dumps([behind, made], ensure_ascii=False)
+        assert settings not in told and not [text for text in texts if len(text) > 3 and text in told], (texts, told)
+
+        _, away, back = limited(
+            ["nodes", {}],
+            ["press", {"key": "home"}],
+            ["app_start", {"package_name": "${testPackage}"}],
+        )
+        assert not away["isError"] and unnamed(away).startswith(f"done. Screen NAME after it: {hidden}"), away
+        assert not back["isError"] and 'button "보내기" [' in back["text"], back
+        print(f"settings: {len(texts)} texts on the screen, none told")
 
     with subtest("the audit holds one record per tool call that reached the owner, and its chain verifies"):
         def reached(answer):

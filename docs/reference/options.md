@@ -1302,9 +1302,9 @@ string
 What each macro of the adapter may do on the screen, by the
 macro’s name\. ` rights ` sets them from the adapter’s
 file, and an adapter without a file sets them here\. An
-adapter has grants or the whole screen, so grants beside
-` screen = true ` in ` requires `, which
-` screenMcp.enable ` sets too, fail evaluation and
+adapter has grants, a list of apps or the whole screen, so
+grants beside ` screenMcp.apps ` or beside
+` screen = true ` in ` requires ` fail evaluation and
 parsing\. The owner holds each lease of such an adapter to
 one grant, and refuses a tap or a text on any other ID, see
 [The screen of a macro](\.\./design/screen\.md\#the-screen-of-a-macro)\.
@@ -1447,7 +1447,8 @@ device options, such as
 merges it into the declaration of ` device `\. When the
 device and an adapter, or two adapters, give one item
 different values, evaluation fails\. An adapter gets the
-whole screen only when it sets ` screen = true ` here, see
+whole screen only when it sets ` screen = true ` here, as
+` screenMcp.apps ` does with ` "all" `, see
 [The socket](\.\./design/owner\.md\#the-socket)\.
 
 
@@ -1530,9 +1531,9 @@ null
 
 Whether to enable the adapter as an MCP server: the module runs
 ` puppetroid adapter-mcp ‹name› ` from the puppetroid package as
-the service ` puppetroid-‹name› `, makes its user, and sets
-` screen = true ` in ` requires `\. An agent reads and drives
-the screen through its tools without a lease\. It and
+the service ` puppetroid-‹name› `, and makes its user\. An agent
+reads and drives the ` screenMcp.apps ` through its tools
+without a lease\. It and
 ` chat.enable ` both name that service, so one adapter
 that sets both fails evaluation
 \.
@@ -1556,6 +1557,51 @@ false
 
 ```nix
 true
+```
+
+*Declared by:*
+ - [nix/modules/adapters/screen-mcp\.nix](../../nix/modules/adapters/screen-mcp.nix)
+
+
+
+## puppetroid\.adapters\.\<name>\.screenMcp\.apps
+
+
+
+The packages of the apps that the agent may open, read and act
+on, or ` "all" ` for the whole screen\. The host has to choose,
+because an agent with the whole screen can read and write in a
+messenger whose chats another adapter keeps from it\. So
+evaluation fails while this is not set or is an empty list\. The
+settings, the launcher, the notification shade and a permission dialog
+are apps too\. While an app is in front that the list lacks, the
+agent can go home or open an app of the list, and it is not
+told which app that is\. The owner holds the adapter to the
+list, see
+[The apps of an adapter](\.\./design/screen\.md\#the-apps-of-an-adapter),
+which also says what a list does not stop\. Each app of the list
+adds ` apps.<package>.state = "installed" ` to
+` requires `, and ` "all" ` adds ` screen = true `\. The list
+holds for every client\. Two lists need two adapters\.
+
+
+
+*Type:*
+null or value “all” (singular enum) or list of string matching the pattern \[A-Za-z]\[A-Za-z0-9_]\*(\\\.\[A-Za-z]\[A-Za-z0-9_]\*)\*
+
+
+
+*Default:*
+none, and evaluation fails until it is set
+
+
+
+*Example:*
+
+```nix
+[
+  "com.example.shop"
+]
 ```
 
 *Declared by:*
@@ -3168,8 +3214,6 @@ null
 
 ## puppetroid\.devices\.\<name>\.serverIdle
 
-
-
 The seconds that the
 [uiautomator server](\.\./design/screen\.md\#the-uiautomator-server)
 keeps running after a
@@ -3208,6 +3252,8 @@ integer between 0 and 86400 (both inclusive)
 
 
 ## puppetroid\.devices\.\<name>\.settings\.global
+
+
 
 Settings in the ` global ` namespace by key, each a string
 value\. ` global.zen_mode ` fails evaluation and parsing, because it
