@@ -18,8 +18,11 @@ from support import (
     until,
 )
 
+from puppetroid.adapter.testing import Screen, View
+
 TEXT = "invented words"
 REJECTED = {"outcome": "failed", "reason": "rejected", "detail": "invented"}
+SHARED = ("share.send", "invented.app")
 FAST = "import time\nreal = time.monotonic\ntime.monotonic = lambda: real() * 40\n"
 
 
@@ -300,6 +303,53 @@ class Send(SendCase):
         self.service.owner.answers = [REJECTED]
         out, _ = self.send("2002", TEXT, code=1)
         self.assertIn("reason\trejected\n", out)
+
+    def file(self, name, data=b"invented" * 20_000):
+        path = self.home / name
+        path.write_bytes(data)
+        return str(path)
+
+    def shared(self):
+        return [
+            (file["name"], file["data"])
+            for share in self.service.owner.shares
+            for file in share["files"]
+        ]
+
+    def shows(self, name):
+        self.service.owner.after[SHARED] = Screen(SHARED[1], View("shown", text=name))
+
+    def test_file_reaches_the_phone_once_also_when_the_answer_is_lost(self):
+        relay = self.relayed()
+        relay.lose["POST"] = 1
+        self.shows("사진 1.png")
+        out, _ = self.send("2002", "--file", self.file("사진 1.png"))
+        self.assertIn("state\texecuted\n", out)
+        self.assertEqual(self.shared(), [("사진 1.png", b"invented" * 20_000)])
+
+    def test_file_that_the_service_refuses_says_why(self):
+        _, err = self.send("2002", "--file", self.file("a.exe"), code=1)
+        self.assertIn("never takes a file of this kind", err)
+        self.assertEqual((self.shared(), self.queued()), ([], 0))
+
+    def test_what_is_no_file_to_send_is_refused(self):
+        for words in (
+            ("--file", str(self.home / "gone.png")),
+            ("--file", str(self.home)),
+            ("--file", self.file("empty.png", b"")),
+            ("--file", self.file("a.png"), TEXT),
+        ):
+            with self.subTest(words=words):
+                self.send("2002", *words, code=2)
+        self.assertEqual((self.shared(), self.phone_got()), ([], []))
+
+    def test_file_that_changed_under_its_key_is_refused(self):
+        self.shows("a.png")
+        self.send("2002", "--file", self.file("a.png"), "--key", "one")
+        changed = self.file("a.png", b"another")
+        _, err = self.send("2002", "--file", changed, "--key", "one", code=3)
+        self.assertIn("has this key already", err)
+        self.assertEqual(len(self.shared()), 1)
 
     def test_text_that_is_too_long_is_not_sent(self):
         for size in (70_000, 8_000_000):

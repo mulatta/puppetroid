@@ -1,8 +1,10 @@
 import time
 from collections.abc import Callable, Iterator
 from dataclasses import dataclass
+from pathlib import Path
+from typing import BinaryIO
 
-from .failure import Exit, Failure, Unsure
+from .failure import Exit, Failure, Unsure, WrongUse
 from .feed import GENERATION, Place, store_name
 from .http import Api, Body, NotTheApi, Refused, Unreachable, part
 from .output import note
@@ -74,12 +76,12 @@ def queue(
     api: Api,
     chat: str,
     chat_id: Callable[[], str],
-    text: str,
+    sent: str | Path,
     key: str,
     used_before: bool,
     store: str | None,
 ) -> tuple[Place, Body] | NotQueued:
-    reply = {"chat_id": chat, "text": text, "client_key": key}
+    named = {"chat_id": chat, "client_key": key}
     asked = posting = told = False
     ends = time.monotonic() + PATIENCE_S
     try:
@@ -92,7 +94,7 @@ def queue(
                 if found != store:
                     raise Replaced
                 posting = True
-                item = _checked(_posted(api, reply, store), store)
+                item = _checked(_posted(api, named, sent, store), store)
                 asked = True
                 to = item.get("chat_id")
                 if item.get("client_key") != key or (to != chat and to != chat_id()):
@@ -114,13 +116,25 @@ def queue(
         return NotQueued(Interrupted(), not (asked or posting or used_before), store)
 
 
-def _posted(api: Api, reply: Body, store: str) -> Body:
+def _posted(api: Api, named: dict[str, str], sent: str | Path, store: str) -> Body:
+    headers = {GENERATION: store}
     try:
-        return api.post("/v1/outbox", reply, {GENERATION: store})
+        if isinstance(sent, str):
+            return api.post("/v1/outbox", named | {"text": sent}, headers)
+        with _opened(sent) as file:
+            query = named | {"name": sent.name}
+            return api.post_file("/v1/outbox/files", query, file, headers)
     except Refused as e:
         if e.status == 412:
             raise Replaced from None
         raise
+
+
+def _opened(path: Path) -> BinaryIO:
+    try:
+        return path.open("rb")
+    except OSError as e:
+        raise WrongUse(f"cannot read {path}: {e.strerror}") from None
 
 
 def find(api: Api, at: Place) -> Body | None:

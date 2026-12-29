@@ -54,14 +54,14 @@ STOPPED = (
 )
 SENDING = """\
 After 3, look at the chat before you send the text again. send prints a key and
-the store of the service when it got no answer: the same chat and text with
---key KEY --store STORE go on with that message, and without --key they are a
-new one. With --key, a send that the service refuses ends with 3 too, because an
-earlier one with that key may have arrived. 2, 130 and 143 say nothing about an
-earlier send.
+the store of the service when it got no answer: the same chat and the same text
+or file with --key KEY --store STORE go on with that message, and without --key
+they are a new one. With --key, a send that the service refuses ends with 3 too,
+because an earlier one with that key may have arrived. 2, 130 and 143 say nothing
+about an earlier send.
 
 Ctrl-C ends the wait and does not take the message back. While the service keeps
-its store, it sends the text once for each key, however often send runs. Every
+its store, it sends the message once for each key, however often send runs. Every
 send names a store, the one of --store or the one that the service has when send
 starts, before it asks for the text. A service that got a new store since then
 knows no key, so it gets nothing. send looks at the store before each request,
@@ -70,6 +70,7 @@ SENT = """\
 examples:
   puppetroid NAME send CHAT 'on my way'
   git log -1 | puppetroid NAME send CHAT
+  puppetroid NAME send CHAT --file report.pdf
   puppetroid NAME send CHAT -- '-1 from me'"""
 READS_ONLY = (
     "this token only reads that chat. One client answers in a chat, and the operator"
@@ -78,8 +79,8 @@ READS_ONLY = (
     " lists the chats where this token sends"
 )
 KEY_USED = (
-    "a message to another chat, or with another text, has this key already. Leave --key"
-    " out to send a new message"
+    "a message to another chat, or with another text or file, has this key already."
+    " Leave --key out to send a new message"
 )
 
 
@@ -134,13 +135,15 @@ def _send(api: Api, args: argparse.Namespace) -> Exit:
     key = args.key or uuid.uuid4().hex
     used_before = args.key is not None
     store = args.store
-    if args.text is None:
+    if args.file is not None:
+        sent = args.file
+    elif args.text is None:
         if store is None:
             started = store_at_start(api, used_before)
             store = _taken(api, args.chat, key, started)
-        text = _typed()
+        sent = _typed()
     else:
-        text = args.text
+        sent = args.text
     signal.signal(signal.SIGTERM, signal.default_int_handler)
     item = None
     try:
@@ -148,7 +151,7 @@ def _send(api: Api, args: argparse.Namespace) -> Exit:
             api,
             args.chat,
             lambda: part(_chat(api, args.chat), "chat_id", str),
-            text,
+            sent,
             key,
             used_before=used_before,
             store=store,
@@ -197,7 +200,11 @@ def _why_not(api: Api, chat: str, cause: Failure) -> str:
         case Refused(status=409):
             return KEY_USED
         case Refused(status=413):
-            return "the text is too long for the service"
+            return "the text is too long for the service, or the file is too large"
+        case Refused(code="no_files"):
+            return "this service takes no files"
+        case Refused(code="unsupported_type"):
+            return "the app never takes a file of this kind"
     return str(cause)
 
 
@@ -205,8 +212,8 @@ def _go_on(key: str, store: str | None) -> str:
     named = f"--key {key}" if store is None else f"--key {key} --store {store}"
     return (
         "Whether the message was sent is not known. While the service keeps its store,"
-        " the same chat and text with the same key are not sent twice. To go on, give"
-        f" them again with {named}"
+        " the same chat and text or file with the same key are not sent twice. To go on,"
+        f" give them again with {named}"
     )
 
 
@@ -462,7 +469,14 @@ def _item(parser: argparse.ArgumentParser) -> None:
 
 def _message(parser: argparse.ArgumentParser) -> None:
     _named_chat(parser)
-    parser.add_argument(
+    message = parser.add_mutually_exclusive_group()
+    message.add_argument(
+        "--file",
+        type=_sent_file,
+        metavar="FILE",
+        help="send this file in place of a text, under the name that it has on the disk",
+    )
+    message.add_argument(
         "text",
         nargs="?",
         type=_text,
@@ -516,6 +530,15 @@ def _text(value: str) -> str:
     if not _is_unicode(value):
         raise argparse.ArgumentTypeError("the text is not UTF-8")
     return value
+
+
+def _sent_file(value: str) -> Path:
+    path = Path(value)
+    if not path.is_file():
+        raise argparse.ArgumentTypeError(f"there is no file {value}")
+    if path.stat().st_size == 0:
+        raise argparse.ArgumentTypeError(f"the file {value} is empty")
+    return path
 
 
 def _key(value: str) -> str:
@@ -630,7 +653,7 @@ COMMANDS = (
     ),
     Command(
         "send",
-        "send a text to a chat once, and wait until the phone took it",
+        "send a text or a file to a chat once, and wait until the phone took it",
         _send,
         _message,
         (table("exit codes", (*OUTCOMES, *STOPPED)), SENDING, SENT),

@@ -1,4 +1,5 @@
 import json
+import os
 import re
 from collections.abc import Generator, Iterator, Mapping
 from contextlib import AbstractContextManager, contextmanager
@@ -10,7 +11,7 @@ from http.client import (
     HTTPResponse,
     HTTPSConnection,
 )
-from typing import Any
+from typing import Any, BinaryIO
 from urllib.parse import urlencode
 
 from .failure import Failure
@@ -41,6 +42,7 @@ class Refused(Failure):
     def __init__(self, status: int, code: str) -> None:
         super().__init__(f"the service answered {status} {code}".rstrip())
         self.status = status
+        self.code = code
         self.passing = status >= 500
 
 
@@ -115,7 +117,21 @@ class Api:
 
     def post(self, path: str, body: Body, headers: Mapping[str, str]) -> Body:
         given = json.dumps(body).encode()
-        with self._ask("POST", path, given, 202, TIMEOUT_S, headers) as reply:
+        named = {"Content-Type": "application/json", **headers}
+        with self._ask("POST", path, given, 202, TIMEOUT_S, named) as reply:
+            return reply.body()
+
+    def post_file(
+        self,
+        path: str,
+        query: Mapping[str, str],
+        file: BinaryIO,
+        headers: Mapping[str, str],
+    ) -> Body:
+        size = os.fstat(file.fileno()).st_size
+        named = {"Content-Length": str(size), **headers}
+        path += "?" + urlencode(query, errors="surrogateescape")
+        with self._ask("POST", path, file, 202, TIMEOUT_S, named) as reply:
             return reply.body()
 
     @contextmanager
@@ -123,7 +139,7 @@ class Api:
         self,
         method: str,
         path: str,
-        body: bytes | None,
+        body: bytes | BinaryIO | None,
         wanted: int,
         read_s: float,
         named: Mapping[str, str],
@@ -133,8 +149,6 @@ class Api:
         connection = kind(address.host, address.port, timeout=TIMEOUT_S)
         whole = True
         headers = {"Authorization": f"Bearer {self.token}", **named}
-        if body is not None:
-            headers["Content-Type"] = "application/json"
         try:
             with _network(asked=False):
                 connection.connect()
