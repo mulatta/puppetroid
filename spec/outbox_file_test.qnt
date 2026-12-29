@@ -1,0 +1,376 @@
+module designed {
+  import outbox_file(
+    KEYS = Set("k1", "k2"),
+    FILES = Set("file"),
+    TEXTS = Set("text"),
+    CHATS = Set("x1"),
+    MAX_ROWS = 2,
+    MAX_BODIES = 3,
+    CLAIM_AFTER_UPLOAD = true,
+    CLAIM_STORED = true,
+    UNKNOWN_IS_FINAL = true,
+    BODY_BEFORE_ROW = true,
+    BODY_PER_REQUEST = true,
+    CHECK_AGAIN_AT_CLAIM = true,
+  ).* from "./outbox_file"
+
+  pure def ask(k: Key, c: Content, n: int): Request = { key: k, chat: "x1", content: c, body: n }
+
+  run sentOnceAndNothingStaysBehindTest =
+    init
+      .then(storeBody("k1", "x1", "file"))
+      .then(insertRow(ask("k1", "file", 0)))
+      .then(beginUpload(0))
+      .then(uploadArrives)
+      .then(claim(0))
+      .then(askPhone)
+      .then(phoneActs(0))
+      .then(seen)
+      .then(commit)
+      .then(removeBody(0))
+      .expect(and { s.rows.get(0).state == "executed", s.rows.get(0).arrived == 1, s.disk == Set(), s.phoneFiles == Set(), safety })
+
+  run sameRequestTwiceIsOneFileTest =
+    init
+      .then(storeBody("k1", "x1", "file"))
+      .then(insertRow(ask("k1", "file", 0)))
+      .then(storeBody("k1", "x1", "file"))
+      .then(insertRow(ask("k1", "file", 1)))
+      .then(beginUpload(0))
+      .then(uploadArrives)
+      .then(claim(0))
+      .then(askPhone)
+      .then(phoneActs(0))
+      .then(seen)
+      .then(commit)
+      .then(storeBody("k1", "x1", "file"))
+      .then(insertRow(ask("k1", "file", 2)))
+      .expect(and { s.count == 1, s.rows.get(0).arrived == 1, s.disk == Set(0), safety })
+
+  run crashInTheUploadSendsItAgainTest =
+    init
+      .then(storeBody("k1", "x1", "file"))
+      .then(insertRow(ask("k1", "file", 0)))
+      .then(beginUpload(0))
+      .then(crash)
+      .then(start)
+      .then(beginUpload(0))
+      .then(uploadArrives)
+      .then(claim(0))
+      .then(askPhone)
+      .then(phoneActs(0))
+      .then(seen)
+      .then(commit)
+      .expect(and { s.rows.get(0).state == "executed", s.rows.get(0).arrived == 1, safety })
+
+  run linkThatBreaksInTheUploadSendsItAgainTest =
+    init
+      .then(storeBody("k1", "x1", "file"))
+      .then(insertRow(ask("k1", "file", 0)))
+      .then(beginUpload(0))
+      .then(uploadArrives)
+      .then(uploadFails)
+      .then(beginUpload(0))
+      .then(uploadArrives)
+      .then(claim(0))
+      .then(askPhone)
+      .then(phoneActs(0))
+      .then(seen)
+      .then(commit)
+      .expect(and { s.rows.get(0).state == "executed", s.rows.get(0).arrived == 1, safety })
+
+  run phoneThatSharesNothingGetsItAgainTest =
+    init
+      .then(storeBody("k1", "x1", "file"))
+      .then(insertRow(ask("k1", "file", 0)))
+      .then(beginUpload(0))
+      .then(uploadArrives)
+      .then(claim(0))
+      .then(refusedBefore)
+      .then(commit)
+      .then(beginUpload(0))
+      .then(uploadArrives)
+      .then(claim(0))
+      .then(askPhone)
+      .then(phoneActs(0))
+      .then(seen)
+      .then(commit)
+      .expect(and { s.rows.get(0).state == "executed", s.rows.get(0).arrived == 1, safety })
+
+  run crashAfterTheShareIsUnknownAndFinalTest =
+    init
+      .then(storeBody("k1", "x1", "file"))
+      .then(insertRow(ask("k1", "file", 0)))
+      .then(beginUpload(0))
+      .then(uploadArrives)
+      .then(claim(0))
+      .then(askPhone)
+      .then(phoneActs(0))
+      .then(crash)
+      .then(start)
+      .then(storeBody("k1", "x1", "file"))
+      .then(insertRow(ask("k1", "file", 1)))
+      .expect(and { s.count == 1, s.rows.get(0).state == "unknown", s.rows.get(0).arrived == 1, s.disk == Set(), safety })
+
+  run fileThatNobodySawIsUnknownTest =
+    init
+      .then(storeBody("k1", "x1", "file"))
+      .then(insertRow(ask("k1", "file", 0)))
+      .then(beginUpload(0))
+      .then(uploadArrives)
+      .then(claim(0))
+      .then(askPhone)
+      .then(phoneActs(0))
+      .then(notSeen)
+      .then(commit)
+      .expect(and { s.rows.get(0).state == "unknown", s.rows.get(0).arrived == 1, safety })
+
+  run shareThatRunsAfterTheCrashFindsNoFileTest =
+    init
+      .then(storeBody("k1", "x1", "file"))
+      .then(insertRow(ask("k1", "file", 0)))
+      .then(beginUpload(0))
+      .then(uploadArrives)
+      .then(claim(0))
+      .then(askPhone)
+      .then(crash)
+      .then(start)
+      .then(phoneActs(0))
+      .expect(and { s.rows.get(0).state == "unknown", s.rows.get(0).arrived == 0, safety })
+
+  run chatDeniedInTheUploadGetsNothingTest =
+    init
+      .then(storeBody("k1", "x1", "file"))
+      .then(insertRow(ask("k1", "file", 0)))
+      .then(beginUpload(0))
+      .then(deny("x1"))
+      .then(uploadArrives)
+      .then(dropUpload)
+      .then(removeBody(0))
+      .expect(and { s.rows.get(0).state == "failed", s.phoneFiles == Set(), s.disk == Set(), not(s.sendable(0)), safety })
+
+  run textWaitsForTheFileBeforeItTest =
+    init
+      .then(storeBody("k1", "x1", "file"))
+      .then(insertRow(ask("k1", "file", 0)))
+      .then(storeBody("k2", "x1", "text"))
+      .then(insertRow(ask("k2", "text", 1)))
+      .then(beginUpload(0))
+      .then(uploadArrives)
+      .expect(and { not(s.sendable(1)), safety })
+
+  run textGoesAfterTheFileTest =
+    init
+      .then(storeBody("k1", "x1", "file"))
+      .then(insertRow(ask("k1", "file", 0)))
+      .then(storeBody("k2", "x1", "text"))
+      .then(insertRow(ask("k2", "text", 1)))
+      .then(beginUpload(0))
+      .then(uploadArrives)
+      .then(claim(0))
+      .then(askPhone)
+      .then(phoneActs(0))
+      .then(seen)
+      .then(commit)
+      .then(claim(1))
+      .then(askPhone)
+      .then(phoneActs(1))
+      .then(commit)
+      .expect(and { s.rows.get(1).state == "executed", s.rows.get(1).arrived == 1, safety })
+}
+
+module claim_before_upload {
+  import outbox_file(
+    KEYS = Set("k1", "k2"),
+    FILES = Set("file"),
+    TEXTS = Set("text"),
+    CHATS = Set("x1"),
+    MAX_ROWS = 2,
+    MAX_BODIES = 3,
+    CLAIM_AFTER_UPLOAD = false,
+    CLAIM_STORED = true,
+    UNKNOWN_IS_FINAL = true,
+    BODY_BEFORE_ROW = true,
+    BODY_PER_REQUEST = true,
+    CHECK_AGAIN_AT_CLAIM = true,
+  ).* from "./outbox_file"
+
+  pure def ask(k: Key, c: Content, n: int): Request = { key: k, chat: "x1", content: c, body: n }
+
+  run crashInTheUploadLeavesADoubtTest =
+    init
+      .then(storeBody("k1", "x1", "file"))
+      .then(insertRow(ask("k1", "file", 0)))
+      .then(beginUpload(0))
+      .then(crash)
+      .then(start)
+      .expect(and { s.rows.get(0).state == "unknown", s.rows.get(0).arrived == 0, not(unknownOnlyFromTheShareOn) })
+}
+
+module claim_in_memory {
+  import outbox_file(
+    KEYS = Set("k1", "k2"),
+    FILES = Set("file"),
+    TEXTS = Set("text"),
+    CHATS = Set("x1"),
+    MAX_ROWS = 2,
+    MAX_BODIES = 3,
+    CLAIM_AFTER_UPLOAD = true,
+    CLAIM_STORED = false,
+    UNKNOWN_IS_FINAL = true,
+    BODY_BEFORE_ROW = true,
+    BODY_PER_REQUEST = true,
+    CHECK_AGAIN_AT_CLAIM = true,
+  ).* from "./outbox_file"
+
+  pure def ask(k: Key, c: Content, n: int): Request = { key: k, chat: "x1", content: c, body: n }
+
+  run crashAfterTheShareSendsItTwiceTest =
+    init
+      .then(storeBody("k1", "x1", "file"))
+      .then(insertRow(ask("k1", "file", 0)))
+      .then(beginUpload(0))
+      .then(uploadArrives)
+      .then(claim(0))
+      .then(askPhone)
+      .then(phoneActs(0))
+      .then(crash)
+      .then(start)
+      .then(beginUpload(0))
+      .then(uploadArrives)
+      .then(claim(0))
+      .then(askPhone)
+      .then(phoneActs(0))
+      .expect(and { s.rows.get(0).arrived == 2, not(arrivesAtMostOnce) })
+}
+
+module unknown_goes_again {
+  import outbox_file(
+    KEYS = Set("k1", "k2"),
+    FILES = Set("file"),
+    TEXTS = Set("text"),
+    CHATS = Set("x1"),
+    MAX_ROWS = 2,
+    MAX_BODIES = 3,
+    CLAIM_AFTER_UPLOAD = true,
+    CLAIM_STORED = true,
+    UNKNOWN_IS_FINAL = false,
+    BODY_BEFORE_ROW = true,
+    BODY_PER_REQUEST = true,
+    CHECK_AGAIN_AT_CLAIM = true,
+  ).* from "./outbox_file"
+
+  pure def ask(k: Key, c: Content, n: int): Request = { key: k, chat: "x1", content: c, body: n }
+
+  run fileThatNobodySawGoesTwiceTest =
+    init
+      .then(storeBody("k1", "x1", "file"))
+      .then(insertRow(ask("k1", "file", 0)))
+      .then(beginUpload(0))
+      .then(uploadArrives)
+      .then(claim(0))
+      .then(askPhone)
+      .then(phoneActs(0))
+      .then(notSeen)
+      .then(commit)
+      .then(beginUpload(0))
+      .then(uploadArrives)
+      .then(claim(0))
+      .then(askPhone)
+      .then(phoneActs(0))
+      .expect(and { s.rows.get(0).arrived == 2, not(arrivesAtMostOnce) })
+}
+
+module row_before_body {
+  import outbox_file(
+    KEYS = Set("k1", "k2"),
+    FILES = Set("file"),
+    TEXTS = Set("text"),
+    CHATS = Set("x1"),
+    MAX_ROWS = 2,
+    MAX_BODIES = 3,
+    CLAIM_AFTER_UPLOAD = true,
+    CLAIM_STORED = true,
+    UNKNOWN_IS_FINAL = true,
+    BODY_BEFORE_ROW = false,
+    BODY_PER_REQUEST = true,
+    CHECK_AGAIN_AT_CLAIM = true,
+  ).* from "./outbox_file"
+
+  pure def ask(k: Key, c: Content, n: int): Request = { key: k, chat: "x1", content: c, body: n }
+
+  run crashBeforeTheBodyLeavesARowWithoutItTest =
+    init
+      .then(storeBody("k1", "x1", "file"))
+      .then(insertRow(ask("k1", "file", 0)))
+      .then(crash)
+      .then(start)
+      .expect(and { s.rows.get(0).state == "queued", s.disk == Set(), not(waitingFileIsOnDisk) })
+}
+
+module body_by_content {
+  import outbox_file(
+    KEYS = Set("k1", "k2"),
+    FILES = Set("file"),
+    TEXTS = Set("text"),
+    CHATS = Set("x1"),
+    MAX_ROWS = 2,
+    MAX_BODIES = 3,
+    CLAIM_AFTER_UPLOAD = true,
+    CLAIM_STORED = true,
+    UNKNOWN_IS_FINAL = true,
+    BODY_BEFORE_ROW = true,
+    BODY_PER_REQUEST = false,
+    CHECK_AGAIN_AT_CLAIM = true,
+  ).* from "./outbox_file"
+
+  pure def ask(k: Key, c: Content, n: int): Request = { key: k, chat: "x1", content: c, body: n }
+
+  run endOfOneFileTakesTheOtherTest =
+    init
+      .then(storeBody("k1", "x1", "file"))
+      .then(insertRow(ask("k1", "file", 0)))
+      .then(storeBody("k2", "x1", "file"))
+      .then(beginUpload(0))
+      .then(uploadArrives)
+      .then(claim(0))
+      .then(askPhone)
+      .then(phoneActs(0))
+      .then(seen)
+      .then(commit)
+      .then(removeBody(0))
+      .then(insertRow(ask("k2", "file", 0)))
+      .expect(and { s.rows.get(1).state == "queued", s.disk == Set(), not(waitingFileIsOnDisk) })
+}
+
+module no_second_look {
+  import outbox_file(
+    KEYS = Set("k1", "k2"),
+    FILES = Set("file"),
+    TEXTS = Set("text"),
+    CHATS = Set("x1"),
+    MAX_ROWS = 2,
+    MAX_BODIES = 3,
+    CLAIM_AFTER_UPLOAD = true,
+    CLAIM_STORED = true,
+    UNKNOWN_IS_FINAL = true,
+    BODY_BEFORE_ROW = true,
+    BODY_PER_REQUEST = true,
+    CHECK_AGAIN_AT_CLAIM = false,
+  ).* from "./outbox_file"
+
+  pure def ask(k: Key, c: Content, n: int): Request = { key: k, chat: "x1", content: c, body: n }
+
+  run deniedChatGetsTheFileTest =
+    init
+      .then(storeBody("k1", "x1", "file"))
+      .then(insertRow(ask("k1", "file", 0)))
+      .then(beginUpload(0))
+      .then(deny("x1"))
+      .then(uploadArrives)
+      .then(read(0))
+      .then(claim(0))
+      .then(askPhone)
+      .then(phoneActs(0))
+      .expect(and { s.rows.get(0).toldFailed, s.rows.get(0).arrived == 1, not(stateIsTrue) })
+}

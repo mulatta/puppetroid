@@ -1,0 +1,415 @@
+module outbox_file {
+  type Key = str
+  type Content = str
+  type Chat = str
+
+  const KEYS: Set[Key]
+  const FILES: Set[Content]
+  const TEXTS: Set[Content]
+  const CHATS: Set[Chat]
+  const MAX_ROWS: int
+  const MAX_BODIES: int
+  const CLAIM_AFTER_UPLOAD: bool
+  const CLAIM_STORED: bool
+  const UNKNOWN_IS_FINAL: bool
+  const BODY_BEFORE_ROW: bool
+  const BODY_PER_REQUEST: bool
+  const CHECK_AGAIN_AT_CLAIM: bool
+
+  type Row = {
+    key: Key,
+    chat: Chat,
+    content: Content,
+    body: int,
+    state: str,
+    claimed: bool,
+    arrived: int,
+    toldFailed: bool,
+    toldExecuted: bool,
+  }
+
+  type Request = { key: Key, chat: Chat, content: Content, body: int }
+
+  type Upload = { phase: str, id: int }
+
+  type Sender = { phase: str, id: int, result: str }
+
+  type World = {
+    rows: int -> Row,
+    count: int,
+    bodies: int,
+    disk: Set[int],
+    requests: Set[Request],
+    served: Set[Chat],
+    up: bool,
+    upload: Upload,
+    sender: Sender,
+    phoneFiles: Set[int],
+    shares: Set[int],
+  }
+
+  var s: World
+
+  pure val NOTHING: int = -1
+  pure val NO_UPLOAD: Upload = { phase: "idle", id: NOTHING }
+  pure val NO_SENDER: Sender = { phase: "idle", id: NOTHING, result: "" }
+
+  pure def ids(w: World): Set[int] = 0.to(w.count - 1)
+  pure def isFile(r: Row): bool = FILES.contains(r.content)
+  pure def settled(r: Row): bool = Set("executed", "failed", "unknown").contains(r.state)
+  pure def withRow(w: World, i: int, r: Row): World = { ...w, rows: w.rows.set(i, r) }
+  pure def moved(w: World, i: int, state: str): World =
+    w.withRow(i, { ...w.rows.get(i), state: state })
+
+  pure def nameOf(content: Content, n: int): int =
+    if (BODY_PER_REQUEST) n else FILES.filter(f => f == content).size() - 1
+
+  pure def first(w: World, i: int): bool = and {
+    w.rows.get(i).state == "queued",
+    w.ids().forall(j => (j < i and w.rows.get(j).chat == w.rows.get(i).chat)
+      implies w.rows.get(j).settled()),
+  }
+
+  pure def sendable(w: World, i: int): bool =
+    w.first(i) and w.served.contains(w.rows.get(i).chat)
+
+  pure def rowOf(w: World, k: Key): Set[int] = w.ids().filter(i => w.rows.get(i).key == k)
+
+  pure def named(w: World): Set[int] =
+    w.ids().filter(i => w.rows.get(i).isFile() and not(w.rows.get(i).settled()))
+      .map(i => w.rows.get(i).body)
+
+  action init = s' = {
+    rows: Map(),
+    count: 0,
+    bodies: 0,
+    disk: Set(),
+    requests: Set(),
+    served: CHATS,
+    up: true,
+    upload: NO_UPLOAD,
+    sender: NO_SENDER,
+    phoneFiles: Set(),
+    shares: Set(),
+  }
+
+  action storeBody(k: Key, ch: Chat, c: Content): bool = all {
+    s.up,
+    s.bodies < MAX_BODIES,
+    val body = nameOf(c, s.bodies)
+    s' = { ...s,
+      bodies: s.bodies + 1,
+      disk: if (FILES.contains(c) and BODY_BEFORE_ROW) s.disk.union(Set(body)) else s.disk,
+      requests: s.requests.union(Set({ key: k, chat: ch, content: c, body: body })),
+    },
+  }
+
+  action insertRow(q: Request): bool = all {
+    s.up,
+    s.requests.contains(q),
+    val w = { ...s, requests: s.requests.exclude(Set(q)) }
+    if (s.rowOf(q.key) != Set() or not(s.served.contains(q.chat)))
+      s' = { ...w, disk: if (BODY_PER_REQUEST) w.disk.exclude(Set(q.body)) else w.disk }
+    else all {
+      s.count < MAX_ROWS,
+      s' = { ...w,
+        rows: w.rows.put(w.count, {
+          key: q.key, chat: q.chat, content: q.content, body: q.body, state: "queued",
+          claimed: false, arrived: 0, toldFailed: false, toldExecuted: false,
+        }),
+        count: w.count + 1,
+      },
+    },
+  }
+
+  action writeLateBody(i: int): bool = all {
+    not(BODY_BEFORE_ROW),
+    s.up,
+    s.ids().contains(i),
+    s.rows.get(i).isFile(),
+    s.rows.get(i).state == "queued",
+    s' = { ...s, disk: s.disk.union(Set(s.rows.get(i).body)) },
+  }
+
+  action beginUpload(i: int): bool = all {
+    s.up,
+    s.upload.phase == "idle",
+    s.ids().contains(i),
+    s.sendable(i),
+    s.rows.get(i).isFile(),
+    val w = { ...s, upload: { phase: "running", id: i } }
+    s' = if (CLAIM_AFTER_UPLOAD) w
+      else w.withRow(i, { ...w.rows.get(i), state: "sending" }),
+  }
+
+  action uploadArrives: bool = all {
+    s.upload.phase == "running",
+    s' = { ...s,
+      upload: { ...s.upload, phase: "whole" },
+      phoneFiles: s.phoneFiles.union(Set(s.upload.id)),
+    },
+  }
+
+  action uploadFails: bool = all {
+    s.upload.phase != "idle",
+    s.sender.id != s.upload.id,
+    val w = { ...s,
+      upload: NO_UPLOAD,
+      phoneFiles: s.phoneFiles.exclude(Set(s.upload.id)),
+    }
+    s' = if (CLAIM_AFTER_UPLOAD) w else w.moved(s.upload.id, "queued"),
+  }
+
+  action claim(i: int): bool = all {
+    s.up,
+    s.sender.phase == "idle",
+    s.ids().contains(i),
+    val r = s.rows.get(i)
+    all {
+      r.isFile() implies (s.upload == { phase: "whole", id: i }),
+      if (r.isFile() and not(CLAIM_AFTER_UPLOAD)) r.state == "sending"
+      else if (r.isFile() and not(CHECK_AGAIN_AT_CLAIM)) true
+      else s.sendable(i),
+      val w = { ...s, sender: { phase: "claimed", id: i, result: "" } }
+      s' = if (CLAIM_STORED) w.withRow(i, { ...r, state: "sending", claimed: true })
+        else w.withRow(i, { ...r, claimed: true }),
+    },
+  }
+
+  action dropUpload: bool = all {
+    s.upload.phase == "whole",
+    s.sender.id != s.upload.id,
+    CLAIM_AFTER_UPLOAD,
+    not(s.sendable(s.upload.id)),
+    s' = { ...s,
+      upload: NO_UPLOAD,
+      phoneFiles: s.phoneFiles.exclude(Set(s.upload.id)),
+    },
+  }
+
+  action askPhone: bool = all {
+    s.sender.phase == "claimed",
+    s' = { ...s,
+      sender: { ...s.sender, phase: "waiting" },
+      shares: s.shares.union(Set(s.sender.id)),
+    },
+  }
+
+  action refusedBefore: bool = all {
+    s.sender.phase == "claimed",
+    s' = { ...s, sender: { ...s.sender, phase: "result", result: "nothing went" } },
+  }
+
+  action phoneActs(i: int): bool = all {
+    s.shares.contains(i),
+    val r = s.rows.get(i)
+    val runs = r.isFile() implies s.phoneFiles.contains(i)
+    val w = { ...s.withRow(i, { ...r, arrived: if (runs) r.arrived + 1 else r.arrived }),
+      shares: s.shares.exclude(Set(i)) }
+    s' = if (s.sender.phase == "waiting" and s.sender.id == i)
+        { ...w, sender: { ...w.sender,
+          phase: if (runs and r.isFile()) "looking" else "result",
+          result: if (runs) "arrived" else "nothing went" } }
+      else w,
+  }
+
+  action seen: bool = all {
+    s.sender.phase == "looking",
+    s' = { ...s, sender: { ...s.sender, phase: "result", result: "arrived" } },
+  }
+
+  action notSeen: bool = all {
+    Set("waiting", "looking").contains(s.sender.phase),
+    s' = { ...s, sender: { ...s.sender, phase: "result", result: "nobody knows" } },
+  }
+
+  action commit: bool = all {
+    s.sender.phase == "result",
+    val i = s.sender.id
+    val state =
+      if (s.sender.result == "arrived") "executed"
+      else if (s.sender.result == "nothing went" or not(UNKNOWN_IS_FINAL)) "queued"
+      else "unknown"
+    val w = { ...s.moved(i, state), sender: NO_SENDER }
+    s' = if (s.upload.id != i) w
+      else { ...w, upload: NO_UPLOAD, phoneFiles: w.phoneFiles.exclude(Set(i)) },
+  }
+
+  action removeBody(body: int): bool = all {
+    s.up,
+    s.disk.contains(body),
+    s.ids().exists(i => s.rows.get(i).body == body and s.rows.get(i).isFile()
+      and s.rows.get(i).settled()),
+    not(s.named().contains(body)),
+    s' = { ...s, disk: s.disk.exclude(Set(body)) },
+  }
+
+  action giveUp(i: int): bool = all {
+    s.up,
+    s.ids().contains(i),
+    s.rows.get(i).state == "queued",
+    s.sender.id != i,
+    s' = s.moved(i, "failed"),
+  }
+
+  action deny(ch: Chat): bool = all {
+    s.served.contains(ch),
+    val w = { ...s, served: s.served.exclude(Set(ch)) }
+    s' = w.ids().fold(w, (acc, i) =>
+      if (acc.rows.get(i).chat == ch and acc.rows.get(i).state == "queued") acc.moved(i, "failed")
+      else acc),
+  }
+
+  action allow(ch: Chat): bool = all {
+    not(s.served.contains(ch)),
+    s' = { ...s, served: s.served.union(Set(ch)) },
+  }
+
+  action crash: bool = all {
+    s.up,
+    s' = { ...s, up: false, upload: NO_UPLOAD, sender: NO_SENDER, phoneFiles: Set(), requests: Set() },
+  }
+
+  action start: bool = all {
+    not(s.up),
+    val w = s.ids().fold(s, (acc, i) =>
+      if (acc.rows.get(i).state == "sending")
+        acc.moved(i, if (UNKNOWN_IS_FINAL) "unknown" else "queued")
+      else acc)
+    s' = { ...w, up: true, disk: w.disk.intersect(w.named()) },
+  }
+
+  action read(i: int): bool = all {
+    s.up,
+    s.ids().contains(i),
+    val r = s.rows.get(i)
+    s' = s.withRow(i, { ...r,
+      toldFailed: r.toldFailed or r.state == "failed",
+      toldExecuted: r.toldExecuted or r.state == "executed",
+    }),
+  }
+
+  action step: bool = {
+    nondet k = KEYS.oneOf()
+    nondet ch = CHATS.oneOf()
+    nondet c = FILES.union(TEXTS).oneOf()
+    nondet i = 0.to(MAX_ROWS - 1).oneOf()
+    nondet body = 0.to(MAX_BODIES - 1).oneOf()
+    any {
+      storeBody(k, ch, c),
+      all { s.requests != Set(), nondet q = s.requests.oneOf() insertRow(q) },
+      writeLateBody(i),
+      beginUpload(i),
+      uploadArrives,
+      uploadFails,
+      claim(i),
+      dropUpload,
+      askPhone,
+      refusedBefore,
+      phoneActs(i),
+      seen,
+      notSeen,
+      commit,
+      removeBody(body),
+      giveUp(i),
+      deny(ch),
+      allow(ch),
+      crash,
+      start,
+      read(i),
+    }
+  }
+
+  val arrivesAtMostOnce: bool = s.ids().forall(i => s.rows.get(i).arrived <= 1)
+
+  val aKeyArrivesAtMostOnce: bool = KEYS.forall(k => s.rowOf(k).size() <= 1)
+
+  val stateIsTrue: bool = s.ids().forall(i => {
+    val r = s.rows.get(i)
+    and {
+      r.state == "executed" implies r.arrived == 1,
+      Set("failed", "queued").contains(r.state) and s.sender.id != i implies
+        and { r.arrived == 0, not(s.shares.contains(i) and (r.isFile() implies s.phoneFiles.contains(i))) },
+      r.toldFailed implies r.arrived == 0,
+      r.toldExecuted implies r.arrived == 1,
+    }
+  })
+
+  val unknownOnlyFromTheShareOn: bool = s.ids().forall(i =>
+    s.rows.get(i).state == "unknown" implies s.rows.get(i).claimed)
+
+  val waitingFileIsOnDisk: bool = s.ids().forall(i => {
+    val r = s.rows.get(i)
+    (r.isFile() and Set("queued", "sending").contains(r.state)) implies s.disk.contains(r.body)
+  })
+
+  val orderWithinChat: bool = s.ids().forall(j => s.ids().forall(i => {
+    val earlier = s.rows.get(i)
+    val later = s.rows.get(j)
+    (i < j and earlier.chat == later.chat and not(earlier.settled())) implies
+      (later.arrived == 0 and later.state != "sending")
+  }))
+
+  val phoneHoldsOnlyTheUpload: bool = s.phoneFiles.subseteq(Set(s.upload.id))
+
+  val safety: bool = and {
+    arrivesAtMostOnce,
+    aKeyArrivesAtMostOnce,
+    stateIsTrue,
+    unknownOnlyFromTheShareOn,
+    waitingFileIsOnDisk,
+    orderWithinChat,
+    phoneHoldsOnlyTheUpload,
+  }
+
+  temporal fairness = and {
+    weakFair(start, s),
+    weakFair(commit, s),
+    weakFair(notSeen, s),
+    weakFair(askPhone, s),
+    0.to(MAX_ROWS - 1).forall(i => strongFair(giveUp(i), s)),
+    0.to(MAX_BODIES - 1).forall(b => strongFair(removeBody(b), s)),
+  }
+
+  temporal rowsSettle = fairness implies 0.to(MAX_ROWS - 1).forall(i =>
+    always(s.ids().contains(i) implies eventually(s.ids().contains(i) and s.rows.get(i).settled())))
+
+  temporal bodiesGo = fairness implies 0.to(MAX_BODIES - 1).forall(b =>
+    always((s.disk.contains(b) and not(s.requests.exists(q => q.body == b)))
+      implies eventually(not(s.disk.contains(b)))))
+
+}
+
+module outbox_file_designed {
+  import outbox_file(
+    KEYS = Set("k1", "k2"),
+    FILES = Set("file"),
+    TEXTS = Set("text"),
+    CHATS = Set("x1"),
+    MAX_ROWS = 2,
+    MAX_BODIES = 3,
+    CLAIM_AFTER_UPLOAD = true,
+    CLAIM_STORED = true,
+    UNKNOWN_IS_FINAL = true,
+    BODY_BEFORE_ROW = true,
+    BODY_PER_REQUEST = true,
+    CHECK_AGAIN_AT_CLAIM = true,
+  ).*
+}
+
+module outbox_file_settles {
+  import outbox_file(
+    KEYS = Set("k1"),
+    FILES = Set("file"),
+    TEXTS = Set("text"),
+    CHATS = Set("x1"),
+    MAX_ROWS = 1,
+    MAX_BODIES = 2,
+    CLAIM_AFTER_UPLOAD = true,
+    CLAIM_STORED = true,
+    UNKNOWN_IS_FINAL = true,
+    BODY_BEFORE_ROW = true,
+    BODY_PER_REQUEST = true,
+    CHECK_AGAIN_AT_CLAIM = true,
+  ).*
+}
