@@ -9,7 +9,9 @@ module outbox_lanes {
   const LIMIT: int
   const TEXTS_LEAVE_A_SLOT: bool
   const ENDED_FILE_GIVES_ITS_SLOT_UP: bool
-  const TRIES_OUTLIVE_A_FULL_LIMIT: bool
+  const TIMES_OUTLIVE_A_FULL_LIMIT: bool
+  const TIMES_OUTLIVE_A_LINK: bool
+  const NEW_FILES_GO_BEHIND: bool
 
   type World = {
     line: List[Item],
@@ -19,8 +21,9 @@ module outbox_lanes {
     turn: Item,
     file: Item,
     text: Item,
-    tried: List[Item],
-    resting: Set[Item],
+    ready: List[Item],
+    resting: List[Item],
+    linked: bool,
   }
 
   var s: World
@@ -32,7 +35,8 @@ module outbox_lanes {
   pure def place(l: List[Item], i: Item): int =
     l.indices().fold(-1, (found, n) => if (l[n] == i) n else found)
   pure def without(l: List[Item], gone: Set[Item]): List[Item] =
-    l.foldl([], (kept, i) => if (gone.contains(i)) kept else kept.append(i))
+    l.select(i => not(gone.contains(i)))
+  pure def firstOf(l: List[Item]): Item = if (l == []) NOBODY else l[0]
 
   pure def earlier(w: World, i: Item, j: Item): bool =
     w.line.has(i) and w.line.place(i) < w.line.place(j)
@@ -58,20 +62,27 @@ module outbox_lanes {
   pure def textMayGo(w: World, t: Item): bool =
     w.canLeave(t) and w.count() < LIMIT - w.slotsLeftToTheFile(t)
 
-  pure def firstOf(w: World, some: Set[Item]): Item =
-    some.fold(NOBODY, (best, i) =>
-      if (best == NOBODY or w.tried.place(i) < w.tried.place(best)
-        or (w.tried.place(i) == w.tried.place(best) and w.earlier(i, best))) i
-      else best)
+  pure def withTimes(w: World, ready: List[Item], resting: List[Item]): World =
+    { ...w, ready: ready, resting: resting }
+
+  pure def canGo(w: World): List[Item] = {
+    val seen = w.ready.select(f => w.canLeave(f))
+    val unseen = w.line.select(f => and {
+      FILES.contains(f),
+      w.canLeave(f),
+      not(w.ready.has(f)),
+      not(w.resting.has(f)),
+    })
+    if (NEW_FILES_GO_BEHIND) seen.concat(unseen) else unseen.concat(seen)
+  }
 
   pure def swept(w: World): World = {
     val gone = ITEMS.filter(i => w.is(i, Set("ended")) and w.turn != i and w.file != i)
     { ...w,
       line: w.line.without(gone),
-      state: ITEMS.mapBy(i =>
-        if (not(gone.contains(i))) w.state.get(i) else if (FILES.contains(i)) "gone" else "new"),
-      tried: w.tried.without(gone),
-      resting: w.resting.exclude(gone),
+      state: ITEMS.mapBy(i => if (gone.contains(i)) "new" else w.state.get(i)),
+      ready: w.ready.without(gone),
+      resting: w.resting.without(gone),
     }
   }
 
@@ -90,8 +101,8 @@ module outbox_lanes {
   pure def tryIsOver(w: World): World = { ...w,
     turn: NOBODY,
     file: NOBODY,
-    tried: w.tried.without(Set(w.file)).append(w.file),
-    resting: w.resting.union(Set(w.file)),
+    ready: w.ready.without(Set(w.file)),
+    resting: w.resting.append(w.file),
   }.swept()
 
   action init = s' = {
@@ -102,8 +113,9 @@ module outbox_lanes {
     turn: NOBODY,
     file: NOBODY,
     text: NOBODY,
-    tried: [],
-    resting: Set(),
+    ready: [],
+    resting: [],
+    linked: true,
   }
 
   action arrive(i: Item): bool = all {
@@ -117,11 +129,16 @@ module outbox_lanes {
   }
 
   action pickFile: bool = all {
+    s.linked,
     s.file == NOBODY,
     val full = s.count() >= LIMIT
-    val w = if (full and not(TRIES_OUTLIVE_A_FULL_LIMIT)) { ...s, tried: [], resting: Set() } else s
-    val chosen = w.firstOf(FILES.filter(f => w.canLeave(f) and not(w.resting.contains(f))))
-    s' = { ...w, turn: chosen, file: if (full) NOBODY else chosen }.swept(),
+    val w = if (full and not(TIMES_OUTLIVE_A_FULL_LIMIT)) s.withTimes([], []) else s
+    val chosen = w.canGo().firstOf()
+    s' = { ...w,
+      turn: chosen,
+      file: if (full) NOBODY else chosen,
+      ready: if (NEW_FILES_GO_BEHIND) w.canGo() else w.ready,
+    }.swept(),
   }
 
   action tryFails: bool = all {
@@ -146,14 +163,29 @@ module outbox_lanes {
     s' = s.queuedAgain(s.file).tryIsOver(),
   }
 
-  action rested(f: Item): bool = all {
-    s.resting.contains(f),
-    s' = { ...s, resting: s.resting.exclude(Set(f)) },
+  action waitEnds: bool = all {
+    s.resting != [],
+    s' = s.withTimes(s.ready.append(s.resting[0]), s.resting.tail()),
+  }
+
+  action loseLink: bool = all {
+    s.linked,
+    val w = if (s.file == NOBODY or s.is(s.file, Set("sending"))) s else s.tryIsOver()
+    s' = { ...w, linked: false },
+  }
+
+  action newLink: bool = all {
+    not(s.linked),
+    s.file == NOBODY,
+    s.text == NOBODY,
+    val w = if (TIMES_OUTLIVE_A_LINK) s else s.withTimes([], [])
+    s' = { ...w, linked: true },
   }
 
   action claimText: bool = {
-    val chosen = { ...s, tried: [] }.firstOf(TEXTS.filter(t => s.textMayGo(t)))
+    val chosen = s.line.select(t => TEXTS.contains(t) and s.textMayGo(t)).firstOf()
     all {
+      s.linked,
       s.text == NOBODY,
       chosen != NOBODY,
       s' = { ...s.claimed(chosen), text: chosen },
@@ -190,7 +222,9 @@ module outbox_lanes {
       askForTheClaim(i),
       fileSettles,
       fileGoesAgain,
-      rested(i),
+      waitEnds,
+      loseLink,
+      newLink,
       claimText,
       textSettles,
       textGoesAgain,
@@ -212,11 +246,12 @@ module outbox_lanes {
       (s.is(s.turn, Set("queued")) and s.earlier(s.turn, t)))
 
   temporal fairness = and {
-    weakFair(pickFile, s),
+    strongFair(pickFile, s),
+    weakFair(newLink, s),
     weakFair(tryFails, s),
     REACH_THE_PHONE.forall(f => strongFair(askForTheClaim(f), s)),
     weakFair(any { fileSettles, fileGoesAgain }, s),
-    FILES.forall(f => weakFair(rested(f), s)),
+    weakFair(waitEnds, s),
     strongFair(claimText, s),
     weakFair(any { textSettles, textGoesAgain }, s),
     strongFair(textSettles, s),
@@ -240,7 +275,9 @@ module outbox_lanes_one_send {
     LIMIT = 1,
     TEXTS_LEAVE_A_SLOT = true,
     ENDED_FILE_GIVES_ITS_SLOT_UP = true,
-    TRIES_OUTLIVE_A_FULL_LIMIT = true,
+    TIMES_OUTLIVE_A_FULL_LIMIT = true,
+    TIMES_OUTLIVE_A_LINK = true,
+    NEW_FILES_GO_BEHIND = true,
   ).*
 }
 
@@ -253,6 +290,8 @@ module outbox_lanes_two_sends {
     LIMIT = 2,
     TEXTS_LEAVE_A_SLOT = true,
     ENDED_FILE_GIVES_ITS_SLOT_UP = true,
-    TRIES_OUTLIVE_A_FULL_LIMIT = true,
+    TIMES_OUTLIVE_A_FULL_LIMIT = true,
+    TIMES_OUTLIVE_A_LINK = true,
+    NEW_FILES_GO_BEHIND = true,
   ).*
 }

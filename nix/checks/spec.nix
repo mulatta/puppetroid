@@ -63,7 +63,7 @@ runCommand "spec" { nativeBuildInputs = [ quint ]; } ''
   for t in rowsSettle bodiesGo; do
     quint verify outbox_file.qnt --main outbox_file_settles --backend tlc --temporal $t
   done
-  for m in texts_take_each_slot ended_file_keeps_its_slot tries_are_forgotten_at_a_full_limit designed; do
+  for m in texts_take_each_slot ended_file_keeps_its_slot times_are_lost_at_a_full_limit times_are_lost_with_the_link new_files_go_first designed; do
     quint test outbox_lanes_test.qnt --main $m
   done
   for m in one_send two_sends; do
