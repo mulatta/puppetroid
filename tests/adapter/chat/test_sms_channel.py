@@ -118,7 +118,34 @@ class Normalised(unittest.TestCase):
         self.assertEqual(chat_of("010-0000-0001", None), "01000000001")
 
     def test_an_address_that_is_no_number_stays_as_written(self):
-        self.assertEqual(chat_of("Invented Bank", "+82"), "Invented Bank")
+        for national in (None, "+82", "+39"):
+            with self.subTest(national=national):
+                self.assertEqual(chat_of("Invented Bank", national), "Invented Bank")
+
+    def test_a_country_that_drops_the_zero_takes_its_place(self):
+        for address, national, number in (
+            ("02-000-0001", "+82", "+8220000001"),
+            ("(02) 0000 0001", "+82", "+82200000001"),
+            ("031.000.0001", "+82", "+82310000001"),
+            ("070-0000-0001", "+82", "+827000000001"),
+            ("02-114", "+82", "+822114"),
+            ("0" + "1" * 14, "+82", "+82" + "1" * 14),
+            ("020 0000 0001", "+44", "+442000000001"),
+            ("0555 000 0001", "+213", "+2135550000001"),
+        ):
+            with self.subTest(address=address, national=national):
+                self.assertEqual(chat_of(address, national), number)
+
+    def test_a_country_not_known_to_drop_the_zero_keeps_it(self):
+        for address, national, number in (
+            ("06 0000 0001", "+39", "0600000001"),
+            ("0555 000 0001", "+1", "05550000001"),
+            ("0812 000 0001", "+7", "08120000001"),
+            ("06 20 000 0001", "+36", "06200000001"),
+            ("020 0000 0001", "+999", "02000000001"),
+        ):
+            with self.subTest(address=address, national=national):
+                self.assertEqual(chat_of(address, national), number)
 
 
 class SmsCase(unittest.IsolatedAsyncioTestCase):
@@ -138,7 +165,7 @@ class SmsCase(unittest.IsolatedAsyncioTestCase):
             store.assign(chat_id, "first")
         store.close()
 
-    async def start(self):
+    async def start(self, national="+82"):
         adapter = await asyncio.create_subprocess_exec(
             sys.executable,
             *("-m", "puppetroid.adapter.chat.sms"),
@@ -146,7 +173,7 @@ class SmsCase(unittest.IsolatedAsyncioTestCase):
             *("--listen", f"127.0.0.1:{self.port}"),
             *("--client", f"first={TOKEN_HASH}", "--send", "first=listed"),
             *("--socket", str(self.owner.path)),
-            env=os.environ | {NATIONAL: "+82"},
+            env=os.environ | {NATIONAL: national},
             stderr=asyncio.subprocess.DEVNULL,
         )
 
@@ -557,6 +584,18 @@ class Send(SmsCase):
         self.assertEqual(
             [(sent["address"], sent["ref"]) for sent in self.owner.sends],
             [(NEVER_WROTE, f"outbox:{item['id']}")],
+        )
+
+    async def test_a_reply_goes_to_the_number_of_a_country_that_keeps_the_zero(self):
+        self.owner.rows.append(row("sms", 1, "06 0000 0001"))
+        self.allow("0600000001", "+39600000001")
+        await self.start(national="+39")
+        (said,) = await self.events(1)
+        item = await self.send(said["chat_id"])
+        self.assertEqual(await self.settled(item), ("executed", None))
+        self.assertEqual(
+            (said["chat_id"], said["sender_key"], self.owner.sends[0]["address"]),
+            ("0600000001", "0600000001", "0600000001"),
         )
 
     async def test_a_chat_of_several_numbers_is_read_only(self):

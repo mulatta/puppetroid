@@ -18,11 +18,13 @@ in
               The calling code of the country whose numbers the phone's SMS store
               holds in the national form, with a single leading `0`. The
               [SMS adapter](../design/chat.md) puts it in place of that `0`,
-              so both forms of a number are one chat. With `null`, they are
-              two chats. Only the adapter of `nixosModules.sms` reads it, and
-              evaluation warns when it is set without {option}`chat.enable`.
-              A change gives the later messages of such a number another
-              chat ID.
+              so both forms of a number are one chat. It does so for the
+              [102 calling codes](../guide/call-service.md#numbers) whose
+              numbers drop the `0`. With any other code, such as `+39`, and
+              with `null`, the two forms are two chats. Only the adapter of
+              `nixosModules.sms` reads it, and evaluation warns when it is set
+              without {option}`chat.enable`. A change gives the later messages of
+              such a number another chat ID.
             '';
           };
 

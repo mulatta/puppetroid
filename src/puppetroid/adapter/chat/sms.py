@@ -39,6 +39,7 @@ from puppetroid.adapter.chat.model import (
 )
 from puppetroid.adapter.chat.status import Finding
 from puppetroid.adapter.chat.store import Schema, Store, Write
+from puppetroid.adapter.numbers import SEPARATORS, Home
 
 log = logging.getLogger(__name__)
 
@@ -49,7 +50,6 @@ REFUSED = "refused"
 TOO_LONG = "too_long"
 MAX_TEXT = 30000
 PREFIX = re.compile(r"\+[1-9][0-9]{0,4}")
-SEPARATORS = str.maketrans("", "", " -.()")
 NUMBER = re.compile(r"\+?[0-9]+")
 
 SENDABLE = """
@@ -80,8 +80,8 @@ def chat_of(address: str, national: str | None) -> str:
     number = address.translate(SEPARATORS)
     if not NUMBER.fullmatch(number):
         return address
-    if national is not None and number[:1] == "0" and number[1:2] not in ("", "0"):
-        return national + number[1:]
+    if national is not None and (rest := Home.of(national).significant(number)):
+        return national + rest
     return number
 
 

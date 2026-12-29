@@ -233,7 +233,7 @@ adapter, and so is [its CLI](../guide/chat-service.md).
 
 | Thing | Is |
 | --- | --- |
-| Chat ID | The other party's number in E.164, such as `+821000000001`. A number written without its country code, `010-0000-0001`, is national when it starts with a single `0`: the channel drops the `0` and puts the value of the option `sms.country`, such as `+82`, in front. Without that option, and for a number that starts with no `0` or with `00`, the ID is the number's digits as written, such as a short code. An address that is no number stays as it is written |
+| Chat ID | The other party's number in E.164, such as `+821000000001`. A number written without its country code, `010-0000-0001`, is national when it starts with a single `0`. The channel puts the value of the option `sms.country`, such as `+82`, in place of the `0`, when it is one of the [102 calling codes](../guide/call-service.md#numbers) whose numbers drop the `0`. With any other code, such as `+39`, without that option, and for a number that starts with no `0` or with `00`, the ID is the number's digits as written, such as a short code. An address that is no number stays as it is written |
 | Group MMS | The chat of one number. The companion reads one address of an MMS: the sender of one the phone received, and the first recipient of one it sent |
 | Sender key | The number of an inbox row. A row the phone sent has the sender `me` and no sender key |
 | Message ID | `sms:<id>` or `mms:<id>`, the row's ID in its table |
@@ -258,7 +258,8 @@ read again.
 The store's `thread_id` names no chat, because Android changes it when a
 thread is deleted and has none before a first message. A national number
 and its E.164 form, as one row from the network and one typed on the
-phone, are the same chat.
+phone, are the same chat when the channel puts `sms.country` in place of the
+`0`. Otherwise they are two chats.
 
 The channel's cursor is the last `sms` and `mms` ID that it stored, kept in
 its own table and committed with the messages. On the first start the
@@ -313,6 +314,13 @@ puppetroid.adapters.sms = {
 the service. It reaches only `serve`, the one command that reads numbers from the
 phone. The CLI takes a chat ID as `chats list` prints it. A change of the country
 gives the later messages of a national number another chat ID.
+
+An earlier version put each `sms.country` in place of the `0`, also `+39`, `+1` or
+`+7`. The number that it made can belong to a stranger. With such a country, the
+later messages of a national number come in a new chat, whose ID is the number's
+digits as written. The old chat keeps its ID, its messages and its clients. Allow
+the new chat with `chats allow`, and take the old one away from its clients with
+`chats deny`.
 
 ## API
 
