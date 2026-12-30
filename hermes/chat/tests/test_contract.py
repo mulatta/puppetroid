@@ -19,6 +19,7 @@ from client import (
     Position,
     Refused,
     Renewed,
+    Unreachable,
 )
 
 REPOSITORY = Path(__file__).resolve().parents[3]
@@ -247,10 +248,34 @@ class Contract(unittest.IsolatedAsyncioTestCase):
             states |= {type(file) for file in inbound.files}
         self.assertEqual(states, {File, NoFile})
 
-    async def test_item_event_is_passed_over(self):
-        self.adapter.events = [("item", EVENTS["item"])]
-        arrived = await self.read(Position(0, GENERATION))
-        self.assertEqual(arrived, [Passed(EVENTS["item"]["seq"])])
+    async def test_item_event_tells_the_state_of_its_item(self):
+        example = EVENTS["item"]
+        self.adapter.events = [("item", example)]
+        [passed] = await self.read(Position(0, GENERATION))
+        item = Item(example["id"], example["chat_id"], "key", "executed", None)
+        self.assertEqual(passed, Passed(example["seq"], item))
+        self.assert_typed(item)
+
+    async def test_events_of_a_chat_are_read_up_to_one_of_them(self):
+        first, last = EVENTS["message"], EVENTS["item"]
+        after, chat_id = Position(first["seq"] - 1, GENERATION), first["chat_id"]
+        found = await self.client.between(chat_id, after, last["seq"])
+        self.assertEqual([event.seq for event in found], [first["seq"]])
+        with self.assertRaises(Unreachable):
+            await self.client.between(chat_id, after, last["seq"] + 1)
+        with self.assertRaises(Renewed):
+            await self.client.between(chat_id, Position(), last["seq"])
+
+    async def test_newest_messages_are_read_page_by_page_until_enough_count(self):
+        example = route("GET", "/v1/messages")["response"]["example"]
+        newest, older = [message["seq"] for message in example["messages"]]
+        for count, counts, found in (
+            (1, lambda message: True, [newest]),
+            (2, lambda message: message.seq != newest, [older]),
+        ):
+            with self.subTest(count=count):
+                messages = await self.client.newest("2002", count, counts)
+                self.assertEqual([message.seq for message in messages], found)
 
     async def test_stored_reply_is_its_queued_items(self):
         example = route("POST", "/v1/replies")["response"]["example"]["items"]
