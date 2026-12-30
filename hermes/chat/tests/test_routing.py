@@ -140,12 +140,15 @@ class Routed(unittest.TestCase):
         self.assertEqual(other.splitlines()[-1], "answer by model-of-other")
 
     def test_allowed_users_of_the_platform_s_profile_decide_in_a_routed_chat(self):
-        asked = " ".join(self.asked("model-of-default") | self.asked("model-of-other"))
-        self.assertNotIn(BY_A_STRANGER, asked)
         self.assertEqual(len(self.seen.answers), 2)
+        self.assertNotIn(BY_A_STRANGER, " ".join(self.asked("model-of-other")))
+        room, called = " ".join(self.asked("model-of-default")).split("[New message]")
+        self.assertRegex(room, rf"- \[unverified\] \[[^]]+\] {BY_A_STRANGER}")
+        self.assertNotIn(BY_A_STRANGER, called)
 
     def test_mention_gate_of_the_platform_s_profile_holds_in_a_routed_chat(self):
-        self.assertNotIn(NOT_CALLED, " ".join(self.asked("model-of-default")))
+        asked = " ".join(self.asked("model-of-default"))
+        self.assertNotIn(NOT_CALLED, asked.partition("[New message]")[2])
 
     def test_model_of_the_route_reads_once_what_became_of_a_reply(self):
         notice = f"Your {self.lost_at} reply did not arrive (expired)."

@@ -7,6 +7,9 @@ description: >
 provides_hooks:
   - pre_llm_call
   - post_llm_call
+  - pre_gateway_dispatch
+  - agent_loop_stopped
+  - on_session_reset
 requires_env:
   - name: PUPPETROID_INVENTED_URL
     description: "The address of the adapter's API, such as http://10.0.0.1:7441"
@@ -44,6 +47,18 @@ optional_env:
   - name: PUPPETROID_INVENTED_STRIP_MARKDOWN
     description: "Take Markdown out of a reply, since the channel shows plain text only (true/false, default true)"
     prompt: "Take Markdown out of replies? (true/false)"
+    password: false
+  - name: PUPPETROID_INVENTED_GROUP_SHARED_SESSION
+    description: "Give a group chat one session for all its people, or let Hermes decide with group_sessions_per_user (true/false, default true)"
+    prompt: "One session for a whole group? (true/false)"
+    password: false
+  - name: PUPPETROID_INVENTED_HISTORY_BACKFILL
+    description: "Tell the model what a group said since the session last read it (true/false, default true)"
+    prompt: "Tell the model what a group said before? (true/false)"
+    password: false
+  - name: PUPPETROID_INVENTED_HISTORY_BACKFILL_LIMIT
+    description: "How many of these messages the model reads at most, the newest ones, or 0 for none (default 50)"
+    prompt: "Most messages of a group to read (number)"
     password: false
   - name: PUPPETROID_INVENTED_NOTICE_NOT_ARRIVED
     description: "What the model reads when no piece of a reply arrived, with {time} and {reason}, or off"

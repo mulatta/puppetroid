@@ -6,6 +6,7 @@ from dataclasses import dataclass
 
 log = logging.getLogger(__name__)
 
+BACKFILL = 50
 NO = frozenset({"false", "0", "no", "off"})
 
 
@@ -54,6 +55,18 @@ def read_length(setting: object, default: int | None) -> int | None:
         "max_message_length is neither a number above 1 nor off, and is left out"
     )
     return default
+
+
+def read_limit(is_wanted: object, limit: object) -> int:
+    said = str(limit).strip().lower()
+    if not is_on(is_wanted) or said in NO:
+        return 0
+    if limit is None:
+        return BACKFILL
+    if said.isdecimal():
+        return int(said)
+    log.warning("history_backfill_limit is neither a number nor off, and is left out")
+    return BACKFILL
 
 
 def _items(raw: object, separator: str) -> Sequence[object]:

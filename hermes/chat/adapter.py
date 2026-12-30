@@ -4,11 +4,13 @@ import mimetypes
 import os
 import re
 import sys
-from collections.abc import Mapping
-from contextlib import suppress
+import time
+from collections.abc import Awaitable, Callable, Iterable, Iterator, Mapping, Sequence
+from contextlib import AbstractContextManager, nullcontext, suppress
 from contextvars import ContextVar
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from datetime import UTC, datetime
+from functools import partial
 from pathlib import Path
 from types import ModuleType
 from typing import Any
@@ -30,8 +32,17 @@ from gateway.platforms.event import (
     MessageType,
     clean_attachment_filename,
 )
+from gateway.session import SessionSource
 from gateway.session_context import get_session_env
+from gateway.session_ingress import executing_admission
 from hermes_cli.config import load_config_readonly
+from persistence import SessionId
+from persistence.conversation.messages import (
+    TranscriptRead,
+    TranscriptRow,
+    TranscriptView,
+)
+from persistence_assembly import Persistence, open_persistence, profile_scope
 from plugins.plugin_storage import plugin_data_dir
 from utils import fast_safe_load
 
@@ -44,16 +55,32 @@ from .client import (
     Names,
     NoFile,
     Outbound,
+    Position,
     Refused,
     Replies,
     Reply,
+    Shelf,
     Unreachable,
     finish,
     follow,
     made_ms,
 )
-from .gate import is_on, read_gate, read_length
+from .gate import is_on, read_gate, read_length, read_limit
 from .pieces import end, split
+from .room import (
+    NAME,
+    OWN_MARK,
+    REST_MISSING,
+    SENT_FILES,
+    CallId,
+    Heard,
+    Said,
+    Stretch,
+    line,
+    speaker,
+    tell,
+    unforged,
+)
 from .text import plain
 
 log = logging.getLogger(__name__)
@@ -70,7 +97,12 @@ NOTICES = {
 PLACE = re.compile(r"\{(time|quote|reason)\}")
 QUOTE = 40
 LONGEST = 10_000
-QUESTION = re.compile("puppetroid:([^:]*):")
+READ_ROOM_S = 5.0
+UNDER_WAY_S = 5.0
+ROWS = 200
+CALLS = 256
+ANSWERS = 500
+QUESTION = re.compile(f"{NAME}:([^:]*):")
 TAKEN = (
     "chat %s has the alias %s, by which Hermes knows chat %s. Hermes knows it by its ID"
     " until it gets another alias"
@@ -99,6 +131,7 @@ WHY = {
     "not_carried": "this channel reports that it came but cannot fetch it",
 }
 UNREADABLE = "it could not be read from the phone"
+NOT_READ = "cannot read what a group said, so the model gets it at its next turn: %s"
 CUT = "[{label} cut this message off here. The rest did not arrive.]"
 HINT = "You are chatting through {label}, which shows plain text only. Do not use Markdown."
 
@@ -124,10 +157,42 @@ def read_channel(manifest: Path) -> Channel:
 
 CHANNEL = read_channel(Path(__file__).with_name("plugin.yaml"))
 
+
+@dataclass(frozen=True, slots=True)
+class Room:
+    replies: Replies
+    chat_id: str
+    notices: Mapping[str, str]
+
+
 # Hermes imports the plugin once for each profile, and a routed chat is answered by another profile's copy.
-ROOMS: dict[tuple[str, ...], tuple[Replies, str, Mapping[str, str]]] = vars(
+SHARED = vars(
     sys.modules.setdefault("puppetroid_rooms", ModuleType("puppetroid_rooms"))
-).setdefault("rooms", {})
+)
+ROOMS: dict[tuple[str, ...], Room] = SHARED.setdefault("rooms", {})
+UNSETTLED: dict[tuple[str, int], str] = SHARED.setdefault("unsettled", {})
+
+
+class Call(MessageEvent):
+    def absorb_turn_input(self, other: MessageEvent) -> None:
+        super().absorb_turn_input(other)
+        mine, joined = CallId.read(self.message_id), CallId.read(other.message_id)
+        if mine is not None and joined is not None:
+            self.message_id = str(mine.joined(joined))
+            self.raw_message = other.raw_message
+
+
+@dataclass(frozen=True, slots=True)
+class Brought:
+    stretch: Stretch | None
+    retried: Callable[[SessionSource], Awaitable[CallId | None]]
+
+
+@dataclass(frozen=True, slots=True)
+class Asked:
+    session_key: str
+    at: float
+
 
 ASKED: ContextVar[tuple[str, str]] = ContextVar("asked", default=("", ""))
 
@@ -161,6 +226,13 @@ class ChatAdapter(BasePlatformAdapter):
             _setting(config, "mention_patterns"),
             _setting(config, "free_response_chats"),
         )
+        self._shares_session = is_on(_setting(config, "group_shared_session"))
+        self._backfill = read_limit(
+            _setting(config, "history_backfill"),
+            _setting(config, "history_backfill_limit"),
+        )
+        self._answers = Shelf(data / "answers", ANSWERS)
+        self._asked: dict[int, Asked] = {}
         self._following: asyncio.Task[None] | None = None
         self._told_mute = False
         self._told_taken: set[str] = set()
@@ -193,6 +265,7 @@ class ChatAdapter(BasePlatformAdapter):
         try:
             room = await self._room(chat_id)
             store = _store_of_question(chat_id, reply_to)
+            asked = self._final_answer_to(reply_to, metadata)
             reply = await self._outbound.deliver(room, content, store)
         except Unreachable:
             return SendResult(
@@ -203,6 +276,10 @@ class ChatAdapter(BasePlatformAdapter):
             return SendResult(success=False, error=error)
         try:
             await finish(asyncio.to_thread(self._replies.note, reply))
+            if asked is not None:
+                pieces = dict(zip(map(str, reply.items), reply.texts, strict=True))
+                answer = asked | {"pieces": pieces}
+                await finish(asyncio.to_thread(self._answers.put, reply.key, answer))
         except OSError as e:
             log.warning(
                 "cannot note a reply, so the model will not hear what becomes of it: %s",
@@ -257,7 +334,6 @@ class ChatAdapter(BasePlatformAdapter):
 
     async def _accept(self, message: Inbound, store: str) -> None:
         chat = await self._name(message)
-        message_id = f"puppetroid:{store}:{message.message_id}"
         chat_type = _chat_type(message.chat_kind)
         if not self._gate.answers(chat, chat_type == "group", message.text):
             if self._gate.mute and not self._told_mute:
@@ -267,14 +343,18 @@ class ChatAdapter(BasePlatformAdapter):
                     " group chat gets no answer unless free_response_chats lists it"
                 )
             return
+        is_group = chat_type == "group"
+        call = CallId(store, frozenset({message.seq}))
+        message_id = str(call) if is_group else f"{NAME}:{store}:{message.message_id}"
         source = self.build_source(
             chat_id=chat,
             chat_name=message.chat_name,
             chat_type=chat_type,
-            user_id=message.sender_key or f"chat:{chat}",
-            user_name=message.sender,
+            user_id=_user_id(message, chat),
+            user_name=_speaker(message) if is_group else message.sender,
             message_id=message_id,
         )
+        source.shared_session = is_group and self._shares_session
         images, types, missing = [], [], {}
         for place, file in enumerate(message.files, 1):
             image = await self._image(file) if isinstance(file, File) else None
@@ -286,20 +366,197 @@ class ChatAdapter(BasePlatformAdapter):
         message_type, text = _told(message, missing)
         if message.truncated:
             text = f"{text}\n\n{CUT.format(label=CHANNEL.label)}"
+        if is_group:
+            text = unforged(text).replace(f"{NAME}:{store}:", f"{NAME} {store}:")
         room = CHANNEL.name, source.profile or "", chat
-        ROOMS[room] = self._replies, message.chat_id, self._notices
+        ROOMS[room] = Room(self._replies, message.chat_id, self._notices)
         ASKED.set((chat, store))
-        await self.handle_message(
-            MessageEvent(
-                text=text,
-                message_type=message_type,
-                source=source,
-                message_id=message_id,
-                media_urls=images,
-                media_types=types,
-                timestamp=datetime.fromtimestamp(message.time_ms / 1000, UTC),
-            )
+        event = (Call if is_group else MessageEvent)(
+            text=text,
+            message_type=message_type,
+            source=source,
+            message_id=message_id,
+            media_urls=images,
+            media_types=types,
+            timestamp=datetime.fromtimestamp(message.time_ms / 1000, UTC),
         )
+        if is_group and self._is_verified(message, chat):
+            stretch = None
+            if self._backfill:
+                stretch = await self._look_back(message, store, source)
+            event.raw_message = Brought(stretch, partial(self._retried, store))
+            self._note_asked(call, source, time.monotonic())
+            given = self._source_session_key(source), message.seq
+            UNSETTLED[given] = self._session(source)
+        await self.handle_message(event)
+
+    async def _look_back(
+        self, message: Inbound, store: str, source: SessionSource
+    ) -> Stretch | None:
+        chat_id = message.chat_id
+        try:
+            async with asyncio.timeout(READ_ROOM_S):
+                heard = await asyncio.to_thread(self._heard_until_now, source, store)
+                newest = await self._client.newest(
+                    chat_id,
+                    self._backfill + 1,
+                    lambda one: (
+                        one.seq < message.seq
+                        and one.seq not in heard.calls
+                        and not self._is_left_out(one, source.chat_id)
+                    ),
+                )
+                after = heard.until
+                if len(newest) > self._backfill:
+                    after = max(after, min(one.seq for one in newest) - 1)
+                events = await self._client.between(
+                    chat_id, Position(after, store), message.seq
+                )
+                answers = await asyncio.to_thread(self._answers.read)
+        # Hermes raises what its database raises, and an error that escapes hands the message over again.
+        except Exception as e:  # noqa: BLE001
+            log.warning(NOT_READ, type(e).__name__)
+            return None
+        said = []
+        for event in events:
+            if isinstance(event, Inbound):
+                if not self._is_left_out(event, source.chat_id):
+                    is_verified = self._is_verified(event, source.chat_id)
+                    told = line(_speaker(event), _summary(event), is_verified)
+                    said.append(Said(event.seq, told))
+            elif (item := event.item) is not None and item.state == "executed":
+                answer = answers.get(item.client_key)
+                if answer is not None and item.chat_id == chat_id:
+                    told = line(OWN_MARK, answer["pieces"].get(str(item.id), ""))
+                    asked = answer["session"], answer["question"]
+                    said.append(Said(event.seq, told, *asked))
+        return Stretch(after, tuple(said))
+
+    def claim_admission_turn(
+        self, event: MessageEvent, raw_message: object
+    ) -> AbstractContextManager[None]:
+        if not executing_admission.get():
+            return nullcontext()
+        try:
+            if isinstance(raw_message, CallId):
+                self._note_asked(raw_message, event.source, float("-inf"))
+                self._name_again(event, raw_message)
+            call = CallId.read(event.message_id)
+            if call is not None:
+                self._note_asked(call, event.source, float("-inf"))
+            stretch = raw_message.stretch if isinstance(raw_message, Brought) else None
+            if call is not None and stretch is not None:
+                self._hand_over(event, call, stretch)
+        # Hermes raises what its database raises, and an error that escapes ends the turn.
+        except Exception as e:  # noqa: BLE001
+            log.warning(NOT_READ, type(e).__name__)
+        return nullcontext()
+
+    async def _retried(self, store: str, source: SessionSource) -> CallId | None:
+        retried = await asyncio.to_thread(self._last_turn, store, source)
+        if retried is not None:
+            self._note_asked(retried, source, time.monotonic())
+        return retried
+
+    def _last_turn(self, store: str, source: SessionSource) -> CallId | None:
+        session = SessionId(self._session(source))
+        with open_persistence(profile_scope(source.profile)) as db:
+            plan = db.messages.plan_user_turn_rewind(session, -1)
+            rows = db.messages.read_transcript(session)
+        rewound = (row for row in rows if row.id >= plan.target_row_id)
+        return Heard().and_rows(_heard_in(rewound), store).as_call(store)
+
+    def _name_again(self, event: MessageEvent, retried: CallId) -> None:
+        with open_persistence(profile_scope()) as db:
+            heard = self._heard(db, self._session(event.source), retried.store)
+        if not retried.seqs <= heard.calls:
+            event.message_id = str(retried)
+
+    def _hand_over(self, event: MessageEvent, call: CallId, stretch: Stretch) -> None:
+        session = self._session(event.source)
+        with open_persistence(profile_scope()) as db:
+            heard = self._heard(db, session, call.store)
+            waiting = db.admissions.list(session_id=session)
+            heard = replace(heard, calls=heard.calls | call.seqs)
+            unheard = stretch.unheard(heard, session)
+            key = self._source_session_key(event.source)
+            joined = _joined(db, key, call.store, unheard)
+        under_way = self._under_way(event.source) | joined
+        for one in waiting:
+            if (queued := CallId.read(one.request_id)) and queued.store == call.store:
+                under_way |= queued.seqs
+        is_whole = stretch.after <= heard.until or len(unheard) > self._backfill
+        if not is_whole or any(one.seq in under_way for one in unheard):
+            return
+        lines = [one.line for one in unheard[-self._backfill :]]
+        told = inert_references(tell(lines, len(unheard) > len(lines)))
+        event.channel_context = told or None
+        event.message_id = str(replace(call, has_the_room=True))
+
+    def _heard_until_now(self, source: SessionSource, store: str) -> Heard:
+        with open_persistence(profile_scope(source.profile)) as db:
+            return self._heard(db, self._session(source), store)
+
+    def _heard(self, db: Persistence, session: str | None, store: str) -> Heard:
+        heard, own = Heard(), None
+        while session and not heard.until:
+            seen = set()
+            for rows in _pages(db, SessionId(session)):
+                seen |= {(row.timestamp, _words(row.content)) for row in rows}
+                known = (
+                    row
+                    for row in rows
+                    if own is None or (row.timestamp, _words(row.content)) in own
+                )
+                heard = heard.and_rows(_heard_in(known), store)
+                if heard.until:
+                    break
+            # Hermes copies the rows of a session into its branch without their IDs.
+            own = seen if own is None else own
+            record = db.sessions.get(SessionId(session)) if own else None
+            session = record.parent_session_id if record is not None else None
+        return heard
+
+    def _session(self, source: SessionSource) -> str:
+        key = self._source_session_key(source)
+        return self._session_store.peek_session_id(key) or ""
+
+    def _note_asked(self, call: CallId, source: SessionSource, at: float) -> None:
+        asked = Asked(self._source_session_key(source), at)
+        self._asked |= dict.fromkeys(call.seqs, asked)
+        while len(self._asked) > CALLS:
+            del self._asked[next(iter(self._asked))]
+
+    def _under_way(self, source: SessionSource) -> set[int]:
+        key, now = self._source_session_key(source), time.monotonic()
+        return {
+            seq
+            for seq, asked in self._asked.items()
+            if asked.session_key == key and now - asked.at < UNDER_WAY_S
+        }
+
+    def _final_answer_to(
+        self, reply_to: str | None, metadata: Mapping[str, Any] | None
+    ) -> dict[str, Any] | None:
+        if not (metadata or {}).get("notify"):
+            return None
+        call = CallId.read(reply_to or get_session_env("HERMES_SESSION_MESSAGE_ID"))
+        asked = self._asked.get(call.last) if call is not None else None
+        if call is None or asked is None:
+            return None
+        session = self._session_store.peek_session_id(asked.session_key)
+        return {"session": session, "question": call.last}
+
+    def _is_left_out(self, message: Inbound, chat: str) -> bool:
+        return message.is_from_owner or (
+            MessageEvent(message.text).get_command() is not None
+            and self._gate.answers(chat, True, message.text)
+            and self._is_verified(message, chat)
+        )
+
+    def _is_verified(self, message: Inbound, chat: str) -> bool:
+        user = _user_id(message, chat)
+        return self._is_sender_authorized(user, "group", chat) is not False
 
     async def _image(self, file: File) -> str | None:
         try:
@@ -331,19 +588,44 @@ class Told:
             or self._ctx.in_delegated_child()
         ):
             return None
-        replies, chat_id, notices = ROOMS[room]
-        lost = replies.lost(chat_id)
+        here = ROOMS[room]
+        lost = here.replies.lost(here.chat_id)
         for one in lost:
-            told = self._given.setdefault(one.reply.key, (replies, one.reply, set()))
-            told[2].add(turn_id)
-        lines = [line for one in lost if (line := _said(notices, one))]
+            given = (here.replies, one.reply, set())
+            self._given.setdefault(one.reply.key, given)[2].add(turn_id)
+        lines = [notice for one in lost if (notice := _said(here.notices, one))]
         return {"context": "\n".join(lines)} if lines else None
 
     def given(self, turn_id: str, **_: Any) -> None:
+        call = CallId.read(get_session_env("HERMES_SESSION_MESSAGE_ID"))
+        if call is not None and not self._ctx.in_delegated_child():
+            here = get_session_env("HERMES_SESSION_KEY")
+            _settle(lambda key, seq, _: key == here and seq <= call.last)
         for key, (replies, reply, turns) in list(self._given.items()):
             if turn_id in turns:
                 replies.forget([reply])
                 self._given.pop(key, None)
+
+
+async def find_retried(event: MessageEvent, **_: Any) -> None:
+    find = getattr(event.raw_message, "retried", None)
+    is_ours = event.source.platform.value == CHANNEL.name
+    if is_ours and event.message_id is None and find is not None:
+        event.raw_message = await find(event.source)
+
+
+def settle_stopped(session_key: str, **_: Any) -> None:
+    _settle(lambda key, *_: key == session_key)
+
+
+def settle_reset(old_session_id: str | None = None, **_: Any) -> None:
+    _settle(lambda _key, _seq, session: session == old_session_id)
+
+
+def _settle(is_settled: Callable[[str, int, str], bool]) -> None:
+    for (key, seq), session in list(UNSETTLED.items()):
+        if is_settled(key, seq, session):
+            UNSETTLED.pop((key, seq), None)
 
 
 def register(ctx: Any) -> None:
@@ -363,6 +645,9 @@ def register(ctx: Any) -> None:
     told = Told(ctx)
     ctx.register_hook("pre_llm_call", told.give)
     ctx.register_hook("post_llm_call", told.given)
+    ctx.register_hook("pre_gateway_dispatch", find_retried)
+    ctx.register_hook("agent_loop_stopped", settle_stopped)
+    ctx.register_hook("on_session_reset", settle_reset)
 
 
 def _store_of_question(chat: str, reply_to: str | None) -> str:
@@ -418,9 +703,8 @@ def _told(
     words = ""
     count = len(message.files)
     if message.message_kind in KINDS:
-        message_type, sent, noun = KINDS[message.message_kind]
-        number = re.search("[0-9]+", message.text)
-        sent = sent.format(count=number.group() if number else "several")
+        message_type, _, noun = KINDS[message.message_kind]
+        sent = _sent(message)
     elif not missing:
         return (MessageType.PHOTO if count else MessageType.TEXT), message.text
     else:
@@ -448,6 +732,12 @@ def _told(
     return message_type, f"{words}\n\n{note}" if words else note
 
 
+def _sent(message: Inbound) -> str:
+    number = re.search("[0-9]+", message.text)
+    count = number.group() if number else "several"
+    return KINDS[message.message_kind][1].format(count=count)
+
+
 def _offered(file: File | NoFile) -> tuple[MessageType, str, str]:
     return OFFERED.get((file.mime or "").partition("/")[0], A_FILE)
 
@@ -462,6 +752,65 @@ def _name(file: File | NoFile) -> str:
     line = " ".join((file.name or "").split())
     name = clean_attachment_filename(line).replace('"', "'")
     return f' "{inert_references(name)}"' if name else ""
+
+
+def _pages(db: Persistence, session: SessionId) -> Iterator[Sequence[TranscriptRow]]:
+    offset, has_more = 0, True
+    while has_more:
+        asked = TranscriptRead(
+            TranscriptView.ALL, ROWS, offset, latest=True, include_lineage=True
+        )
+        page = db.messages.read_transcript_page(session, asked)
+        yield page.rows
+        offset, has_more = offset + len(page.rows), page.has_more
+
+
+def _joined(
+    db: Persistence, session_key: str, store: str, said: Iterable[Said]
+) -> set[int]:
+    return {
+        one.seq
+        for one in said
+        if (session_key, one.seq) in UNSETTLED
+        and not db.admissions.match(
+            request_id=str(CallId(store, frozenset({one.seq}))), include_retired=True
+        )
+    }
+
+
+def _heard_in(rows: Iterable[TranscriptRow]) -> Iterator[tuple[str | None, str]]:
+    return (
+        (row.platform_message_id, _words(row.content))
+        for row in rows
+        if row.role == "user"
+    )
+
+
+def _user_id(message: Inbound, chat: str) -> str:
+    return message.sender_key or f"chat:{chat}"
+
+
+def _speaker(message: Inbound) -> str:
+    return speaker(message.sender, message.sender_key)
+
+
+def _summary(message: Inbound) -> str:
+    parts = [message.text]
+    if message.message_kind in KINDS:
+        parts = [SENT_FILES.format(sent=_sent(message))]
+    else:
+        for file in message.files:
+            sent = f"{_offered(file)[1]}{_name(file)}"
+            parts.append(SENT_FILES.format(sent=sent))
+    if message.truncated:
+        parts.append(REST_MISSING)
+    return " ".join(filter(None, parts))
+
+
+def _words(content: object) -> str:
+    if not isinstance(content, list):
+        return str(content)
+    return "\n".join(str(part.get("text", "")) for part in content)
 
 
 def _chat_type(kind: str) -> str:
