@@ -270,11 +270,12 @@ something else is not seen. Whether the vendor's build plays such a sound in a
 phone call is not checked. It would take the link down in every call, so U7 looks.
 
 Android plays a tone of its own with this usage after a phone call, from 0.4 or
-0.6 seconds after its end for about a second. So a voice that begins within 2
-seconds after the end of a phone call counts only when it still plays after them.
-Otherwise a `call.answer` in that second would get `busy`. Any other sound that an
-app plays as the voice of a call takes the link down while it plays. A voice
-message that plays at the ear may be one, which is inferred.
+0.6 seconds after its end for about a second. So a voice that begins while a
+phone call disconnects, or within 2 seconds after its end, counts only when it still
+plays after them. Otherwise the tone would take the link down, and a `call.answer` in
+that second would get `busy`. Any other sound that an app plays as the voice of a call
+takes the link down while it plays. A voice message that plays at the ear may be one,
+which is inferred.
 
 #### Without the dialer role
 
