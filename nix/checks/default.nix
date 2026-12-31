@@ -34,10 +34,7 @@ in
   client-unit = pkgs.callPackage ./client-unit.nix {
     inherit (packages) puppetroid-adapter puppetroid-client;
   };
-  calls-unit = pkgs.callPackage ./calls-unit.nix {
-    name = "calls-unit";
-    arguments = "-m unittest discover -s tests/adapter/call_service";
-  };
+  calls-unit = pkgs.callPackage ./calls-unit.nix { };
   unit = packages.puppetroid.overridePythonAttrs (old: {
     src = old.passthru.checkSrc;
     doCheck = true;

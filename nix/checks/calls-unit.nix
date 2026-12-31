@@ -2,8 +2,6 @@
   lib,
   runCommand,
   python3,
-  name,
-  arguments,
   flac,
 }:
 let
@@ -19,10 +17,14 @@ let
     ];
   };
 in
-runCommand name
+runCommand "calls-unit"
   {
     nativeBuildInputs = [
-      (python3.withPackages (ps: [ ps.aiohttp ]))
+      (python3.withPackages (ps: [
+        ps.aiohttp
+        ps.pytest
+        ps.pytest-xdist
+      ]))
       flac
     ];
     __darwinAllowLocalNetworking = true;
@@ -30,6 +32,6 @@ runCommand name
   ''
     export PYTHONPATH=${src}/src:${src}/tests PYTHONDONTWRITEBYTECODE=1
     cd ${src}
-    python3 ${arguments}
+    python3 -m pytest -q -p no:cacheprovider -n 8 --dist worksteal tests/adapter/call_service
     touch $out
   ''
