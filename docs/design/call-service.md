@@ -418,84 +418,10 @@ the owner and the phone treat as the decline of a client that the model has. A s
 that starts again does not know the ends of the one before, and the model leaves out that
 such an end may still work.
 
-The check `calls-replay` plays runs of the model against the service.
-[`spec/call_service_replay.qnt`](../../spec/call_service_replay.qnt) records which
-action ran. It adds a take by another program of the holder's client, and a dialed call
-that the phone loses and shows again under another `id`. Quint writes 40
-runs that begin with a ringing call, 40 that begin in an answered call with audio, 40
-that begin with a free line, 40 that begin in a dialed call, and the 53 of
-`spec/call_service_replay_test.qnt`. Each of the 53 must play to its end. The replay
-drives the service with three clients over HTTP and WebSocket, the real owner, and a
-fake phone. It holds what the service and the owner say to each other until the model
-says that it arrives.
-
-`tests/adapter/call_service/belief.py` makes from the state of the model what each
-client must see of the call: every field of the contract, with `run` and `rev`. The
-replay keeps a book of the revisions. A revision is bound to one state of the call when
-the first client sees it, and shows that state from then on. After each step, the replay
-holds these against the book:
-
-- every event of the stream that each client keeps open, in its order. An event that is
-  missing, that comes when nothing changed, or that is set right by the next one fails;
-- the calls that a new stream begins with, the list, and `GET /v1/calls/{id}`;
-- the call in each reply, in each error, and in the message `held`;
-- the dial, for its client and for the others;
-- `start` with the seconds that are left, `ended`, and the close code of each WebSocket;
-- each sample that a client hears, and whose samples the phone gets.
-
-A second call rings beside the first one, so that a list has two. After each step the
-replay also sends some requests that the contract refuses or answers without an effect:
-with an earlier hold, with a used key, with the run of before. It reads the expected
-answer from the order of the checks.
-
-Time is the clock of the test loop, and it moves only when the replay turns it. All
-connections are Unix sockets in one process, so what one end wrote is there for the
-other at once. When the loop has no work, no ready socket and no thread, nothing is
-under way. The model says which requests still wait for the phone. Every other request
-must have its reply by then, and a request that waits must have none. A process of its
-own plays the runs. When one run takes 60 seconds of real time, a watchdog thread ends
-the process and prints the step and the stack of each thread.
-
-The replay lets no difference between the service and the contract pass. An `end` counts
-once the fake phone received it.
-
-`tests/adapter/call_service/replay_breakages.py` breaks the service in 137 ways, and the
-runs must notice each: the 53 written ones first, and all of them when those do not. Only
-a difference from the contract counts, or a service that stands still. A run that breaks off
-with any other error, such as after a crash of the service, does not.
-It also makes 11 changes that the contract allows, such as a new field, an event that
-comes twice, or a reply that takes a moment, and the written runs must pass. The list
-`UNSEEN` in it names the breakages of `calls-breakages` that the replay cannot see, each
-with the reason.
-
-A sampled run may stop where the test cannot make the service follow the model:
-
-- The model has no clock. It may let a thing happen after another whose time came first.
-- The model lets a later request reach the owner before an earlier one.
-- The owner ends an active call after 10 seconds without audio, also while the result of
-  the answer is still missing. The model waits for the result.
-
-The replay found one place where the model was wrong, and the model follows the service
-and the owner there now. A service that dies with an answer on its way leaves the call
-with the owner. The owner refuses every other answer with `busy` until the phone says who
+A service that dies with an answer on its way leaves the call with the owner. The owner
+refuses every other answer with `busy` until the phone says who
 answered. A phone that took nothing frees the call for the next answer. A phone that took
 the call keeps it, and the owner ends it because no client carries its audio.
-
-### The breakages
-
-A test that passes for a broken service guards nothing.
-[`tests/adapter/call_service/breakages.py`](../../tests/adapter/call_service/breakages.py)
-lists small breakages of the service, such as a take that needs no right, each with
-the one test that has to fail for it. `calls-breakages` breaks a copy of the
-service, runs that test, and does so for each of them. It fails when the test passes, when
-the test runs out of time and so says nothing, or when the text that it breaks is no
-longer in the service. A change of the service
-therefore brings its line of the list along. It runs 8 of them at once.
-
-No pull request runs it. nixbot builds it once a day from `main`, with
-`calls-line-breakages`, `voice-session-breakages` and `voice-api-breakages`, and lists
-the runs under the schedule `breakages`. After a change of a list or of what it breaks,
-run it by hand, such as with `nix build .#calls-breakages`.
 
 ### The models of the contract
 

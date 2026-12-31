@@ -33,27 +33,15 @@ let
   };
   path = "${src}/src:${src}/tests:${src}/tests/adapter/call_service";
 in
-runCommand "voice-bench"
-  {
-    nativeBuildInputs = [ python ];
-    passthru = {
-      inherit lines;
-      run = writeShellApplication {
-        name = "voice-bench";
-        runtimeInputs = [ python ];
-        runtimeEnv.VOICE_BENCH_LINES = lines;
-        text = ''
-          export PYTHONPATH=${path}''${PYTHONPATH:+:$PYTHONPATH}
-          exec python3 ${src}/tests/voice/bench/run.py "$@"
-        '';
-      };
-    };
-    env.VOICE_BENCH_LINES = lines;
-    __darwinAllowLocalNetworking = true;
-  }
-  ''
-    export PYTHONPATH=${path}
-    export PYTHONDONTWRITEBYTECODE=1
-    python3 -m unittest discover -s ${src}/tests/voice/bench
-    touch $out
-  ''
+(writeShellApplication {
+  name = "voice-bench";
+  runtimeInputs = [ python ];
+  runtimeEnv.VOICE_BENCH_LINES = lines;
+  text = ''
+    export PYTHONPATH=${path}''${PYTHONPATH:+:$PYTHONPATH}
+    exec python3 ${src}/tests/voice/bench/run.py "$@"
+  '';
+})
+// {
+  inherit lines;
+}

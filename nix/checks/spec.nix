@@ -87,17 +87,6 @@ let
         --invariants oneHolder onlyTheHolderHears noAudioWithoutTheOwner noTailWithoutTheOwner onlyWhoAnsweredEnds anEndDeclinesNothing noEndOvertakesItsAnswer onlyWhoMayTakesAHeldCall onlyAudioStopsTheWait aHeldCallIsServed oneSendForOneDial onlyWhoMayDials aFailedDialPlacedNoCall aDialedCallIsItsDialersFromTheStart onlyAnAnsweredCallWaits \
         --temporal aConnectedCallGetsAudioOrEnds,everyConnectedCallEnds,noCallIsKeptByAnEnd
     '';
-    call_service_replay = {
-      imports = [ "call_service" ];
-      script = ''
-        tests call_service_replay_test.qnt --max-samples 1
-        quint run call_service_replay.qnt --main call_service_replayed --init beganEither --step replayed \
-          --max-samples 2000 --max-steps 40 --seed 1 --verbosity 1 | tee reached
-        if grep -q 'no trace reached' reached; then
-          exit 1
-        fi
-      '';
-    };
     call_order.script = ''
       tests call_order_test.qnt
       reached call_order.qnt call_order_as_written

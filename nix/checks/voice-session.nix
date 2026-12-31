@@ -23,7 +23,6 @@ let
       ../../contract/public/voice-api.json
       ../../src/puppetroid_voice
       ../../tests/adapter/call_service/between.py
-      ../../tests/adapter/call_service/breakages.py
       ../../tests/adapter/call_service/line_scene.py
       ../../tests/voice/bench
       ../../tests/voice/session

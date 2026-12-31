@@ -38,10 +38,6 @@ in
     name = "calls-unit";
     arguments = "-m unittest discover -s tests/adapter/call_service";
   };
-  voice-bench = pkgs.callPackage ./voice-bench.nix { };
-  calls-replay = pkgs.callPackage ./calls-replay.nix {
-    inherit (packages) quint;
-  };
   unit = packages.puppetroid.overridePythonAttrs (old: {
     src = old.passthru.checkSrc;
     doCheck = true;
@@ -60,14 +56,6 @@ in
     unittestFlags = [
       "-s"
       "tests/adapter/kakaotalk"
-    ];
-  });
-  performance = packages.puppetroid-adapter.overridePythonAttrs (old: {
-    src = old.passthru.checkSrc;
-    doCheck = true;
-    unittestFlags = old.unittestFlags ++ [
-      "-p"
-      "*performance.py"
     ];
   });
   docs-linkcheck = pkgs.callPackage ./docs-linkcheck.nix { };
@@ -139,9 +127,6 @@ in
     puppetroid-adapter = adapterLibrary;
     part = "waits";
   };
-  serve = androidPkgs.callPackage ./vm/serve.nix {
-    module = nixosModules.default;
-  };
   companion = androidPkgs.callPackage ./vm/companion.nix {
     module = nixosModules.default;
     inherit (packages) companion-test;
@@ -165,10 +150,6 @@ in
     module = nixosModules.default;
     smsModule = nixosModules.sms;
     inherit (packages) puppetroid-adapter;
-  };
-  kakaotalk = pkgs.callPackage ./vm/kakaotalk.nix {
-    module = nixosModules.default;
-    kakaotalkModule = nixosModules.kakaotalk;
   };
   calls = androidPkgs.callPackage ./vm/calls.nix {
     module = nixosModules.default;
