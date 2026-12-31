@@ -391,7 +391,8 @@ Hermes takes the files out of an answer: each `MEDIA:` with an absolute path, an
 other absolute path outside code that names an existing file of a type that Hermes knows.
 The plugin sends each picture, sound, video, and document as a file, with its name and its
 bytes, by [`POST /v1/outbox/files`](../docs/reference/chat-api.md#post-v1outboxfiles). What
-a scheduled job names with `MEDIA:` goes the same way.
+a scheduled job names with `MEDIA:` goes the same way. The hint of the KakaoTalk plugin
+tells the model of `MEDIA:`. The SMS plugin sends no file, so its hint does not.
 
 - The text of the answer goes first and the files after it. The adapter keeps that order.
 - Each file is one request with a `client_key` of its own. When the adapter does not

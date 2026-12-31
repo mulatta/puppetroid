@@ -1,6 +1,7 @@
 name: puppetroid-kakaotalk
 label: KakaoTalk
 max_message_length: 500
+sends_files: true
 kind: platform
 version: 0.1.0
 description: >

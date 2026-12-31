@@ -190,6 +190,17 @@ class Registration(HermesCase):
         for extra in ({}, {"url": self.url}, {"token": TOKEN}):
             self.assertEqual(self.configured(extra), (False, False))
 
+    def test_only_a_channel_that_sends_files_tells_the_model_how(self):
+        for channel, tells in (
+            ("puppetroid-kakaotalk", True),
+            ("puppetroid-sms", False),
+        ):
+            with self.subTest(channel):
+                context = Context()
+                load_plugin(channel).register(context)
+                hint = context.entry["platform_hint"]
+                self.assertEqual("MEDIA:/absolute/path" in hint, tells)
+
     def test_senders_are_authorized_by_the_platform_s_own_variables(self):
         self.assertEqual(
             self.entry.allow_all_env, "PUPPETROID_INVENTED_ALLOW_ALL_USERS"

@@ -140,6 +140,9 @@ UNREADABLE = "it could not be read from the phone"
 NOT_READ = "cannot read what a group said, so the model gets it at its next turn: %s"
 CUT = "[{label} cut this message off here. The rest did not arrive.]"
 HINT = "You are chatting through {label}, which shows plain text only. Do not use Markdown."
+FILE_HINT = (
+    " To send a file, put `MEDIA:/absolute/path` on a line of its own in your answer."
+)
 
 
 @dataclass(frozen=True, slots=True)
@@ -147,6 +150,12 @@ class Channel:
     name: str
     label: str
     max_message_length: int | None
+    sends_files: bool
+
+    @property
+    def hint(self) -> str:
+        hint = HINT.format(label=self.label)
+        return hint + FILE_HINT if self.sends_files else hint
 
     def variable(self, key: str) -> str:
         return f"{self.name.upper().replace('-', '_')}_{key.upper()}"
@@ -158,6 +167,7 @@ def read_channel(manifest: Path) -> Channel:
         str(read["name"]),
         str(read["label"]),
         read_length(read.get("max_message_length"), None),
+        read.get("sends_files") is True,
     )
 
 
@@ -722,7 +732,7 @@ def register(ctx: Any) -> None:
         allowed_users_env=CHANNEL.variable("allowed_users"),
         allow_all_env=CHANNEL.variable("allow_all_users"),
         allow_update_command=False,
-        platform_hint=HINT.format(label=CHANNEL.label),
+        platform_hint=CHANNEL.hint,
     )
     told = Told(ctx)
     ctx.register_hook("pre_llm_call", told.give)
