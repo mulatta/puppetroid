@@ -244,10 +244,11 @@ still list the companion among the active apps in the quick settings. When a
 person stops it there, Android ends its process and the link closes. The owner
 opens a new link after its usual 5 seconds, which starts the service again.
 
-The `sms` and `calls` checks leave the phone idle for 60 seconds with the
-service and see the link stay up. Without the service, the owner closed the
-link three times in that time. A real phone is not checked yet, and a vendor's
-battery manager may treat the service in another way.
+The `sms` and `calls` checks see that the service holds the link. The
+`audio-bond` check leaves the phone idle for 15 seconds, about a minute after
+the link came up, and sees no second link. Without the service, the owner
+closed the link three times in 60 seconds. A real phone is not checked yet, and
+a vendor's battery manager may treat the service in another way.
 
 The APK contains only Java code and XML resources, the admin's policy and the
 icon, so one build runs on every phone. nixpkgs has no

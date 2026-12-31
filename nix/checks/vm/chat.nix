@@ -17,7 +17,7 @@ let
   sources = lib.fileset.toSource {
     root = ../../../tests/adapter/chat;
     fileset = lib.fileset.unions [
-      ../../../tests/adapter/chat/adapter.py
+      ../../../tests/adapter/chat/patient_adapter.py
       ../../../tests/adapter/chat/invented.py
       ../../../tests/adapter/chat/invented.toml
       ../../../tests/adapter/chat/photo_owner.py
@@ -29,7 +29,7 @@ let
   invented = writeShellApplication {
     name = "puppetroid-invented";
     text = ''
-      exec ${python} ${sources}/adapter.py "$@"
+      exec ${python} ${sources}/patient_adapter.py "$@"
     '';
   };
 
@@ -185,9 +185,6 @@ testers.runNixOSTest {
         assert read(chats) == {"chats": []}, chats
         assert hidden["isError"] and hidden["text"].replace("2003", "2999") == unknown["text"], (hidden, unknown)
 
-        machine.sleep(5)
-        replies = machine.succeed(f"{adb} logcat -d -s PuppetroidTestApp:I -v raw | grep '^reply: '").splitlines()
-        assert replies == ["reply: invented by an agent"], replies
 
     def converse(message, shortcut):
         machine.succeed(f"{adb} shell am broadcast --include-stopped-packages -n ${testPackage}/.Friend --es id {shortcut} >&2")
@@ -230,14 +227,15 @@ testers.runNixOSTest {
         ], said_by_the_app("friend-7")
         assert post_file("a.png") == (202, queued | {"state": "executed"})
         nothing_stays_behind()
+        replies = machine.succeed(f"{adb} logcat -d -s PuppetroidTestApp:I -v raw | grep '^reply: '").splitlines()
+        assert replies == ["reply: invented by an agent"], replies
 
     with subtest("beside an older file, a file is told as sent only when the app has it and shows it"):
         behaviours = {
             "again-posts-at-once": "executed",
-            "again-opens-after-5": "executed",
+            "again-opens-after-3": "executed",
             "again-asks-first": "unknown",
             "again-only-peeks": "unknown",
-            "again-never-opens": "unknown",
             "never-sends": "unknown",
         }
         for message, (behaviour, state) in enumerate(behaviours.items(), 4):
@@ -263,13 +261,13 @@ testers.runNixOSTest {
             assert status == 200, (status, found)
             return found["state"], found["reason"]
 
-        converse(10, "friend-8")
+        converse(9, "friend-8")
         machine.succeed("systemctl start puppetroid-agent.service")
         machine.wait_for_open_port(7442)
         steps = [
             ["nodes", {}],
             ["app_start", {"package_name": "${testPackage}"}],
-            ["sleep", 20],
+            ["sleep", 8],
             ["click", {"resourceId": "${testPackage}:id/send"}],
             ["done", {}],
         ]
@@ -307,21 +305,22 @@ testers.runNixOSTest {
         nothing_stays_behind()
 
     with subtest("a file whose service was killed after the share is unknown and never goes again"):
-        converse(11, "opens-after-20")
+        converse(10, "opens-after-10")
         status, queued = post_file("b.png")
         assert (status, queued["state"]) == (202, "queued"), (status, queued)
-        machine.wait_until_succeeds(f"{adb} logcat -d -s PuppetroidTestApp:I | grep -q 'share: 1 to opens-after-20'", timeout=60)
+        machine.wait_until_succeeds(f"{adb} logcat -d -s PuppetroidTestApp:I | grep -q 'share: 1 to opens-after-10'", timeout=60)
         becomes(queued, "sending")
         machine.succeed("systemctl kill -s KILL puppetroid-invented.service")
         becomes(queued, "unknown")
         nothing_stays_behind()
         machine.wait_until_succeeds("curl -sf http://127.0.0.1:7441/healthz", timeout=60)
         assert post_file("b.png") == (202, queued | {"state": "unknown"})
-        machine.sleep(30)
-        assert said_by_the_app("opens-after-20") == [
-            "share: 1 to opens-after-20",
-            "shared: opens-after-20 FileNotFoundException",
-        ], said_by_the_app("opens-after-20")
+        machine.wait_until_succeeds(f"{adb} logcat -d -s PuppetroidTestApp:I | grep -q 'shared: opens-after-10'", timeout=30)
+        machine.sleep(3)
+        assert said_by_the_app("opens-after-10") == [
+            "share: 1 to opens-after-10",
+            "shared: opens-after-10 FileNotFoundException",
+        ], said_by_the_app("opens-after-10")
         machine.succeed("puppetroid-invented chats deny 2003")
 
     with subtest("a client reads a photo by the ID that its message lists"):

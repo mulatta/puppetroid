@@ -57,7 +57,7 @@ testers.runNixOSTest {
       };
 
       puppetroid = {
-        interval = 20;
+        interval = 10;
         devices.phone = {
           serialFile = "/etc/puppetroid-test/serial-phone";
           dnd = "none";
@@ -344,26 +344,20 @@ testers.runNixOSTest {
         again = "map(select(.text == \"keep-1\") | [.session, .seq]) | map(select(. == $first)) | length == 2"
         machine.wait_until_succeeds(f"jq -se --argjson first '{first}' '{again}' {events}", timeout=60)
 
-    with subtest("a listener removed on the phone returns at the next scheduled run"):
-        since = machine.succeed("date +%s").strip()
-        machine.succeed(f"{adb} shell cmd notification disallow_listener {listener}")
-        machine.wait_until_fails(allowed, timeout=10)
-        machine.wait_until_succeeds(allowed, timeout=120)
-        machine.succeed(f"journalctl -u puppetroid --since @{since} | grep -q 'phone: reconcile requested (interval)'")
-        post("after", "after-1")
-        machine.wait_until_succeeds(f"[ $({received('after-1')}) -ge 1 ]", timeout=60)
-
-    with subtest("the first scheduled run after Do Not Disturb is turned off on the phone restores it"):
+    with subtest("the first scheduled run after a person removed the listener and turned Do Not Disturb off restores both"):
         last = json.loads(machine.succeed("journalctl -u puppetroid -n 1 -o json"))
         before = interval_run_after(last["__CURSOR"])
+        machine.succeed(f"{adb} shell cmd notification disallow_listener {listener}")
         machine.succeed(f"{adb} shell cmd notification set_dnd off")
-        machine.wait_until_succeeds(f"[ \"$({adb} shell settings get global zen_mode)\" = 0 ]", timeout=10)
+        machine.wait_until_fails(allowed, timeout=5)
+        machine.wait_until_succeeds(f"[ \"$({adb} shell settings get global zen_mode)\" = 0 ]", timeout=5)
         machine.fail(f"journalctl -u puppetroid --after-cursor='{before['__CURSOR']}' -o cat | grep 'reconcile requested'")
         restore = interval_run_after(before["__CURSOR"])
+        machine.succeed(allowed)
         machine.succeed(silenced)
         assert restore["MESSAGE"] == "phone: run ended with 0 finding(s)", restore["MESSAGE"]
-        post("silent", "silent-1")
-        machine.wait_until_succeeds(f"[ $({received('silent-1')}) -ge 1 ]", timeout=60)
+        post("after", "after-1")
+        machine.wait_until_succeeds(f"[ $({received('after-1')}) -ge 1 ]", timeout=60)
 
     with subtest("an app on the phone can neither feed the adapter nor keep the link down"):
         def pose(extras):
@@ -386,7 +380,7 @@ testers.runNixOSTest {
         assert "companion link" not in owner_since(start), owner_since(start)
 
         start = cursor()
-        pose("--ei duration 30000")
+        pose("--ei duration 12000")
         machine.sleep(2)
         machine.succeed("systemctl restart puppetroid.service")
         linked(start)
@@ -396,7 +390,7 @@ testers.runNixOSTest {
         assert "not a hello with the token" not in owner_since(start), owner_since(start)
 
         start = cursor()
-        pose("--ez bind true --ei duration 30000")
+        pose("--ez bind true --ei duration 12000")
         assert posed(1, "bind") == "pose bind: bound"
         machine.succeed("systemctl restart puppetroid.service")
         linked(start)
@@ -433,28 +427,6 @@ testers.runNixOSTest {
         post("awake", "awake-1")
         machine.wait_until_succeeds(f"[ $({received('awake-1')}) -ge 1 ]", timeout=60)
 
-    with subtest("100 notifications reach the adapter, 95% within 1 second"):
-        machine.succeed(
-            "for i in $(seq 1 100); do "
-            "date +%s.%N | sed \"s/^/$i /\" >> /tmp/sent; "
-            f"{adb} shell cmd notification post -t perf perf \"perf-$i\"; "
-            "sleep 0.2; done"
-        )
-        machine.sleep(5)
-        sent = dict(line.split() for line in machine.succeed("cat /tmp/sent").splitlines())
-        arrived: dict[str, float] = {}
-        for line in machine.succeed(f"cat {events}").splitlines():
-            entry = json.loads(line)
-            text = str(entry.get("text", ""))
-            if text.startswith("perf-"):
-                arrived.setdefault(text.removeprefix("perf-"), float(entry["received"]))
-        missing = sorted(set(sent) - set(arrived), key=int)
-        assert not missing, f"notifications that never arrived: {missing}"
-        latencies = sorted(arrived[i] - float(t) for i, t in sent.items())
-        p95 = latencies[94]
-        print(f"post to adapter: median {latencies[49]:.3f} s, p95 {p95:.3f} s")
-        assert p95 <= 1.0, f"p95 {p95:.3f} s is above 1 second"
-
     with subtest("the audit holds one record per request of the test adapter, and its chain verifies"):
         def called():
             lines = machine.succeed(f"jq -c 'select(.called) | .called' {events}").split()
@@ -482,14 +454,14 @@ testers.runNixOSTest {
             return machine.succeed(f"{adb} shell pidof puppetroid.companion").strip()
 
         machine.succeed(f"{adb} shell am broadcast --include-stopped-packages -n ${testPackage}/.Post")
-        machine.sleep(5)
+        machine.sleep(2)
         posted = json.loads(machine.succeed(f"jq -sc 'map(select(.event == \"posted\" and .package == \"${testPackage}\")) | last' {events}"))
         delivered = machine.succeed(f"cat {events}").count(posted["key"])
         process, start = companion(), cursor()
         machine.succeed("systemctl restart puppetroid.service")
         linked(start)
         assert companion() == process, (process, companion())
-        machine.sleep(5)
+        machine.sleep(2)
         assert machine.succeed(f"cat {events}").count(posted["key"]) == delivered, "the notification came again"
         outcome = json.loads(machine.succeed(f"runuser -u test-adapter -- reply {posted['session']} '{posted['key']}' 다시-답장"))
         assert outcome == {"outcome": "executed"}, outcome

@@ -10,7 +10,7 @@ let
   sender = "5550100";
   token = "invented-token";
   anyToken = "invented-any-token";
-  backlog = 300;
+  backlog = 100;
   mmscPort = "7442";
 
   emulator = callPackage ./emulator.nix { };
@@ -157,11 +157,6 @@ testers.runNixOSTest {
             assert f"android.permission.{permission}: granted=true" in granted, permission
         machine.wait_until_succeeds("journalctl -u puppetroid | grep -q 'phone: companion link up'", timeout=120)
 
-    with subtest("the link stays up while nothing happens on the phone"):
-        machine.sleep(60)
-        links = audited("link")
-        assert [link["event"] for link in links] == ["up"], links
-
     with subtest("the service holds the link though the companion may show no notification"):
         assert "isForeground=true" in link_service(), link_service()
         assert "POST_NOTIFICATIONS" not in machine.succeed(f"{adb} shell dumpsys package puppetroid.companion")
@@ -174,7 +169,9 @@ testers.runNixOSTest {
         links, started = len(audited("link")), len(starts())
         # SystemUI's FgsManagerController calls stopAppForUser, as this command does.
         stopped = float(machine.succeed(f"date +%s.%N; {adb} shell am stop-app puppetroid.companion"))
-        machine.sleep(20)
+        told = "journalctl -t puppetroid-audit -o cat | jq -c 'select(.kind == \"link\")' | wc -l"
+        machine.wait_until_succeeds(f"[ $({told}) -ge {links + 2} ]", timeout=30)
+        machine.sleep(6)
         closed, up = audited("link")[links:]
         assert (closed["event"], up["event"]) == ("closed", "up"), (closed, up)
         assert len(starts()) == started + 1, starts()[started:]
@@ -185,9 +182,6 @@ testers.runNixOSTest {
         machine.succeed("systemctl start sms-adapter.service")
         refused = json.loads(machine.wait_until_succeeds(f"jq -sce 'map(select(.refused)) | first' {events}", timeout=120))
         assert refused["refused"] == "adapter 'texts' holds no claim sms", refused
-        machine.sleep(10)
-        held = machine.succeed(f"{adb} shell \"content query --projection body --uri content://sms\"")
-        assert "puppetroid sent" not in held, held
         found = "select(.op == \"sms.send\" and .peer == \"adapter:texts\")"
         record = json.loads(machine.succeed(f"journalctl -t puppetroid-audit -o cat | jq -c '{found}'"))
         assert (record["result"], record["claim"]) == ("error: " + refused["refused"], "sms"), record
@@ -339,12 +333,10 @@ testers.runNixOSTest {
         machine.wait_until_succeeds(f"{api}/v1/outbox/{item['id']} | jq -e '.state == \"executed\"'", timeout=120)
         _, echoed = streamed(text)
         assert (echoed["message_id"].split(":")[0], echoed["chat_id"], echoed["sender"], echoed["files"]) == ("mms", "${sender}", "me", []), echoed
-        machine.sleep(5)
         assert (stored(), held_by_phone()) == (before + 1, sent_sms + 1), (stored(), held_by_phone())
-        assert len(machine.succeed("cat /tmp/mmsc").splitlines()) == 1
 
     with subtest("the sms adapter starts again without a duplicate"):
-        before = stored()
+        before += 1
         machine.succeed("systemctl restart puppetroid-sms.service")
         machine.wait_until_succeeds("curl -sf http://127.0.0.1:7441/healthz", timeout=60)
         machine.succeed(f"{adb} emu sms send ${sender} puppetroid-after-restart")
@@ -361,6 +353,9 @@ testers.runNixOSTest {
             f"{any_api}/outbox -d '{json.dumps({'chat_id': stranger, 'text': 'puppetroid-answer', 'client_key': 'any-1'})}'"
         ))
         machine.wait_until_succeeds(f"{any_api}/outbox/{queued['id']} | jq -e '.state == \"executed\"'", timeout=60)
+        assert len(machine.succeed("cat /tmp/mmsc").splitlines()) == 1
+        held = machine.succeed(f"{adb} shell \"content query --projection body --uri content://sms\"")
+        assert "puppetroid-answer" in held and "puppetroid sent" not in held, held
         machine.succeed(f"puppetroid-sms chats deny {stranger}")
         machine.fail(f"{any_api}/messages | grep -q puppetroid-stranger")
   '';

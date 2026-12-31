@@ -93,6 +93,7 @@ testers.runNixOSTest {
     };
 
   testScript = ''
+    import json
     import math
 
     adb = "ADB_SERVER_SOCKET=localfilesystem:/run/puppetroid/adb/adb.sock adb -s emulator-5554"
@@ -127,6 +128,29 @@ testers.runNixOSTest {
         machine.succeed(f"{adb} shell locksettings set-pin ${pin}")
         machine.succeed("systemctl start test-adapter.service")
         machine.wait_until_succeeds(f"jq -e 'select(.subscribed)' {events}", timeout=300)
+
+    with subtest("100 notifications reach the adapter, 95% within 1 second"):
+        machine.succeed(
+            "for i in $(seq 1 100); do "
+            "date +%s.%N | sed \"s/^/$i /\" >> /tmp/sent; "
+            f"{adb} shell cmd notification post -t perf perf \"perf-$i\"; "
+            "sleep 0.2; done"
+        )
+        arrivals = f"jq -r .text {events} | grep ^perf- | sort -u | wc -l"
+        machine.wait_until_succeeds(f"[ $({arrivals}) = 100 ]", timeout=30)
+        sent = dict(line.split() for line in machine.succeed("cat /tmp/sent").splitlines())
+        arrived: dict[str, float] = {}
+        for line in machine.succeed(f"cat {events}").splitlines():
+            entry = json.loads(line)
+            text = str(entry.get("text", ""))
+            if text.startswith("perf-"):
+                arrived.setdefault(text.removeprefix("perf-"), float(entry["received"]))
+        missing = sorted(set(sent) - set(arrived), key=int)
+        assert not missing, f"notifications that never arrived: {missing}"
+        latencies = sorted(arrived[i] - float(t) for i, t in sent.items())
+        p95 = latencies[94]
+        print(f"post to adapter: median {latencies[49]:.3f} s, p95 {p95:.3f} s")
+        assert p95 <= 1.0, f"p95 {p95:.3f} s is above 1 second"
 
     with subtest("cmd battery unplug reaches the companion, which locks the phone"):
         unlock()
