@@ -36,6 +36,7 @@ class Attribute(NamedTuple):
     mask: int
 
 
+HIDDEN_SHORTCUT = "***"
 PACKAGE = Attribute("package", "packageName", 0x080000)
 ATTRIBUTES = (
     Attribute("text", "text", 0x01),
@@ -461,7 +462,8 @@ def open_share(
         shortcuts = phone.shell(
             "cmd", "shortcut", "get-shortcuts", "--user", USER, "--flags", "15", package
         )
-        if f"ShortcutInfo {{id={shortcut}, flags=" not in shortcuts:
+        ids = (shortcut, HIDDEN_SHORTCUT)
+        if not any(f"ShortcutInfo {{id={one}, flags=" in shortcuts for one in ids):
             return Failed(Failure.UNKNOWN_SHORTCUT)
         share = {
             "component": resolved[-1],

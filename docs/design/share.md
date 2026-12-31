@@ -144,7 +144,7 @@ of a video.
 | `reason` | What happened |
 | --- | --- |
 | `no_handler` | The package has no screen that takes this type of share, or several, or it is not installed. With several, Android would show a picker |
-| `unknown_shortcut` | The app no longer has the shortcut. Android limits how many an app keeps, so an old conversation can lose its own. What an app does with one that it does not know is its own matter, so the owner does not try |
+| `unknown_shortcut` | The app no longer has the shortcut. Android limits how many an app keeps, so an old conversation can lose its own. What an app does with one that it does not know is its own matter, so the owner does not try. Some phones print each ID as `***`. There the owner tries when the app has any shortcut |
 | `locked` | The keyguard shows. The owner leaves the phone locked |
 | `asleep` | The phone sleeps. The owner does not wake it. A phone whose panel alone is off does not sleep |
 | `lost` | The phone does not hold a file any more, for example because Android emptied the companion's cache |
