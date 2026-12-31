@@ -1,4 +1,5 @@
 import asyncio
+import contextlib
 import hashlib
 import json
 import os
@@ -6,6 +7,7 @@ import tempfile
 import threading
 import time
 import unittest
+from concurrent.futures import ThreadPoolExecutor
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 from urllib.parse import parse_qs, urlsplit
@@ -112,7 +114,7 @@ class Served:
             self.app,
             {CLIENT: read_token_hash(TOKEN_HASH)},
             self.feed,
-            threading.Event(),
+            threading.Event().set,
             Board(Status(Down(NOW_MS))),
             self.files,
             self.bodies,
@@ -181,7 +183,7 @@ class Served:
         left = []
 
         class Channel:
-            def send(_, store, chat_id, text, ref):
+            async def send(_, store, chat_id, text, ref):
                 left.append(text)
                 return results[len(left) - 1]
 
@@ -190,9 +192,15 @@ class Served:
                 "INSERT OR IGNORE INTO notification_targets"
                 " SELECT DISTINCT chat_id, 'invented', 'invented-key', 1 FROM outbox"
             )
-        sender = Sender(self.store, Channel())
-        for _ in results:
-            sender.send_next(clock_ms)
+
+        async def send():
+            with contextlib.closing(Store(self.database, self.app.schema)) as store:
+                sender = Sender(store, Channel())
+                for _ in results:
+                    await sender.send_next(clock_ms)
+
+        with ThreadPoolExecutor(1) as phone:
+            phone.submit(asyncio.run, send()).result()
         return left
 
     def lose(self, chat_id, folder):

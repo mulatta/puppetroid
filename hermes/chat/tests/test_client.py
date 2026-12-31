@@ -385,7 +385,7 @@ class Follow(ClientCase):
                 INVENTED,
                 {CLIENT: read_token_hash(TOKEN_HASH)},
                 self.feed,
-                threading.Event(),
+                threading.Event().set,
                 Board(Status(Down(NOW_MS))),
                 self.files,
                 self.bodies,
