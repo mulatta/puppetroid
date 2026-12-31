@@ -64,7 +64,8 @@ In a text that takes names, write `{{` for a brace.
 `allow_gateway_injection` stands beside `settings`. Without it, Hermes refuses the result
 and the chat does not get it.
 
-This example hears with `elevenlabs` and speaks with `qwen`:
+This example hears and speaks through servers that answer the API of OpenAI. A server
+that checks no key still needs a variable that is not empty:
 
 ```yaml
 plugins:
@@ -78,17 +79,16 @@ plugins:
           kind: cascade
           language: en
           stt:
-            vendor: elevenlabs
-            name: scribe_v3_live
+            vendor: openai
+            name: Qwen/Qwen3-ASR-1.7B
           tts:
-            vendor: qwen
+            vendor: openai
             name: Qwen/Qwen3-TTS-12Hz-1.7B-CustomVoice
             voice:
               kind: preset
               name: Ryan
         keys:
-          elevenlabs: ELEVENLABS_API_KEY
-          qwen: QWEN_API_KEY
+          openai: OPENAI_API_KEY
         texts:
           confirm: "Call {number}. Purpose: {purpose}"
           call_place: >-
