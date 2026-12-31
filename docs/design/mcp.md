@@ -23,6 +23,8 @@ node around it.
 | `scroll` | `screen.scroll`. `container` is the selector of the list, `direction` is `vertical` or `horizontal`, and the other keys name the target. The answer is `in view` or `not in view` |
 | `swipe` | `input.swipe` with `direction`, by `ref` or by selector. The owner picks the points inside the node |
 | `press` | `input.key` |
+| `capture` | `screen.capture`, without arguments. The answer is `Screen <name> as a picture of <width>x<height> pixels, without the status bar.` and the picture as an image |
+| `click_at` | `input.tap` with `at`, by `x` and `y` in the pixels of the picture that `screen` names |
 | `info` | `screen.info`, shown as `<width>x<height>, rotation <n>, <package> in front`. It shows no screen |
 | `app_start` | `app.start`, with `package_name` as `package` and `url` |
 | `done` | `screen.done`, without arguments. The answer is `Others may use the phone now.` |
@@ -31,10 +33,12 @@ node around it.
 input schema and the text that a call that worked answers. It does not list
 the texts of a call that failed, which this page describes.
 
-No tool taps or swipes by point, and no answer shows a bound. A popup that
+No answer shows a bound, and only `click_at` takes a point. A popup that
 closes on its own does not move the version, and a tap at its old point
 lands on what lies under it. A selector that no longer matches fails with
-`no_match` and touches nothing.
+`no_match` and touches nothing. A point of a picture has no such name, so the owner
+[checks the windows of the phone](screen.md#a-tap-at-a-point-of-a-picture) right before
+the touch.
 No tool reaches `device.shell`, and the owner refuses that op to every
 adapter. No tool reads a toast. The server that a tool call starts has seen
 none, see [Phone ops](screen.md#phone-ops).
@@ -330,6 +334,30 @@ These were not chosen:
 - stdio over SSH, a process per session that the agent's host starts. It
   needs an SSH login for each agent, starts an owner connection per session,
   and has no service that the module declares, unlike the chat adapters.
+
+## A picture for what no node names
+
+`capture` is the one tool whose answer holds an image, and it runs only when the agent
+calls it. Its text asks the agent to use `click` for anything that `nodes` names. A ref
+finds its node wherever it moved, a picture costs the model more, and the owner does not
+notice a change inside the window. So the text of `click_at` asks for a new picture when
+the screen may have changed.
+
+The picture is a screen like the others: its name goes into the client's table with the
+owner's `version` and the ID of the capture. `click_at` takes that name, and the owner
+does the rest, since it holds the window of the picture. So a tap whose answer was lost
+taps once, and a name of a screen that is no picture fails in the adapter. After the tap
+the answer shows the lines of the screen, not a picture.
+
+A `stale` answer to `click_at` says to take a new picture, where another write says to
+read the nodes. When no picture comes, the text says why and what to do: the host does
+not name the app, the app forbids it, or the window changed meanwhile.
+
+The host lists the apps in `screenMcp.capture`, which is empty by default, or writes
+`"all"` there for every app that the agent may use. An app of the list has to be in
+`screenMcp.apps` too, unless that is `"all"`. Both tools are listed to an agent whose
+host names no app, since the adapter does not read the host's config, and `capture` then
+answers that the host allows none.
 
 ## The screen between two calls
 

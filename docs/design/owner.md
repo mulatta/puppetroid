@@ -171,7 +171,7 @@ joins.
 | `lease.open`, `lease.close` | Takes and gives back the device's write turn, with a timeout, for the CLI and for an adapter whose `requires` sets `screen` or that has `grants` or a list of apps. With `unless_in_use` it is refused in place of a wait while another party uses the screen. See [The write turn](write-turn.md#the-write-turn), [A lease that does not wait](screen.md#a-lease-that-does-not-wait) and [A lease of the CLI](#a-lease-of-the-cli) |
 | `screen.done` | Ends the hold that the adapter's phone ops outside a lease began. See [The hold of an agent](screen.md#the-hold-of-an-agent) |
 | `device.info` | Planned. Reads the OS state of the phone: battery level and temperature, whether the screen is on, and the app in front. It needs no lease |
-| `screen.capture` | Planned in [the control plan](../plan/screen.md#tasks). Returns an image of the screen with its `version`. Only an adapter whose `requires` sets `screen` calls it |
+| `screen.capture` | Returns a picture of the screen, for an adapter with the whole screen or a list of apps, of the apps that the host names. See [A picture of the screen](screen.md#a-picture-of-the-screen) |
 | `handoff.request`, `handoff.take`, `handoff.return` | Planned. Moves the write turn between an adapter and an operator. See [Handoff](../plan/handoff.md#handoff) |
 | `app.start`, `screen.read`, `screen.wait`, `screen.info`, `screen.toast`, `screen.scroll`, `input.tap`, `input.text`, `input.key`, `input.swipe` | Reads and writes on the screen inside a lease, for the peers of `lease.open`. An adapter whose `requires` sets `screen` may also run one of them outside a lease, a write with `seen`. See [Phone ops](screen.md#phone-ops), [A phone op outside a lease](screen.md#a-phone-op-outside-a-lease), and [The screen of a macro](screen.md#the-screen-of-a-macro) |
 | `device.observe`, `device.plan`, `device.reconcile` | Reads the phone's state, reads what a run would change, and runs reconcile now, for the CLI only. See [Device ops for the CLI](#device-ops-for-the-cli) |
@@ -440,6 +440,7 @@ entry for each adapter that the owner runs with. `puppetroid access` prints it.
 | `claims` | The channels that it may act on |
 | `screen` | Whether it has the whole screen |
 | `apps` | The packages of [its list of apps](screen.md#the-apps-of-an-adapter), or an empty list |
+| `capture` | The packages of the apps that [it may capture](screen.md#a-picture-of-the-screen), `"all"` for every app, or an empty list |
 | `grants` | For each macro, `app`, `tap` and `text`, with the IDs as [the adapter's file](adapters.md#the-adapters-file) writes them |
 
 The owner answers from the config that it runs with. The file on the host can

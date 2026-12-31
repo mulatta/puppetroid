@@ -8,7 +8,7 @@ checked.
 | Track | At the end | Tasks |
 | --- | --- | --- |
 | Chats over MCP | An agent reads the chats that the operator allowed, and sends where the operator lets it | [The plan for chats over MCP](chat-mcp.md), M4 |
-| Screen | An agent sees a picture of the screen, and a phone unlocks without its password in the audit | [The tasks of the plan for the screen](screen.md#tasks) |
+| Screen | A picture of the screen works on the real phone, and a phone unlocks without its password in the audit | [The tasks of the plan for the screen](screen.md#tasks) |
 | Calls | A client of the call API answers a call, places one, and takes one over from another client | [The plan for calls](calls.md), the live checks of K2, U7 of K4b and K6, and [the plan for the call API](call-api.md), what is left of K5, and K7 to K13 |
 
 ## Order
