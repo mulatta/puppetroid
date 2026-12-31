@@ -46,6 +46,15 @@ in
   adapter-unit = packages.puppetroid-adapter.overridePythonAttrs (old: {
     src = old.passthru.checkSrc;
     doCheck = true;
+    nativeCheckInputs = [
+      pkgs.python3Packages.pytest
+      pkgs.python3Packages.pytest-xdist
+    ];
+    checkPhase = ''
+      runHook preCheck
+      python3 -m pytest -q -p no:cacheprovider -n 8 --dist worksteal tests/adapter/chat
+      runHook postCheck
+    '';
   });
   kakaotalk-unit = packages.puppetroid-adapter.overridePythonAttrs (old: {
     src = old.passthru.checkSrc;
