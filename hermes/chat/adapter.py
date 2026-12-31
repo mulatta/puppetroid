@@ -49,6 +49,7 @@ from utils import fast_safe_load
 from .client import (
     Client,
     Cursor,
+    Ended,
     File,
     Inbound,
     Lost,
@@ -59,6 +60,7 @@ from .client import (
     Refused,
     Replies,
     Reply,
+    SentFile,
     Shelf,
     Unreachable,
     finish,
@@ -87,6 +89,8 @@ log = logging.getLogger(__name__)
 
 NO_ANSWER = "the {label} adapter did not answer: timed out"
 REFUSED = "the {label} adapter refused the message: {error}"
+FILE_NOT_TAKEN = "the {label} adapter did not take the file: {error}"
+HERMES_POSTS_NO_NOTICE = {"failure_notice_sent": True}
 NOTICES = {
     "notice_not_arrived": "Your {time} reply did not arrive ({reason}).",
     "notice_cut_off": 'Your {time} reply was cut off after: "{quote}" ({reason}).',
@@ -94,7 +98,9 @@ NOTICES = {
         'Your {time} reply may not have arrived in full. Last confirmed: "{quote}"'
     ),
 }
-PLACE = re.compile(r"\{(time|quote|reason)\}")
+FILE_NOT_ARRIVED = 'The file "{name}" of your {time} reply did not arrive ({reason}).'
+FILE_NOT_KNOWN = 'The file "{name}" of your {time} reply may not have arrived.'
+PLACE = re.compile(r"\{(time|quote|reason|name)\}")
 QUOTE = 40
 LONGEST = 10_000
 READ_ROOM_S = 5.0
@@ -162,7 +168,8 @@ CHANNEL = read_channel(Path(__file__).with_name("plugin.yaml"))
 class Room:
     replies: Replies
     chat_id: str
-    notices: Mapping[str, str]
+    store: str
+    say: Callable[[Lost], str]
 
 
 # Hermes imports the plugin once for each profile, and a routed chat is answered by another profile's copy.
@@ -274,18 +281,92 @@ class ChatAdapter(BasePlatformAdapter):
         except Refused as e:
             error = REFUSED.format(label=CHANNEL.label, error=e)
             return SendResult(success=False, error=error)
+        await self._note(partial(self._replies.note, reply))
+        if asked is not None:
+            pieces = dict(zip(map(str, reply.items), reply.texts, strict=True))
+            answer = asked | {"pieces": pieces}
+            await self._note(partial(self._answers.put, reply.key, answer))
+        return SendResult(success=True, message_id=str(reply.items[-1]))
+
+    async def _note(self, write: Callable[[], None]) -> None:
         try:
-            await finish(asyncio.to_thread(self._replies.note, reply))
-            if asked is not None:
-                pieces = dict(zip(map(str, reply.items), reply.texts, strict=True))
-                answer = asked | {"pieces": pieces}
-                await finish(asyncio.to_thread(self._answers.put, reply.key, answer))
+            await finish(asyncio.to_thread(write))
         except OSError as e:
             log.warning(
                 "cannot note a reply, so the model will not hear what becomes of it: %s",
                 type(e).__name__,
             )
-        return SendResult(success=True, message_id=str(reply.items[-1]))
+
+    async def send_image_file(
+        self,
+        chat_id: str,
+        image_path: str,
+        caption: str | None = None,
+        reply_to: str | None = None,
+        metadata: dict[str, Any] | None = None,
+        **_: Any,
+    ) -> SendResult:
+        return await self.send_document(
+            chat_id, image_path, caption, None, reply_to, metadata
+        )
+
+    async def send_voice(
+        self,
+        chat_id: str,
+        audio_path: str,
+        caption: str | None = None,
+        reply_to: str | None = None,
+        metadata: dict[str, Any] | None = None,
+        **_: Any,
+    ) -> SendResult:
+        return await self.send_document(
+            chat_id, audio_path, caption, None, reply_to, metadata
+        )
+
+    async def send_video(
+        self,
+        chat_id: str,
+        video_path: str,
+        caption: str | None = None,
+        reply_to: str | None = None,
+        metadata: dict[str, Any] | None = None,
+        **_: Any,
+    ) -> SendResult:
+        return await self.send_document(
+            chat_id, video_path, caption, None, reply_to, metadata
+        )
+
+    async def send_document(
+        self,
+        chat_id: str,
+        file_path: str,
+        caption: str | None = None,
+        file_name: str | None = None,
+        reply_to: str | None = None,
+        metadata: dict[str, Any] | None = None,
+        **_: Any,
+    ) -> SendResult:
+        result = await self._send_file(chat_id, Path(file_path), file_name, reply_to)
+        if caption:
+            await self.send(chat_id, caption, reply_to, metadata)
+        return result
+
+    async def _send_file(
+        self, chat_id: str, path: Path, name: str | None, reply_to: str | None
+    ) -> SendResult:
+        try:
+            room = await self._room(chat_id)
+        except (Unreachable, Refused) as e:
+            log.warning("cannot tell which chat a file is for: %s", e)
+            return _file_not_sent(str(e))
+        store = _store_of_question(chat_id, reply_to)
+        sent = await self._outbound.deliver_file(room, path, name or path.name, store)
+        if not sent.store:
+            sent = replace(sent, store=self._cursor.read().generation)
+        await self._note(partial(self._replies.note, sent))
+        if isinstance(sent.item, Ended):
+            return _file_not_sent(sent.item.reason or sent.item.state)
+        return SendResult(success=True, message_id=str(sent.item))
 
     def _pieces(self, text: str) -> list[str]:
         if self._strips_markdown:
@@ -369,7 +450,8 @@ class ChatAdapter(BasePlatformAdapter):
         if is_group:
             text = unforged(text).replace(f"{NAME}:{store}:", f"{NAME} {store}:")
         room = CHANNEL.name, source.profile or "", chat
-        ROOMS[room] = Room(self._replies, message.chat_id, self._notices)
+        say = partial(_said, self._notices)
+        ROOMS[room] = Room(self._replies, message.chat_id, store, say)
         ASKED.set((chat, store))
         event = (Call if is_group else MessageEvent)(
             text=text,
@@ -574,7 +656,7 @@ class ChatAdapter(BasePlatformAdapter):
 class Told:
     def __init__(self, ctx: Any) -> None:
         self._ctx = ctx
-        self._given: dict[str, tuple[Replies, Reply, set[str]]] = {}
+        self._given: dict[str, tuple[Replies, Reply | SentFile, set[str]]] = {}
 
     def give(self, turn_id: str, **_: Any) -> dict[str, str] | None:
         room = (
@@ -589,11 +671,11 @@ class Told:
         ):
             return None
         here = ROOMS[room]
-        lost = here.replies.lost(here.chat_id)
+        lost = here.replies.lost(here.chat_id, here.store)
         for one in lost:
             given = (here.replies, one.reply, set())
             self._given.setdefault(one.reply.key, given)[2].add(turn_id)
-        lines = [notice for one in lost if (notice := _said(here.notices, one))]
+        lines = [notice for one in lost if (notice := here.say(one))]
         return {"context": "\n".join(lines)} if lines else None
 
     def given(self, turn_id: str, **_: Any) -> None:
@@ -663,19 +745,36 @@ def _store_of_question(chat: str, reply_to: str | None) -> str:
     return store if asked_in == chat else ""
 
 
+def _file_not_sent(error: str) -> SendResult:
+    return SendResult(
+        success=False,
+        error=FILE_NOT_TAKEN.format(label=CHANNEL.label, error=error),
+        raw_response=HERMES_POSTS_NO_NOTICE,
+    )
+
+
 def _said(notices: Mapping[str, str], lost: Lost) -> str:
+    reply = lost.reply
+    told = {
+        "time": _time(made_ms(reply.key)),
+        "reason": lost.reason or lost.state,
+    }
+    if isinstance(reply, SentFile):
+        told["name"] = _one_line(reply.name)
+        notice = FILE_NOT_KNOWN if lost.state == "unknown" else FILE_NOT_ARRIVED
+        return _filled(notice, told)
+    told["quote"] = reply.ends[lost.arrived - 1] if lost.arrived else ""
     if lost.state == "unknown":
         notice = notices["notice_not_known"]
     elif lost.arrived:
         notice = notices["notice_cut_off"]
     else:
         notice = notices["notice_not_arrived"]
-    told = {
-        "time": _time(made_ms(lost.reply.key)),
-        "quote": lost.reply.ends[lost.arrived - 1] if lost.arrived else "",
-        "reason": lost.reason or lost.state,
-    }
-    return PLACE.sub(lambda found: told[found[1]], notice)
+    return _filled(notice, told)
+
+
+def _filled(notice: str, told: Mapping[str, str]) -> str:
+    return PLACE.sub(lambda found: told.get(found[1], found[0]), notice)
 
 
 def _time(ms: int) -> str:
@@ -749,9 +848,12 @@ def _why(file: File | NoFile) -> str:
 
 
 def _name(file: File | NoFile) -> str:
-    line = " ".join((file.name or "").split())
-    name = clean_attachment_filename(line).replace('"', "'")
+    name = _one_line(file.name or "")
     return f' "{inert_references(name)}"' if name else ""
+
+
+def _one_line(name: str) -> str:
+    return clean_attachment_filename(" ".join(name.split())).replace('"', "'")
 
 
 def _pages(db: Persistence, session: SessionId) -> Iterator[Sequence[TranscriptRow]]:

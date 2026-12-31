@@ -14,10 +14,10 @@ from unittest.mock import patch
 
 from hermeshome import Gateway, handled, profile, settings
 from stubmodel import StubModel
-from support import ALLOWED, CLIENT, DENIED, TOKEN, Served
+from support import ALLOWED, CLIENT, DENIED, JPEG, SHARING, TOKEN, Served
 
 from puppetroid.adapter.chat.api import Api
-from puppetroid.adapter.chat.channel import Executed, Failed, Unknown
+from puppetroid.adapter.chat.channel import Ends, Executed, Failed, Unknown
 from puppetroid.adapter.chat.model import Client
 
 if importlib.util.find_spec("hermes_cli") is None:
@@ -35,6 +35,9 @@ WAIT = 60
 
 
 class Delivery(Served, unittest.TestCase):
+    app = SHARING
+    max_sent = 1000
+
     def setUp(self):
         home = Path(self.enterContext(tempfile.TemporaryDirectory()))
         self.serve(home, self.addCleanup)
@@ -169,6 +172,89 @@ class Delivery(Served, unittest.TestCase):
             ),
             asked,
         )
+
+    def attach(self, **made):
+        folder = self.home / "made"
+        folder.mkdir(exist_ok=True)
+        tags = []
+        for stem, (extension, data) in made.items():
+            path = folder / f"{stem}.{extension}"
+            path.write_bytes(data)
+            tags.append(f"MEDIA:{path}")
+        return "\n".join(["Here you are.", *tags])
+
+    def answer_first_and_then_plainly(self, answer):
+        self.model.answer = lambda model, asked: (
+            answer if "first question" in asked else "Plain answer."
+        )
+
+    def time_of(self, stem):
+        folder = self.profile / "plugin-data" / PLATFORM / "replies"
+        for key in self.noted():
+            name = json.loads((folder / key).read_text()).get("name", "")
+            if name.startswith(stem):
+                return self.at(key)
+        raise AssertionError(f"{stem} is not noted")
+
+    def test_picture_and_document_of_an_answer_arrive_as_files(self):
+        document = b"%PDF-1.7 invented"
+        self.answer_first_and_then_plainly(
+            self.attach(plot=("png", JPEG), report=("pdf", document))
+        )
+        self.ask("first question", 1)
+        self.until(lambda: len(self.noted()) == 3)
+        self.assertEqual(self.texts(), ["Here you are."])
+        self.assertEqual(
+            self.queued_files(),
+            [(ALLOWED, "plot.png", JPEG), (ALLOWED, "report.pdf", document)],
+        )
+        self.leave(Executed())
+        self.leave_files(Executed(), Executed())
+        self.assertNotIn("The file ", self.ask("second question", 2))
+
+    def test_model_reads_once_of_files_that_were_refused(self):
+        self.answer_first_and_then_plainly(
+            self.attach(plot=("png", bytes(2000)), report=("pdf", bytes(2000)))
+        )
+        self.ask("first question", 1)
+        self.until(lambda: len(self.noted()) == 3)
+        plot, report = self.time_of("plot"), self.time_of("report")
+        self.leave(Executed())
+        asked = self.ask("second question", 2)
+        self.assertTrue(
+            asked.endswith(
+                "second question\n\n"
+                f'The file "plot.png" of your {plot} reply did not arrive (too_large).\n'
+                f'The file "report.pdf" of your {report} reply did not arrive'
+                " (too_large)."
+            ),
+            asked,
+        )
+        self.assertNotIn("The file ", self.ask("third question", 3))
+        self.assertEqual(self.texts(), ["Here you are.", *["Plain answer."] * 2])
+        self.assertEqual(self.queued_files(), [])
+
+    def test_model_reads_once_of_files_that_failed_later_or_are_not_known(self):
+        self.answer_first_and_then_plainly(
+            self.attach(plot=("png", JPEG), report=("pdf", JPEG))
+        )
+        self.ask("first question", 1)
+        self.until(lambda: len(self.noted()) == 3)
+        plot, report = self.time_of("plot"), self.time_of("report")
+        self.leave(Executed())
+        self.leave_files(Ends("screen_in_use"), Unknown())
+        asked = self.ask("second question", 2)
+        self.assertTrue(
+            asked.endswith(
+                "second question\n\n"
+                f'The file "plot.png" of your {plot} reply did not arrive'
+                " (screen_in_use).\n"
+                f'The file "report.pdf" of your {report} reply may not have arrived.'
+            ),
+            asked,
+        )
+        self.assertNotIn("The file ", self.ask("third question", 3))
+        self.assertEqual(self.texts(), ["Here you are.", *["Plain answer."] * 2])
 
     def test_time_of_a_notice_reads_like_the_time_of_a_message(self):
         self.gateway.kill()

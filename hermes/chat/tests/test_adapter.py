@@ -22,6 +22,7 @@ from support import (
     MANIFESTS,
     PHOTO,
     PHOTOS,
+    SHARING,
     SMS,
     TOKEN,
     VIDEO,
@@ -514,6 +515,75 @@ class Send(HermesCase):
         self.assertEqual(self.outbox(), [])
 
 
+class SendFile(HermesCase):
+    app = SHARING
+
+    def setUp(self):
+        super().setUp()
+        self.path = self.home / "invented.png"
+        self.path.write_bytes(JPEG)
+
+    async def test_each_kind_of_file_leaves_with_its_name_and_its_bytes(self):
+        adapter = self.adapter()
+        for item, (send, named) in enumerate(
+            (
+                (adapter.send_image_file, "image_path"),
+                (adapter.send_voice, "audio_path"),
+                (adapter.send_video, "video_path"),
+                (adapter.send_document, "file_path"),
+            ),
+            1,
+        ):
+            with self.subTest(named=named):
+                result = await send(chat_id=ALLOWED, **{named: str(self.path)})
+                self.assertTrue(result.success)
+                self.assertEqual(result.message_id, str(item))
+        sent = (ALLOWED, "invented.png", JPEG)
+        self.assertEqual(self.queued_files(), [sent] * 4)
+        self.assertEqual(self.outbox(), [])
+
+    async def test_document_leaves_under_the_name_that_hermes_gives_it(self):
+        await self.adapter().send_document(
+            ALLOWED, str(self.path), file_name="session.md"
+        )
+        self.assertEqual(self.queued_files(), [(ALLOWED, "session.md", JPEG)])
+
+    async def test_caption_leaves_as_a_text(self):
+        await self.adapter().send_image_file(ALLOWED, str(self.path), "**caption**")
+        self.assertEqual(len(self.queued_files()), 1)
+        self.assertEqual(self.outbox(), [(ALLOWED, "caption")])
+
+    async def test_file_that_is_not_taken_keeps_hermes_from_posting_a_notice(self):
+        adapter = self.adapter()
+        refused = self.path.rename(self.path.with_suffix(".apk"))
+        result = await adapter.send_document(ALLOWED, str(refused))
+        self.assertFalse(result.success)
+        self.assertIn("unsupported_type", result.error)
+        self.assertEqual(result.raw_response, {"failure_notice_sent": True})
+        self.assertEqual(len(self.noted()), 1)
+        batch = await adapter.send_multiple_images(ALLOWED, [(f"file://{refused}", "")])
+        self.assertFalse(batch.success)
+        self.assertTrue(batch.link_fallback)
+        self.assertEqual(self.outbox(), [])
+
+    async def test_file_of_a_turn_is_for_the_store_of_its_question(self):
+        events = []
+        adapter = await self.connect(events)
+        self.post()
+        await self.answered(1)
+        self.replace_store()
+
+        def in_the_turn():
+            set_session_vars(
+                platform=self.channel, chat_id=ALLOWED, message_id=events[0].message_id
+            )
+            return asyncio.create_task(adapter.send_document(ALLOWED, str(self.path)))
+
+        result = await copy_context().run(in_the_turn)
+        self.assertIn("store_replaced", result.error)
+        self.assertEqual(self.queued_files(), [])
+
+
 class Told(HermesCase):
     answering = None
 
@@ -663,10 +733,11 @@ class Told(HermesCase):
         at = await self.reply(
             Executed(),
             Failed("invented_reason"),
-            notice_cut_off="[{reason} at {time}, after {quote}, {other} {quote}]",
+            notice_cut_off="[{reason} at {time}, after {quote}, {other} {name}]",
         )
         self.assertEqual(
-            self.turn(), f"[invented_reason at {at}, after first, {{other}} first]"
+            self.turn(),
+            f"[invented_reason at {at}, after first, {{other}} {{name}}]",
         )
 
     async def test_notice_of_the_environment_wins(self):

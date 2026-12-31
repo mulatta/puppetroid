@@ -9,6 +9,7 @@ from pathlib import Path
 from client import (
     Client,
     Cursor,
+    Ended,
     File,
     Lost,
     NoFile,
@@ -17,6 +18,7 @@ from client import (
     Refused,
     Replies,
     Reply,
+    SentFile,
     Shelf,
     Unreachable,
     follow,
@@ -31,6 +33,7 @@ from support import (
     JPEG,
     NOW_MS,
     PHOTO,
+    SHARING,
     TOKEN,
     TOKEN_HASH,
     AdapterCase,
@@ -39,6 +42,7 @@ from support import (
 )
 
 from puppetroid.adapter.chat.api import Api, Server
+from puppetroid.adapter.chat.channel import Ends as EndsUnsent
 from puppetroid.adapter.chat.channel import Executed, Failed, Unknown
 from puppetroid.adapter.chat.model import Missing, NotKept
 from puppetroid.adapter.chat.outbox import clock_ms, expire
@@ -765,7 +769,9 @@ class Ends(ClientCase):
         return reply
 
     async def lost(self, chat_id=ALLOWED):
-        return await asyncio.to_thread(self.replies.lost, chat_id)
+        return await asyncio.to_thread(
+            self.replies.lost, chat_id, self.store.generation()
+        )
 
     def kept(self):
         return sorted(path.name for path in self.folder.iterdir())
@@ -876,7 +882,8 @@ class Ends(ClientCase):
         reply = await self.reply(Failed("invented_reason"))
         down = Replies(self.folder, self.client(f"http://127.0.0.1:{free_port()}"))
         with self.assertLogs("client", "WARNING"):
-            self.assertEqual(await asyncio.to_thread(down.lost, ALLOWED), [])
+            lost = await asyncio.to_thread(down.lost, ALLOWED, self.store.generation())
+        self.assertEqual(lost, [])
         self.assertEqual(self.kept(), [reply.key])
 
     async def test_chat_keeps_its_last_ten_replies(self):
@@ -898,6 +905,122 @@ class Ends(ClientCase):
         self.assertEqual(
             await self.lost(), [Lost(reply, 0, "failed", "invented_reason")]
         )
+
+
+class SendFile(ClientCase):
+    app = SHARING
+    max_sent = 1000
+
+    async def asyncSetUp(self):
+        self.post()
+        self.proxy = LossyProxy(self.server.server_address[1])
+        self.proxied = await self.proxy.start()
+        self.addAsyncCleanup(self.proxy.close)
+        self.folder = self.home / "replies"
+        self.replies = Replies(self.folder, self.client())
+
+    async def send(self, *results, name="report.pdf", data=JPEG, url=None, store=""):
+        path = self.home / "made"
+        path.write_bytes(data)
+        outbound = Outbound(self.client(url))
+        sent = await outbound.deliver_file(ALLOWED, path, name, store)
+        self.replies.note(sent)
+        self.leave_files(*results)
+        return sent
+
+    async def lost(self):
+        return await asyncio.to_thread(
+            self.replies.lost, ALLOWED, self.store.generation()
+        )
+
+    def kept(self):
+        return [path.name for path in self.folder.iterdir()]
+
+    async def test_file_is_queued_with_its_name_and_its_bytes(self):
+        for item, name in enumerate(("report.pdf", "사진 1&2=a+b.png"), 1):
+            with self.subTest(name=name):
+                sent = await self.send(name=name)
+                self.assertEqual(
+                    (sent.chat_id, sent.store, sent.name, sent.item),
+                    (ALLOWED, self.store.generation(), name, item),
+                )
+                self.assertEqual(self.queued_files()[-1], (ALLOWED, name, JPEG))
+
+    async def test_lost_response_adds_no_second_item(self):
+        self.proxy.lose = 1
+        sent = await self.send(url=self.proxied)
+        self.assertEqual(self.proxy.requests, 2)
+        self.assertEqual(sent.item, 1)
+        self.assertEqual(self.queued_files(), [(ALLOWED, "report.pdf", JPEG)])
+
+    async def test_file_without_an_answer_may_have_arrived(self):
+        self.proxy.lose = 2
+        sent = await self.send(url=self.proxied)
+        self.assertEqual(sent.item, Ended("unknown"))
+        self.assertEqual(self.proxy.requests, 2)
+        self.assertEqual(len(self.queued_files()), 1)
+        self.assertEqual(await self.lost(), [Lost(sent, 0, "unknown", None)])
+
+    async def test_refused_file_tells_the_reason_of_the_service_until_it_was_told(self):
+        for reason, name, data in (
+            ("too_large", "report.pdf", bytes(3 * 1024 * 1024)),
+            ("unsupported_type", "invented.apk", JPEG),
+            ("invalid_request", "report.pdf", b""),
+        ):
+            with self.subTest(reason=reason):
+                sent = await self.send(name=name, data=data)
+                self.assertEqual(sent.item, Ended("failed", reason))
+                self.replies = Replies(self.folder, self.client())
+                lost = [Lost(sent, 0, "failed", reason)]
+                self.assertEqual(await self.lost(), lost)
+                self.assertEqual(await self.lost(), lost)
+                self.replies.forget([sent])
+                self.assertEqual(await self.lost(), [])
+        self.assertEqual(self.queued_files(), [])
+
+    async def test_file_that_cannot_be_read_did_not_arrive(self):
+        missing = self.home / "missing.pdf"
+        outbound = Outbound(self.client())
+        sent = await outbound.deliver_file(ALLOWED, missing, missing.name)
+        self.assertEqual(sent.item, Ended("failed", "unreadable"))
+
+    async def test_file_tells_what_became_of_its_item(self):
+        for result, state, reason in (
+            (Failed("invented_reason"), "failed", "invented_reason"),
+            (EndsUnsent("screen_in_use"), "failed", "screen_in_use"),
+            (Unknown(), "unknown", None),
+        ):
+            with self.subTest(result=result):
+                sent = await self.send(result)
+                self.assertEqual(await self.lost(), [Lost(sent, 0, state, reason)])
+                self.replies.forget([sent])
+
+    async def test_file_that_arrived_is_forgotten_and_one_that_waits_is_kept(self):
+        sent = await self.send()
+        self.assertEqual(await self.lost(), [])
+        self.assertEqual(self.kept(), [sent.key])
+        self.leave_files(Executed())
+        self.assertEqual(await self.lost(), [])
+        self.assertEqual(self.kept(), [])
+
+    async def test_file_of_a_store_that_was_replaced_is_not_sent_and_not_told(self):
+        await self.send(name="invented.apk")
+        store = self.store.generation()
+        self.replace_store()
+        sent = await self.send(store=store)
+        self.assertEqual(sent.item, Ended("failed", "store_replaced"))
+        self.assertEqual(self.queued_files(), [])
+        self.assertEqual(await self.lost(), [])
+        self.assertEqual(self.kept(), [])
+
+
+class SendFileToAnAppWithoutFiles(ClientCase):
+    async def test_file_is_refused_with_the_reason_also_when_it_is_large(self):
+        path = self.home / "made"
+        path.write_bytes(bytes(3 * 1024 * 1024))
+        sent = await Outbound(self.client()).deliver_file(ALLOWED, path, "a.png")
+        self.assertIsInstance(sent, SentFile)
+        self.assertEqual(sent.item, Ended("failed", "no_files"))
 
 
 class Fetch(ClientCase):

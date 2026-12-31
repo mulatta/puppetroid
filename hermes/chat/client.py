@@ -16,7 +16,7 @@ from collections.abc import (
     Mapping,
     Sequence,
 )
-from dataclasses import dataclass, field
+from dataclasses import asdict, dataclass, field
 from enum import Enum
 from pathlib import Path
 from typing import Any
@@ -112,8 +112,23 @@ class Reply:
 
 
 @dataclass(frozen=True, slots=True)
+class Ended:
+    state: str
+    reason: str | None = None
+
+
+@dataclass(frozen=True, slots=True)
+class SentFile:
+    key: str
+    chat_id: str
+    store: str
+    name: str
+    item: int | Ended
+
+
+@dataclass(frozen=True, slots=True)
 class Lost:
-    reply: Reply
+    reply: Reply | SentFile
     arrived: int
     state: str
     reason: str | None
@@ -179,6 +194,10 @@ class Names:
 def made_ms(key: str) -> int:
     made = key.partition("-")[0]
     return int(made) if made.isascii() and made.isdigit() else 0
+
+
+def _new_key() -> str:
+    return f"{time.time_ns() // 1_000_000:013}-{uuid.uuid4().hex}"
 
 
 def _is_recent(key: str) -> bool:
@@ -294,19 +313,27 @@ class Client:
         return tuple(_item(item) for item in response.json()["items"])
 
     def look_up(self, item_id: int) -> Item | None:
-        try:
-            with httpx.Client(
-                base_url=self.url,
-                headers={"Authorization": f"Bearer {self.token}"},
-                timeout=min(self.timeout_s, LOOKUP_S),
-                trust_env=False,
-            ) as http:
-                response = http.get(f"/v1/outbox/{item_id}")
-        except httpx.HTTPError as e:
-            raise Unreachable(type(e).__name__) from e
+        timeout_s = min(self.timeout_s, LOOKUP_S)
+        response = self._ask(timeout_s, "GET", f"/v1/outbox/{item_id}")
         if response.status_code == 404:
             return None
         if response.status_code != 200:
+            raise _refusal(response)
+        return _item(response.json())
+
+    def post_file(
+        self, chat_id: str, path: Path, name: str, client_key: str, store: str
+    ) -> Item:
+        with path.open("rb") as file:
+            response = self._ask(
+                self.timeout_s,
+                "POST",
+                "/v1/outbox/files",
+                params={"chat_id": chat_id, "client_key": client_key, "name": name},
+                headers={"Store-Generation": store},
+                content=file,
+            )
+        if response.status_code != 202:
             raise _refusal(response)
         return _item(response.json())
 
@@ -324,6 +351,20 @@ class Client:
         if response.status_code != 200:
             raise _refusal(response)
         return response.content
+
+    def _ask(
+        self, timeout_s: float, method: str, path: str, **sent: Any
+    ) -> httpx.Response:
+        try:
+            with httpx.Client(
+                base_url=self.url,
+                headers={"Authorization": f"Bearer {self.token}"},
+                timeout=timeout_s,
+                trust_env=False,
+            ) as http:
+                return http.request(method, path, **sent)
+        except httpx.HTTPError as e:
+            raise Unreachable(type(e).__name__) from e
 
     async def _request(
         self,
@@ -352,25 +393,19 @@ class Replies:
             if path.suffix == ".partial" or not _is_recent(path.name):
                 path.unlink(missing_ok=True)
 
-    def note(self, reply: Reply) -> None:
-        kept = {
-            "chat_id": reply.chat_id,
-            "items": reply.items,
-            "ends": reply.ends,
-            "whole": reply.whole,
-        }
+    def note(self, reply: Reply | SentFile) -> None:
         with self._changing:
-            _write(self.folder / reply.key, json.dumps(kept))
+            _write(self.folder / reply.key, json.dumps(_kept(reply)))
             for older in self._of(reply.chat_id)[:-KEPT]:
                 self._drop(older)
 
-    def lost(self, chat_id: str) -> list[Lost]:
+    def lost(self, chat_id: str, store: str) -> list[Lost]:
         with self._changing:
             replies = self._of(chat_id)
         found = []
         for reply in replies:
             try:
-                fate = fate_of(reply, self.client.look_up)
+                fate = fate_of(reply, self.client.look_up, store)
             except (Unreachable, Refused) as e:
                 log.warning("cannot ask what became of a reply: %s", e)
                 break
@@ -380,35 +415,56 @@ class Replies:
                 self.forget([reply])
         return found
 
-    def forget(self, replies: Iterable[Reply]) -> None:
+    def forget(self, replies: Iterable[Reply | SentFile]) -> None:
         with self._changing:
             for reply in replies:
                 self._drop(reply)
 
-    def _drop(self, reply: Reply) -> None:
+    def _drop(self, reply: Reply | SentFile) -> None:
         (self.folder / reply.key).unlink(missing_ok=True)
 
-    def _of(self, chat_id: str) -> list[Reply]:
+    def _of(self, chat_id: str) -> list[Reply | SentFile]:
         replies = []
         for path in self.folder.iterdir():
             try:
-                kept = json.loads(path.read_text())
-                reply = Reply(
-                    path.name,
-                    str(kept["chat_id"]),
-                    tuple(map(int, kept["items"])),
-                    tuple(map(str, kept["ends"])),
-                    kept["whole"] is True,
-                )
+                reply = _noted(path.name, json.loads(path.read_text()))
             except (OSError, ValueError, TypeError, KeyError):
                 continue
-            if (
-                reply.chat_id == chat_id
-                and len(reply.ends) == len(reply.items) > 0
-                and _is_recent(reply.key)
-            ):
+            if reply.chat_id == chat_id and _is_recent(reply.key):
                 replies.append(reply)
-        return sorted(replies, key=lambda reply: (made_ms(reply.key), reply.items))
+        return sorted(replies, key=lambda reply: (made_ms(reply.key), _first(reply)))
+
+
+def _kept(reply: Reply | SentFile) -> dict[str, object]:
+    if isinstance(reply, SentFile):
+        return asdict(reply)
+    return {
+        "chat_id": reply.chat_id,
+        "items": reply.items,
+        "ends": reply.ends,
+        "whole": reply.whole,
+    }
+
+
+def _noted(key: str, kept: dict[str, Any]) -> Reply | SentFile:
+    chat_id = str(kept["chat_id"])
+    if "name" in kept:
+        item = kept["item"]
+        if isinstance(item, dict):
+            item = Ended(str(item["state"]), _optional(item["reason"]))
+        else:
+            item = _int(item)
+        return SentFile(key, chat_id, str(kept["store"]), str(kept["name"]), item)
+    items, ends = tuple(map(int, kept["items"])), tuple(map(str, kept["ends"]))
+    if not len(ends) == len(items) > 0:
+        raise ValueError("a reply has one end for each item")
+    return Reply(key, chat_id, items, ends, kept["whole"] is True)
+
+
+def _first(reply: Reply | SentFile) -> int:
+    if isinstance(reply, Reply):
+        return reply.items[0]
+    return reply.item if isinstance(reply.item, int) else 0
 
 
 class Shelf:
@@ -432,7 +488,11 @@ class Shelf:
             _write(self.path, json.dumps(dict(newest)), 0o600)
 
 
-def fate_of(reply: Reply, look_up: Callable[[int], Item | None]) -> Lost | Fate:
+def fate_of(
+    reply: Reply | SentFile, look_up: Callable[[int], Item | None], store: str
+) -> Lost | Fate:
+    if isinstance(reply, SentFile):
+        return _fate_of_file(reply, look_up) if reply.store == store else Fate.GONE
     last = look_up(reply.items[-1])
     if last is None or last.client_key != reply.key:
         return Fate.GONE
@@ -451,6 +511,20 @@ def fate_of(reply: Reply, look_up: Callable[[int], Item | None]) -> Lost | Fate:
         if item.state != "executed":
             return Lost(reply, arrived, item.state, item.reason)
     return Lost(reply, len(reply.items) - 1, last.state, last.reason)
+
+
+def _fate_of_file(file: SentFile, look_up: Callable[[int], Item | None]) -> Lost | Fate:
+    ended = file.item
+    if isinstance(ended, int):
+        item = look_up(ended)
+        if item is None or item.client_key != file.key:
+            return Fate.GONE
+        if item.state == "executed":
+            return Fate.ARRIVED
+        if item.state in WAITING:
+            return Fate.WAITS
+        ended = Ended(item.state, item.reason)
+    return Lost(file, 0, ended.state, ended.reason)
 
 
 async def lines_of(chunks: AsyncIterable[bytes]) -> AsyncGenerator[str]:
@@ -502,22 +576,14 @@ class Outbound:
         text, key, store = self._request(chat_id, text, store)
         texts = self._cut(text)
         sent = texts[: fitting(chat_id, texts, key)]
-        attempt = 1
-        while True:
-            try:
-                store = store or await self.client.store()
-                items = await self.client.reply(chat_id, sent, key, store)
-                break
-            except (Unreachable, Refused) as e:
-                if attempt < ATTEMPTS and isinstance(e, Unreachable):
-                    attempt += 1
-                    continue
-                self._failed[chat_id, text] = key, store
-                while len(self._failed) > FAILED:
-                    del self._failed[next(iter(self._failed))]
-                if attempt > 1 and isinstance(e, Refused):
-                    raise Unreachable(str(e)) from e
-                raise
+        store, items = await self._hand_over(
+            store, lambda store: self.client.reply(chat_id, sent, key, store)
+        )
+        if isinstance(items, Unreachable | Refused):
+            self._failed[chat_id, text] = key, store
+            while len(self._failed) > FAILED:
+                del self._failed[next(iter(self._failed))]
+            raise items
         if len(sent) < len(texts):
             log.warning(
                 "a reply is too large for one request: %d of its %d pieces leave",
@@ -533,6 +599,44 @@ class Outbound:
             tuple(sent),
         )
 
+    async def deliver_file(
+        self, chat_id: str, path: Path, name: str, store: str = ""
+    ) -> SentFile:
+        key = _new_key()
+
+        def post(store: str) -> Awaitable[Item]:
+            return asyncio.to_thread(
+                self.client.post_file, chat_id, path, name, key, store
+            )
+
+        try:
+            store, answer = await self._hand_over(store, post)
+        except OSError:
+            return SentFile(key, chat_id, store, name, Ended("failed", "unreadable"))
+        match answer:
+            case Item():
+                return SentFile(key, answer.chat_id, store, name, answer.id)
+            case Refused():
+                ended = Ended("failed", answer.error)
+            case Unreachable():
+                ended = Ended("unknown")
+        return SentFile(key, chat_id, store, name, ended)
+
+    async def _hand_over[Answer](
+        self, store: str, ask: Callable[[str], Awaitable[Answer]]
+    ) -> tuple[str, Answer | Unreachable | Refused]:
+        attempt = 1
+        while True:
+            try:
+                store = store or await self.client.store()
+                return store, await ask(store)
+            except (Unreachable, Refused) as e:
+                if attempt == 1 and isinstance(e, Refused):
+                    return store, e
+                if attempt == ATTEMPTS or isinstance(e, Refused):
+                    return store, Unreachable(str(e))
+                attempt += 1
+
     def _request(self, chat_id: str, text: str, store: str) -> tuple[str, str, str]:
         for marker in self._markers:
             original = text.removeprefix(marker)
@@ -540,7 +644,7 @@ class Outbound:
                 if failed := self._failed.pop((chat_id, original), None):
                     return original, *failed
                 store = store or self._earlier_store
-        return text, f"{time.time_ns() // 1_000_000:013}-{uuid.uuid4().hex}", store
+        return text, _new_key(), store
 
 
 async def follow(

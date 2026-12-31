@@ -1,6 +1,7 @@
 import asyncio
 import json
 import re
+import tempfile
 import threading
 import unittest
 from dataclasses import fields
@@ -155,8 +156,14 @@ class Answer(BaseHTTPRequestHandler):
                 problems.append(f"{where} has the query {name}={value!r}")
         for name in listed.get("headers", {}):
             self.server.named.append(self.headers.get(name))
+        for name, field in listed.get("query", {}).items():
+            if field.get("required") and name not in dict(query):
+                problems.append(f"{where} lacks the query {name}")
         length = int(self.headers["Content-Length"] or 0)
-        if "body" in listed:
+        if listed.get("content_type") == "file":
+            if self.rfile.read(length) != BYTES:
+                problems.append(f"{where} has other bytes")
+        elif "body" in listed:
             body = json.loads(self.rfile.read(length))
             if not body_within(body, listed["body"]):
                 problems.append(f"{where} has the body {body!r}")
@@ -290,6 +297,19 @@ class Contract(unittest.IsolatedAsyncioTestCase):
         )
         for item in items:
             self.assert_typed(item)
+
+    async def test_stored_file_is_its_queued_item(self):
+        example = route("POST", "/v1/outbox/files")["response"]["example"]
+        path = Path(self.enterContext(tempfile.TemporaryDirectory())) / "a.png"
+        path.write_bytes(BYTES)
+        item = await asyncio.to_thread(
+            self.client.post_file, "2002", path, "a.png", "key", GENERATION
+        )
+        self.assertEqual(
+            item, Item(example["id"], example["chat_id"], "key", "queued", None)
+        )
+        self.assert_typed(item)
+        self.assertEqual(self.adapter.named, [GENERATION])
 
     async def test_item_that_is_looked_up_tells_its_state_and_reason(self):
         example = route("GET", "/v1/outbox/{id}")["response"]["example"]

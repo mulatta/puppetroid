@@ -385,6 +385,24 @@ anyio before 4.16.0 can lose the cancellation that stops the stream
 (agronholm/anyio#1214). The plugin therefore checks before each connection
 whether its task was cancelled. Hermes 1.0.3 has anyio 4.15.1.
 
+### Files
+
+Hermes takes the files out of an answer: each `MEDIA:` with an absolute path, and each
+other absolute path outside code that names an existing file of a type that Hermes knows.
+The plugin sends each picture, sound, video, and document as a file, with its name and its
+bytes, by [`POST /v1/outbox/files`](../docs/reference/chat-api.md#post-v1outboxfiles). What
+a scheduled job names with `MEDIA:` goes the same way.
+
+- The text of the answer goes first and the files after it. The adapter keeps that order.
+- Each file is one request with a `client_key` of its own. When the adapter does not
+  answer, the plugin repeats the request once with the same key, so a lost response adds no
+  second file. The request names [the store of the reply](#the-store-of-a-reply).
+- A caption goes as a text behind the file, also when the file is not sent.
+- A picture that the answer names by a URL goes as a text with the URL.
+- Neither the plugin nor Hermes writes into the chat that a file was not sent. The model
+  [reads it at its next turn](#a-file-that-did-not-arrive).
+- `puppetroid-sms` takes no files, so the model reads `no_files` for each one.
+
 ### The store of a reply
 
 The chat IDs of an adapter count in one store. After `account reset` the adapter has
@@ -509,8 +527,27 @@ with these places:
   the end of each piece, until the reply arrived whole or the model was told. A chat keeps
   the last 10, for 7 days, and an older reply gets no notice. When the plugin cannot write
   the file, the log says so, and the reply gets none either.
-- The plugin writes the file when a `send` succeeds. A reply whose every `send` failed
+- The plugin writes the file when a `send` succeeds. A text whose every `send` failed
   gets no notice, and neither does a reply of a store that was replaced.
+
+### A file that did not arrive
+
+The model reads at the next turn of the chat, once, of each [file](#files) that was not sent:
+
+| The file | The model reads |
+| --- | --- |
+| The adapter refused it, or it failed later | `The file "plot.png" of your 17:00 reply did not arrive (screen_in_use).` |
+| Its outcome is `unknown`, or the adapter answered neither request | `The file "plot.png" of your 17:00 reply may not have arrived.` |
+
+- The reason is the adapter's word: its error for a file that it refused, such as
+  `no_files`, `too_large` or `unsupported_type`, and the `reason` of the item for one that
+  failed later. It is `unreadable` when the plugin could not read the file.
+- These two sentences have no setting. The time has the form of `{time}` above.
+- A file counts as a reply in `plugin-data/<platform>/replies`: it waits, is told and is
+  forgotten by the same rules, and it is one of the last 10 of its chat. Unlike a text, a
+  file that the adapter refused at once is kept there too.
+- Hermes drops a path that names no file, or one that its own rules do not let out, before
+  the plugin sees it. The log of Hermes says so, and the model reads nothing.
 
 ## Markdown
 

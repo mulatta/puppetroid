@@ -15,8 +15,9 @@ from urllib.parse import parse_qs, urlsplit
 from client import Client, Replies, Reply
 
 from puppetroid.adapter.chat.api import Api, Server
+from puppetroid.adapter.chat.channel import Ends
 from puppetroid.adapter.chat.feed import Feed
-from puppetroid.adapter.chat.files import Files
+from puppetroid.adapter.chat.files import MAX_SENT, Files
 from puppetroid.adapter.chat.model import (
     Kept,
     Message,
@@ -27,7 +28,14 @@ from puppetroid.adapter.chat.model import (
     StoredMessage,
 )
 from puppetroid.adapter.chat.notification import App as NotificationApp
-from puppetroid.adapter.chat.outbox import Sender, clock_ms, enqueue, expire
+from puppetroid.adapter.chat.outbox import (
+    FileSender,
+    Sender,
+    Turn,
+    clock_ms,
+    enqueue,
+    expire,
+)
 from puppetroid.adapter.chat.payload import Text
 from puppetroid.adapter.chat.sms import App as SmsApp
 from puppetroid.adapter.chat.status import Board, Down, Status
@@ -57,6 +65,7 @@ INVENTED = NotificationApp(
     lambda text: KINDS.get(text, "text"),
     lambda text: len(text) >= CUT_AT,
 )
+SHARING = INVENTED.sharing(lambda name: name.endswith(".apk"), ())
 SMS = SmsApp(None)
 MANIFESTS = {
     "puppetroid-invented": CODE / "tests" / "puppetroid-invented" / "plugin.yaml",
@@ -95,6 +104,7 @@ def plugin_dir(channel, where):
 
 class Served:
     app = INVENTED
+    max_sent = MAX_SENT
 
     def now_ms(self):
         return clock_ms()
@@ -118,6 +128,7 @@ class Served:
             Board(Status(Down(NOW_MS))),
             self.files,
             self.bodies,
+            max_sent=self.max_sent,
         )
         self.server = Server(("127.0.0.1", 0), api)
         cleanup(self.server.server_close)
@@ -193,15 +204,52 @@ class Served:
                 " SELECT DISTINCT chat_id, 'invented', 'invented-key', 1 FROM outbox"
             )
 
+        self._send(lambda store: Sender(store, Channel()), len(results))
+        return left
+
+    def leave_files(self, *results):
+        left = []
+
+        class Channel:
+            async def send_file(_, store, chat_id, name, body, ref, claim):
+                left.append((name, body.read()))
+                result = results[len(left) - 1]
+                if not isinstance(result, Ends):
+                    assert claim()
+                return result
+
+        with self.store.transaction() as db:
+            db.execute(
+                "INSERT OR IGNORE INTO notification_shortcuts"
+                " SELECT DISTINCT chat_id, 'invented' FROM outbox"
+            )
+        self._send(
+            lambda store: FileSender(
+                store, Channel(), self.bodies, lambda item: None, 0, Turn()
+            ),
+            len(results),
+        )
+        return left
+
+    def _send(self, sender_of, count):
         async def send():
             with contextlib.closing(Store(self.database, self.app.schema)) as store:
-                sender = Sender(store, Channel())
-                for _ in results:
+                sender = sender_of(store)
+                for _ in range(count):
                     await sender.send_next(clock_ms)
 
         with ThreadPoolExecutor(1) as phone:
             phone.submit(asyncio.run, send()).result()
-        return left
+
+    def queued_files(self):
+        found = []
+        for chat_id, name, body in self.store.db.execute(
+            "SELECT chat_id, file_name, file_body FROM outbox"
+            " WHERE file_name IS NOT NULL ORDER BY id"
+        ):
+            with self.bodies.open(body) as file:
+                found.append((chat_id, name, file.read()))
+        return found
 
     def lose(self, chat_id, folder):
         key = f"{clock_ms():013}-{0:032x}"

@@ -1,12 +1,16 @@
 import importlib.util
+import re
 import tempfile
 import unittest
 from dataclasses import dataclass
 from pathlib import Path
 
+from client import Client, Ended, Replies, SentFile
 from hermeshome import handled, profile, run_gateway, sessions, settings
 from stubmodel import Call, StubModel
 from support import ALLOWED, TOKEN, Served
+
+from puppetroid.adapter.chat.outbox import clock_ms
 
 if importlib.util.find_spec("hermes_cli") is None:
     raise unittest.SkipTest("Hermes is not installed")
@@ -91,6 +95,14 @@ def gateway_run():
     generation = served.store.generation()
     data = other / "plugin-data" / "puppetroid-invented"
     Routed.lost_at = served.lose(ROUTED, data / "replies")
+    unsent = SentFile(
+        f"{clock_ms():013}-{1:032x}",
+        ROUTED,
+        generation,
+        "plot.png",
+        Ended("failed", "no_files"),
+    )
+    Replies(data / "replies", Client(served.url, TOKEN)).note(unsent)
     seq = data / "seq"
     run_gateway(
         home,
@@ -155,3 +167,11 @@ class Routed(unittest.TestCase):
         asked = " ".join(call.text for call in self.seen.calls)
         self.assertEqual(asked.count(notice), 1)
         self.assertIn(notice, " ".join(self.asked("model-of-default")))
+
+    def test_model_of_the_route_reads_once_of_a_file_that_was_not_sent(self):
+        asked = " ".join(call.text for call in self.seen.calls)
+        notice = (
+            r'The file "plot\.png" of your [0-9:]{5} reply did not arrive \(no_files\)'
+        )
+        self.assertEqual(len(re.findall(notice, asked)), 1)
+        self.assertRegex(" ".join(self.asked("model-of-default")), notice)
