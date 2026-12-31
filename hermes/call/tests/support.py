@@ -9,7 +9,7 @@ from fakevoice import Voice
 
 SETTINGS = {
     "socket": "/invented/voice",
-    "model": {
+    "speech": {
         "kind": "cascade",
         "language": "en",
         "stt": {"vendor": "ears", "name": "ears-1"},

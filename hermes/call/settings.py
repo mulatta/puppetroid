@@ -23,14 +23,14 @@ class Unset(Exception):
 @dataclass(frozen=True, slots=True)
 class Settings:
     socket: str
-    model: Mapping[str, Any]
+    speech: Mapping[str, Any]
     keys: Mapping[str, str]
     toolsets: tuple[str, ...]
     texts: Mapping[str, str]
 
     def brief(self) -> dict[str, Any]:
         return {
-            "model": self.model,
+            "model": self.speech,
             "announcement": None,
             "first": None,
             "goodbye": self.texts["goodbye"],
@@ -40,18 +40,18 @@ class Settings:
 
 
 def read(setting: Callable[[str], Any]) -> Settings:
-    socket, model, keys = setting("socket"), setting("model"), setting("keys")
+    socket, speech, keys = setting("socket"), setting("speech"), setting("keys")
     toolsets, texts = setting("toolsets") or [], setting("texts")
     texts = texts if isinstance(texts, Mapping) else {}
     fits = {
         "socket": _is_text(socket),
-        "model": isinstance(model, Mapping) and bool(model),
+        "speech": isinstance(speech, Mapping) and bool(speech),
         "keys": isinstance(keys, Mapping) and all(map(_is_text, keys.values())),
         "toolsets": isinstance(toolsets, list) and all(map(_is_text, toolsets)),
     } | {f"texts.{name}": _takes(texts.get(name), TEXTS[name]) for name in TEXTS}
     if wrong := [name for name, right in fits.items() if not right]:
         raise Unset(", ".join(wrong))
-    return Settings(socket, model, keys, tuple(toolsets), texts)
+    return Settings(socket, speech, keys, tuple(toolsets), texts)
 
 
 def _is_text(value: object) -> bool:

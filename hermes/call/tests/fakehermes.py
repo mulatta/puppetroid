@@ -8,6 +8,7 @@ from aiohttp import web
 ENVIRONMENT = {}
 SESSION = {"HERMES_SESSION_KEY": "chat-1"}
 ATTACH = {}
+RESERVED = {"model", "plugins", "security", "settings"}
 
 
 def _provides(module, **names):
@@ -36,6 +37,8 @@ class Context:
         self._loop = asyncio.get_running_loop()
 
     def get_config(self, key, default=None):
+        if key in RESERVED:
+            raise ValueError(key)
         return self.settings.get(key, default)
 
     def register_tool(self, name, toolset, schema, handler, default_platforms=()):

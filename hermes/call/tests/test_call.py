@@ -23,7 +23,7 @@ class Talk(CallCase):
         self.assertEqual(self.voice.keys, {"ears": "ears-key", "mouth": "mouth-key"})
         self.assertEqual(self.voice.dialed["number"], NUMBER)
         brief = self.voice.dialed["brief"]
-        self.assertEqual(brief["model"], SETTINGS["model"])
+        self.assertEqual(brief["model"], SETTINGS["speech"])
         self.assertEqual(brief["goodbye"], "Goodbye.")
         self.assertIsNone(brief["first"])
 

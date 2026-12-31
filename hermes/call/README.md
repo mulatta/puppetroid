@@ -47,8 +47,8 @@ cannot be used, the plugin registers no tool and names the setting in the log.
 | Setting | Required | Value |
 | --- | --- | --- |
 | `socket` | yes | The path of the voice program's socket |
-| `model` | yes | Who hears and who speaks, as [the shape `cascade`](../../docs/reference/voice-api.md#shape-cascade) of the API |
-| `keys` | yes | For each vendor in `model`, the name of the variable in the profile's `.env` that holds its key |
+| `speech` | yes | Who hears and who speaks, as [the shape `cascade`](../../docs/reference/voice-api.md#shape-cascade) of the API |
+| `keys` | yes | For each vendor in `speech`, the name of the variable in the profile's `.env` that holds its key |
 | `toolsets` | no | The toolsets of Hermes that the session of a call has beside `call_end`. The default is none. The voice program hangs up when a tool takes longer than 15 seconds |
 | `texts.confirm` | yes | What the person reads before the call. Takes `{number}` and `{purpose}` |
 | `texts.call_place` | yes | What the model reads about the tool `call_place` |
@@ -75,7 +75,7 @@ plugins:
       allow_gateway_injection: true
       settings:
         socket: /run/puppetroid-voice/agent.sock
-        model:
+        speech:
           kind: cascade
           language: en
           stt:
