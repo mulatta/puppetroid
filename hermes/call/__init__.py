@@ -31,7 +31,7 @@ class Desk:
         if tool_name != "call_place":
             return None
         asked = args or {}
-        message = self._settings.texts["confirm"].format(
+        message = self._settings.confirm.format(
             number=asked.get("number"), purpose=asked.get("purpose")
         )
         rule = f"call_place:{uuid.uuid4()}"

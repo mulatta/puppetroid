@@ -2,18 +2,11 @@ from collections.abc import Callable, Mapping
 from dataclasses import dataclass
 from typing import Any
 
+from .texts import TEXTS
+
 SECONDS = 300
 QUIET_S = 30
-TEXTS = {
-    "confirm": ("number", "purpose"),
-    "call_place": (),
-    "purpose": (),
-    "call_end": (),
-    "brief": ("number", "purpose"),
-    "heard": ("heard",),
-    "goodbye": (),
-    "result": ("number", "purpose", "why", "detail", "record"),
-}
+CONFIRM = ("number", "purpose")
 
 
 class Unset(Exception):
@@ -26,6 +19,8 @@ class Settings:
     speech: Mapping[str, Any]
     keys: Mapping[str, str]
     toolsets: tuple[str, ...]
+    confirm: str
+    goodbye: str
     texts: Mapping[str, str]
 
     def brief(self) -> dict[str, Any]:
@@ -33,7 +28,7 @@ class Settings:
             "model": self.speech,
             "announcement": None,
             "first": None,
-            "goodbye": self.texts["goodbye"],
+            "goodbye": self.goodbye,
             "end": {"seconds": SECONDS},
             "patience": {"quiet_s": QUIET_S},
         }
@@ -41,17 +36,26 @@ class Settings:
 
 def read(setting: Callable[[str], Any]) -> Settings:
     socket, speech, keys = setting("socket"), setting("speech"), setting("keys")
-    toolsets, texts = setting("toolsets") or [], setting("texts")
-    texts = texts if isinstance(texts, Mapping) else {}
+    toolsets, texts = setting("toolsets") or [], setting("texts") or {}
+    confirm, goodbye = setting("confirm"), setting("goodbye")
     fits = {
         "socket": _is_text(socket),
         "speech": isinstance(speech, Mapping) and bool(speech),
         "keys": isinstance(keys, Mapping) and all(map(_is_text, keys.values())),
         "toolsets": isinstance(toolsets, list) and all(map(_is_text, toolsets)),
-    } | {f"texts.{name}": _takes(texts.get(name), TEXTS[name]) for name in TEXTS}
+        "confirm": _takes(confirm, CONFIRM),
+        "goodbye": _is_text(goodbye),
+        "texts": isinstance(texts, Mapping),
+    }
+    if fits["texts"]:
+        fits |= {
+            f"texts.{name}": name in TEXTS and _takes(text, TEXTS[name].names)
+            for name, text in texts.items()
+        }
     if wrong := [name for name, right in fits.items() if not right]:
         raise Unset(", ".join(wrong))
-    return Settings(socket, speech, keys, tuple(toolsets), texts)
+    texts = {name: text.default for name, text in TEXTS.items()} | dict(texts)
+    return Settings(socket, speech, keys, tuple(toolsets), confirm, goodbye, texts)
 
 
 def _is_text(value: object) -> bool:

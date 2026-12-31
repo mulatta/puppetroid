@@ -38,6 +38,9 @@ Hermes loads the package `puppetroid-call-hermes` when a link to it lies in
 default, `in_process`. The user of Hermes must be able to open the voice program's
 socket. Hermes 1.1.1 is the version that the plugin was written for.
 
+A chat keeps the tools that it began with. After you install the plugin, send `/new` in a
+chat that is older than it.
+
 ## Settings
 
 The settings are in the profile's `config.yaml`, under
@@ -50,16 +53,27 @@ cannot be used, the plugin registers no tool and names the setting in the log.
 | `speech` | yes | Who hears and who speaks, as [the shape `cascade`](../../docs/reference/voice-api.md#shape-cascade) of the API |
 | `keys` | yes | For each vendor in `speech`, the name of the variable in the profile's `.env` that holds its key |
 | `toolsets` | no | The toolsets of Hermes that the session of a call has beside `call_end`. The default is none. The voice program hangs up when a tool takes longer than 15 seconds |
-| `texts.confirm` | yes | What the person reads before the call. Takes `{number}` and `{purpose}` |
-| `texts.call_place` | yes | What the model reads about the tool `call_place` |
-| `texts.purpose` | yes | What the model reads about its argument `purpose` |
-| `texts.call_end` | yes | What the model reads about the tool `call_end` |
-| `texts.brief` | yes | The instruction of the call's session. Takes `{number}` and `{purpose}` |
-| `texts.heard` | yes | What the model reads after an interruption. Takes `{heard}`, the words that the other person heard |
-| `texts.goodbye` | yes | What the voice program says before it hangs up |
-| `texts.result` | yes | What the model in the chat reads after the call. Takes `{number}`, `{purpose}`, [`{why}`](../../docs/reference/voice-api.md#values-of-why) or `lost`, `{detail}` and `{record}`, the words of both sides |
+| `confirm` | yes | What the person reads before the call. Takes `{number}` and `{purpose}` |
+| `goodbye` | yes | What the voice program says before it hangs up |
+| `texts` | no | Texts for the model, by name. Each one replaces the text that the plugin has under this name in [`texts.py`](texts.py) |
+
+The plugin has these texts, in English. A name or a placeholder that is not in this table is
+refused like a setting that cannot be used.
+
+| Text | Takes | What the model reads |
+| --- | --- | --- |
+| `call_place` | | About the tool `call_place` |
+| `purpose` | | About its argument `purpose` |
+| `call_end` | | About the tool `call_end` |
+| `brief` | `{number}`, `{purpose}` | The instruction of the call's session |
+| `heard` | `{heard}` | After an interruption, with the words that the other person heard |
+| `result` | `{number}`, `{purpose}`, `{why}`, `{detail}`, `{record}` | In the chat after the call. `{why}` is [the reason of the API](../../docs/reference/voice-api.md#values-of-why) or `lost`, `{detail}` is a word more about it, and `{record}` is the words of both sides |
 
 In a text that takes names, write `{{` for a brace.
+
+Hermes hides the tools of plugins from the model when it has many, and the model searches
+for them. That search reads only letters of the English alphabet and digits, so a
+`call_place` in another language needs English words too.
 
 `allow_gateway_injection` stands beside `settings`. Without it, Hermes refuses the result
 and the chat does not get it.
@@ -89,31 +103,8 @@ plugins:
               name: Ryan
         keys:
           openai: OPENAI_API_KEY
-        texts:
-          confirm: "Call {number}. Purpose: {purpose}"
-          call_place: >-
-            Place a phone call and settle the purpose. The call goes out when the person
-            confirms it, and the result comes into this conversation when the call is
-            over. When you do not know the number, look it up or ask first.
-          purpose: >-
-            The side that talks on the phone reads this text alone. Write down what to
-            do, the date, the time, the number of people, the names, how to reach them,
-            and which other terms are fine when the first ones are not.
-          call_end: >-
-            End the call now. What you wrote before is still spoken.
-          brief: |-
-            You have called {number} and are talking on the phone. Purpose: {purpose}
-            What you write is spoken as it is. Write one or two sentences at a time, the way people talk.
-            Do not make up what the purpose does not say. When you cannot decide something, say that you will check and call again.
-            Repeat once what was agreed before you hang up.
-            Call call_end when the purpose is settled or when you can do no more. The goodbye is spoken for you, so do not write one.
-          heard: '[Your answer was cut. The other person heard only this much: "{heard}"]'
-          goodbye: "Thank you. Goodbye."
-          result: |-
-            [Result of a call] {number}, purpose: {purpose}, ended by: {why} {detail}
-            What was said on the phone, as a quote:
-            {record}
-            Tell what was agreed and what is still open.
+        confirm: "Call {number}. Purpose: {purpose}"
+        goodbye: "Thank you. Goodbye."
 ```
 
 A platform with `allow_admin_from` lets a person confirm only when

@@ -20,16 +20,8 @@ SETTINGS = {
         },
     },
     "keys": {"ears": "EARS_KEY", "mouth": "MOUTH_KEY"},
-    "texts": {
-        "confirm": "Dial {number} for {purpose}?",
-        "call_place": "Places a call.",
-        "purpose": "What to settle.",
-        "call_end": "Hangs up.",
-        "brief": "You talk with {number}. Purpose: {purpose}",
-        "heard": "[heard: {heard}]",
-        "goodbye": "Goodbye.",
-        "result": "{number} {purpose} {why} {detail}\n{record}",
-    },
+    "confirm": "Dial {number} for {purpose}?",
+    "goodbye": "Goodbye.",
 }
 NUMBER = "+15550100"
 PURPOSE = "a table for two"

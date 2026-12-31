@@ -33,6 +33,7 @@ class Context:
     def __init__(self, settings):
         self.settings = settings
         self.tools, self.toolsets, self.hooks = {}, {}, {}
+        self.schemas = {}
         self.results = asyncio.Queue()
         self._loop = asyncio.get_running_loop()
 
@@ -42,7 +43,7 @@ class Context:
         return self.settings.get(key, default)
 
     def register_tool(self, name, toolset, schema, handler, default_platforms=()):
-        self.tools[name] = handler
+        self.tools[name], self.schemas[name] = handler, schema
         self.toolsets[name] = toolset, tuple(default_platforms)
 
     def register_hook(self, name, callback):

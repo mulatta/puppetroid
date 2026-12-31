@@ -13,13 +13,9 @@ class Talk(CallCase):
         await self.voice.picks_up()
         [session] = self.gateway.sessions
         self.assertEqual(session["toolsets"], [self.chat.toolsets["call_end"][0]])
-        self.assertEqual(
-            session["client_env"],
-            {
-                "HERMES_EPHEMERAL_SYSTEM_PROMPT": f"You talk with {NUMBER}."
-                f" Purpose: {PURPOSE}"
-            },
-        )
+        prompt = session["client_env"]["HERMES_EPHEMERAL_SYSTEM_PROMPT"]
+        for told in (NUMBER, PURPOSE):
+            self.assertIn(told, prompt)
         self.assertEqual(self.voice.keys, {"ears": "ears-key", "mouth": "mouth-key"})
         self.assertEqual(self.voice.dialed["number"], NUMBER)
         brief = self.voice.dialed["brief"]
@@ -41,11 +37,13 @@ class Talk(CallCase):
 
         chat, result = await self.result()
         self.assertEqual(chat, "chat-1")
-        self.assertEqual(
-            result,
-            f"{NUMBER} {PURPOSE} agent \n"
-            "person: Hello?\nagent: Two at seven 🙂, please.",
-        )
+        for told in (
+            NUMBER,
+            PURPOSE,
+            ": agent \n",
+            "\nperson: Hello?\nagent: Two at seven 🙂, please.\n",
+        ):
+            self.assertIn(told, result)
 
     async def test_an_interruption_stops_the_turn_and_the_model_learns_what_was_heard(
         self,
@@ -56,7 +54,7 @@ class Talk(CallCase):
         await self.voice.hears("Two at", whole=False)
         await soon(turn.interrupted.wait())
         following = await self.asks("Who is this?")
-        self.assertEqual(following.text, "[heard: Two at]\nWho is this?")
+        self.assertRegex(following.text, r'"Two at".*\nWho is this\?$')
 
     async def test_words_that_the_model_never_answered_come_again(self):
         turn = await self.asks("Hello?", starts=False)
@@ -90,7 +88,7 @@ class Talk(CallCase):
         self.assertEqual(await soon(self.voice.answered()), "Two at seven. ")
         await self.voice.hears()
         following = await self.asks("Fine.")
-        self.assertEqual(following.text, "[heard: Two at seven. ]\nFine.")
+        self.assertRegex(following.text, r'"Two at seven\. ".*\nFine\.$')
 
     async def test_the_person_hangs_up_during_an_answer(self):
         turn = await self.asks("Hello?")
@@ -98,23 +96,23 @@ class Talk(CallCase):
         await self.voice.ended("hung_up")
         await soon(turn.interrupted.wait())
         _, result = await self.result()
-        self.assertIn(f"{PURPOSE} hung_up", result)
+        self.assertIn(": hung_up ", result)
 
     async def test_the_call_was_not_placed(self):
         await self.voice.ended("not_placed", "not_allowed")
         _, result = await self.result()
-        self.assertIn(f"{PURPOSE} not_placed not_allowed", result)
+        self.assertIn(": not_placed not_allowed", result)
 
     async def test_the_voice_program_goes_away(self):
         await self.voice.breaks()
         _, result = await self.result()
-        self.assertIn(f"{PURPOSE} lost ", result)
+        self.assertIn(": lost ", result)
 
     async def test_the_gateway_closes_the_connection(self):
         await self.gateway.socket.close()
         await soon(self.voice.hung_up.wait())
         _, result = await self.result()
-        self.assertIn(f"{PURPOSE} lost ", result)
+        self.assertIn(": lost ", result)
 
 
 class NoCall(CallCase):

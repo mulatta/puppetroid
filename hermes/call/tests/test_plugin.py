@@ -1,5 +1,4 @@
 import ast
-import copy
 import sys
 import unittest
 from pathlib import Path
@@ -45,14 +44,23 @@ class Plugin(unittest.IsolatedAsyncioTestCase):
         self.assertIsNone(confirm(tool_name="call_end", args={}))
 
     async def test_a_setting_that_is_missing_or_wrong_is_named(self):
-        settings = copy.deepcopy(SETTINGS)
-        del settings["texts"]["goodbye"]
-        settings["texts"]["heard"] = "{herd}"
+        texts = {"heard": "{herd}", "herd": "Heard."}
+        settings = SETTINGS | {"goodbye": " ", "texts": texts}
+        del settings["confirm"]
         with self.assertLogs("call", "ERROR") as logs:
             chat = self.registered(settings)
         self.assertEqual(chat.tools, {})
         [line] = logs.output
-        self.assertTrue(line.endswith(": texts.heard, texts.goodbye"), line)
+        self.assertTrue(
+            line.endswith(": confirm, goodbye, texts.heard, texts.herd"), line
+        )
+
+    async def test_a_text_of_the_settings_replaces_the_one_of_the_plugin(self):
+        chat = self.registered(SETTINGS)
+        other = self.registered(SETTINGS | {"texts": {"call_end": "Hangs up."}})
+        self.assertEqual(other.schemas["call_end"]["description"], "Hangs up.")
+        self.assertEqual(other.schemas["call_place"], chat.schemas["call_place"])
+        self.assertNotEqual(other.schemas["call_end"], chat.schemas["call_end"])
 
     async def test_the_example_of_the_readme_is_complete(self):
         readme = (CODE / "README.md").read_text()
