@@ -16,9 +16,10 @@ from collections.abc import (
     Mapping,
     Sequence,
 )
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from enum import Enum
 from pathlib import Path
+from typing import Any
 
 import httpx
 
@@ -28,6 +29,7 @@ MAX_AGE_MS = 10 * 60 * 1000
 ATTEMPTS = 2
 IDLE_S = 45.0
 REQUEST_BYTES = 65536
+PAGE = 500
 FAILED = 64
 WAITING = frozenset({"queued", "sending"})
 LOOKUP_S = 3.0
@@ -79,10 +81,9 @@ class Inbound:
     time_ms: int
     files: tuple[File | NoFile, ...]
 
-
-@dataclass(frozen=True, slots=True)
-class Passed:
-    seq: int
+    @property
+    def is_from_owner(self) -> bool:
+        return (self.sender, self.sender_key) == (OWNER, None)
 
 
 @dataclass(frozen=True, slots=True)
@@ -95,12 +96,19 @@ class Item:
 
 
 @dataclass(frozen=True, slots=True)
+class Passed:
+    seq: int
+    item: Item | None = None
+
+
+@dataclass(frozen=True, slots=True)
 class Reply:
     key: str
     chat_id: str
     items: tuple[int, ...]
     ends: tuple[str, ...]
     whole: bool = True
+    texts: tuple[str, ...] = field(default=(), compare=False)
 
 
 @dataclass(frozen=True, slots=True)
@@ -134,6 +142,10 @@ class Renewed(Exception):
     def __init__(self, generation: str) -> None:
         super().__init__("the adapter's store is another one")
         self.generation = generation
+
+
+class Reached(Exception):
+    pass
 
 
 class Cursor:
@@ -173,9 +185,9 @@ def _is_recent(key: str) -> bool:
     return time.time_ns() // 1_000_000 - made_ms(key) <= KEPT_MS
 
 
-def _write(path: Path, text: str) -> None:
+def _write(path: Path, text: str, mode: int = 0o666) -> None:
     partial = path.with_name(path.name + ".partial")
-    with partial.open("w") as file:
+    with open(partial, "w", opener=lambda to, how: os.open(to, how, mode)) as file:
         file.write(text)
         file.flush()
         os.fsync(file.fileno())
@@ -200,12 +212,15 @@ class Client:
         self,
         position: Position,
         handle: Callable[[Inbound | Passed], Awaitable[None]],
+        chat_id: str | None = None,
     ) -> None:
-        after = {"after": position.seq}
+        asked = {"after": str(position.seq)}
+        if chat_id is not None:
+            asked["chat"] = chat_id
         try:
             async with (
                 self._http(IDLE_S) as http,
-                http.stream("GET", "/v1/events", params=after) as response,
+                http.stream("GET", "/v1/events", params=asked) as response,
             ):
                 if response.status_code != 200:
                     await response.aread()
@@ -213,7 +228,8 @@ class Client:
                 generation = response.headers.get("Store-Generation", "")
                 if generation != position.generation:
                     raise Renewed(generation)
-                log.info("reading the adapter's events")
+                if chat_id is None:
+                    log.info("reading the adapter's events")
                 fields: dict[str, str] = {}
                 async for line in lines_of(response.aiter_bytes()):
                     if line:
@@ -223,10 +239,43 @@ class Client:
                     if fields.get("event", "message") == "message" and "data" in fields:
                         await handle(_inbound(json.loads(fields["data"])))
                     elif fields.get("id", "").isdigit():
-                        await handle(Passed(int(fields["id"])))
+                        is_item = fields.get("event") == "item" and "data" in fields
+                        item = _item(json.loads(fields["data"])) if is_item else None
+                        await handle(Passed(int(fields["id"]), item))
                     fields = {}
         except httpx.HTTPError as e:
             raise Unreachable(type(e).__name__) from e
+
+    async def between(
+        self, chat_id: str, after: Position, until: int
+    ) -> list[Inbound | Passed]:
+        found: list[Inbound | Passed] = []
+
+        async def handle(event: Inbound | Passed) -> None:
+            if event.seq >= until:
+                raise Reached
+            found.append(event)
+
+        try:
+            await self.stream(after, handle, chat_id)
+        except Reached:
+            return found
+        raise Unreachable("the adapter closed the stream")
+
+    async def newest(
+        self, chat_id: str, count: int, counts: Callable[[Inbound], bool]
+    ) -> list[Inbound]:
+        found: list[Inbound] = []
+        asked = {"chat": chat_id, "limit": str(min(count, PAGE))}
+        while True:
+            response = await self._request("GET", "/v1/messages", params=asked)
+            if response.status_code != 200:
+                raise _refusal(response)
+            page = response.json()
+            found += filter(counts, map(_inbound, page["messages"]))
+            if len(found) >= count or page["next"] is None:
+                return found[:count]
+            asked["cursor"] = page["next"]
 
     async def store(self) -> str:
         response = await self._request("GET", "/v1/health")
@@ -282,10 +331,13 @@ class Client:
         path: str,
         json: Mapping[str, object] | None = None,
         headers: dict[str, str] | None = None,
+        params: dict[str, str] | None = None,
     ) -> httpx.Response:
         try:
             async with self._http() as http:
-                return await http.request(method, path, json=json, headers=headers)
+                return await http.request(
+                    method, path, json=json, headers=headers, params=params
+                )
         except httpx.HTTPError as e:
             raise Unreachable(type(e).__name__) from e
 
@@ -357,6 +409,27 @@ class Replies:
             ):
                 replies.append(reply)
         return sorted(replies, key=lambda reply: (made_ms(reply.key), reply.items))
+
+
+class Shelf:
+    def __init__(self, path: Path, holds: int) -> None:
+        self.path = path
+        self.holds = holds
+        self._changing = threading.Lock()
+
+    def read(self) -> dict[str, Any]:
+        try:
+            kept = json.loads(self.path.read_text())
+        except (FileNotFoundError, ValueError):
+            return {}
+        return kept if isinstance(kept, dict) else {}
+
+    def put(self, key: str, value: object) -> None:
+        with self._changing:
+            kept = self.read()
+            kept.pop(key, None)
+            newest = [*kept.items(), (key, value)][-self.holds :]
+            _write(self.path, json.dumps(dict(newest)), 0o600)
 
 
 def fate_of(reply: Reply, look_up: Callable[[int], Item | None]) -> Lost | Fate:
@@ -457,6 +530,7 @@ class Outbound:
             tuple(item.id for item in items),
             tuple(map(self._end, sent)),
             len(sent) == len(texts),
+            tuple(sent),
         )
 
     def _request(self, chat_id: str, text: str, store: str) -> tuple[str, str, str]:
@@ -482,7 +556,7 @@ async def follow(
         nonlocal position
         if (
             isinstance(event, Inbound)
-            and (event.sender, event.sender_key) != (OWNER, None)
+            and not event.is_from_owner
             and now_ms() - event.time_ms <= MAX_AGE_MS
         ):
             await accept(event, position.generation)

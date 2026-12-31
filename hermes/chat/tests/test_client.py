@@ -1,8 +1,10 @@
 import asyncio
 import json
 import socket
+import tempfile
 import threading
 import unittest
+from pathlib import Path
 
 from client import (
     Client,
@@ -15,6 +17,7 @@ from client import (
     Refused,
     Replies,
     Reply,
+    Shelf,
     Unreachable,
     follow,
     lines_of,
@@ -723,6 +726,28 @@ class OtherStore(ClientCase):
                 await self.refused(MARKER + "invented answer"), (412, "store_replaced")
             )
         self.assertEqual(self.outbox(), [])
+
+
+class Shelved(unittest.TestCase):
+    def test_newest_values_outlive_the_plugin_that_put_them(self):
+        folder = Path(self.enterContext(tempfile.TemporaryDirectory()))
+        self.assertEqual(Shelf(folder / "invented", 2).read(), {})
+        for key in ("first", "second", "first", "third"):
+            Shelf(folder / "invented", 2).put(key, {"said": key})
+        self.assertEqual((folder / "invented").stat().st_mode & 0o777, 0o600)
+        self.assertEqual(
+            Shelf(folder / "invented", 2).read(),
+            {"first": {"said": "first"}, "third": {"said": "third"}},
+        )
+
+    def test_damaged_file_counts_as_empty_until_the_next_value(self):
+        path = Path(self.enterContext(tempfile.TemporaryDirectory())) / "invented"
+        for damaged in ("", "{", "[]", "null", '"a"'):
+            with self.subTest(damaged=damaged):
+                path.write_text(damaged)
+                self.assertEqual(Shelf(path, 2).read(), {})
+                Shelf(path, 2).put("first", 1)
+                self.assertEqual(Shelf(path, 2).read(), {"first": 1})
 
 
 class Ends(ClientCase):

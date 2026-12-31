@@ -11,6 +11,7 @@ class Call:
     model: str
     tools: int
     text: str
+    messages: list
 
 
 class StubModel(ThreadingHTTPServer):
@@ -43,7 +44,12 @@ class Handler(BaseHTTPRequestHandler):
             if message["role"] == "user"
         ]
         self.server.calls.append(
-            Call(model, len(request.get("tools") or []), asked[-1])
+            Call(
+                model,
+                len(request.get("tools") or []),
+                asked[-1],
+                request["messages"],
+            )
         )
         said = self.server.answer(model, asked[-1])
         if said is None:

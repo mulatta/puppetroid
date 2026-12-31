@@ -56,6 +56,7 @@ class Gateway:
             "HOME": str(home),
             "HERMES_HOME": str(default),
             "HERMES_GATEWAY_NO_SUPERVISE": "1",
+            "HERMES_GATEWAY_MAX_STARTS": "0",
             "HERMES_S6_SUPERVISED_CHILD": "1",
             "NO_PROXY": "127.0.0.1",
             "ALL_PROXY": "http://127.0.0.1:9",

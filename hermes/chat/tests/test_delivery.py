@@ -49,6 +49,8 @@ class Delivery(Served, unittest.TestCase):
             "url": self.url,
             "max_message_length": 100,
             "require_mention": False,
+            "group_shared_session": False,
+            "history_backfill": False,
             "allow_admin_from": ["nobody"],
             "group_allow_admin_from": ["nobody"],
             "unauthorized_dm_behavior": "ignore",
