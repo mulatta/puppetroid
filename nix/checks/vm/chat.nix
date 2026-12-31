@@ -43,6 +43,7 @@ let
     second = "invented-second-token";
     third = "invented-third-token";
   };
+  agentToken = "invented-agent-token";
 in
 testers.runNixOSTest {
   name = "puppetroid-chat";
@@ -84,8 +85,17 @@ testers.runNixOSTest {
             }) tokens;
           };
         };
+        adapters.agent = {
+          device = "phone1";
+          screenMcp = {
+            enable = true;
+            apps = [ testPackage ];
+            clients.first.tokenHash = "sha256:${builtins.hashString "sha256" agentToken}";
+          };
+        };
       };
 
+      systemd.services.puppetroid-agent.wantedBy = lib.mkForce [ ];
       systemd.services.puppetroid-invented.wantedBy = lib.mkForce [ ];
     };
 
@@ -240,8 +250,61 @@ testers.runNixOSTest {
             said = [line for line in said_by_the_app(behaviour) if line.startswith("share: ")]
             assert said == [f"share: 1 to {behaviour}", f"share: left {behaviour}"], said
 
+    with subtest("a file that finds an agent on the screen between two of its calls fails at once, and the agent goes on"):
+        def on_the_screen(count):
+            machine.wait_until_succeeds(f"[ $(wc -l < /run/on-the-screen.jsonl) -ge {count} ]", timeout=120)
+            return [json.loads(line) for line in machine.succeed("cat /run/on-the-screen.jsonl").splitlines()]
+
+        def item(queued):
+            status, found = call(first, f"outbox/{queued['id']}")
+            assert status == 200, (status, found)
+            return found["state"], found["reason"]
+
+        converse(10, "friend-8")
+        machine.succeed("systemctl start puppetroid-agent.service")
+        machine.wait_for_open_port(7442)
+        steps = [
+            ["nodes", {}],
+            ["app_start", {"package_name": "${testPackage}"}],
+            ["sleep", 20],
+            ["click", {"resourceId": "${testPackage}:id/send"}],
+            ["done", {}],
+        ]
+        machine.succeed(
+            "systemd-run --unit=on-the-screen -p StandardOutput=file:/run/on-the-screen.jsonl"
+            f" mcp-client http://127.0.0.1:7442/mcp ${agentToken} {shlex.quote(json.dumps(steps))}"
+        )
+        assert not on_the_screen(3)[2]["isError"], on_the_screen(3)
+        status, file = post_file("a.png", "while-in-use")
+        assert (status, file["state"]) == (202, "queued"), (status, file)
+        body = json.dumps({"chat_id": "2003", "text": "invented behind a file", "client_key": "behind-a-file"})
+        status, behind = call(first, "outbox", f"-d '{body}'")
+        assert (status, behind["state"]) == (202, "queued"), (status, behind)
+        becomes(file, "failed")
+        becomes(behind, "executed")
+        assert item(file) == ("failed", "screen_in_use"), item(file)
+        thinking = on_the_screen(3)
+        assert len(thinking) == 3, thinking
+        nothing_stays_behind()
+
+        *_, tapped, done = on_the_screen(5)
+        assert (tapped["isError"], tapped["text"].split(". ", 1)[0]) == (False, "done"), tapped
+        assert not done["isError"], done
+        assert said_by_the_app("friend-8") == [], said_by_the_app("friend-8")
+        assert post_file("a.png", "while-in-use") == (202, file | {"state": "failed", "reason": "screen_in_use"})
+        status, again = post_file("a.png", "after-the-agent")
+        assert (status, again["state"]) == (202, "queued"), (status, again)
+        becomes(again, "executed")
+        leaves("friend-8")
+        assert said_by_the_app("friend-8") == [
+            "share: 1 to friend-8",
+            f"shared: friend-8 a.png 1048576 image/png {sha256}",
+            "share: left friend-8",
+        ], said_by_the_app("friend-8")
+        nothing_stays_behind()
+
     with subtest("a file whose service was killed after the share is unknown and never goes again"):
-        converse(10, "opens-after-20")
+        converse(11, "opens-after-20")
         status, queued = post_file("b.png")
         assert (status, queued["state"]) == (202, "queued"), (status, queued)
         machine.wait_until_succeeds(f"{adb} logcat -d -s PuppetroidTestApp:I | grep -q 'share: 1 to opens-after-20'", timeout=60)

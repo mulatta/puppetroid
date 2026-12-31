@@ -97,7 +97,7 @@ testers.runNixOSTest {
     shown = {"resourceId": f"{ids}/shown"}
 
     answered = []
-    ops = {"nodes": "screen.read", "app_start": "app.start", "wait": "screen.wait", "wait_idle": "screen.wait", "set_text": "input.text", "click": "input.tap", "scroll": "screen.scroll", "swipe": "input.swipe", "info": "screen.info"}
+    ops = {"nodes": "screen.read", "app_start": "app.start", "wait": "screen.wait", "wait_idle": "screen.wait", "set_text": "input.text", "click": "input.tap", "scroll": "screen.scroll", "swipe": "input.swipe", "info": "screen.info", "done": "screen.done"}
 
     def said(answer):
         return answer["text"].split(". ", 1)[0]
@@ -147,7 +147,7 @@ testers.runNixOSTest {
     with subtest("an MCP client lists the tools and reaches no shell"):
         connected, listed, shell = agent(["list", {}], ["device.shell", {"argv": ["id"]}])
         assert connected["version"] == "2026-07-28", connected
-        assert set(listed["tools"]) == {"nodes", "click", "long_click", "set_text", "wait", "wait_idle", "press", "app_start", "scroll", "swipe", "info"}, listed
+        assert set(listed["tools"]) == {"nodes", "click", "long_click", "set_text", "wait", "wait_idle", "press", "app_start", "scroll", "swipe", "info", "done"}, listed
         handshake, listed_again = agent(["list", {}], mode="legacy")
         assert handshake["version"] == "2025-11-25", handshake
         assert listed_again["tools"] == listed["tools"], listed_again
@@ -222,10 +222,13 @@ testers.runNixOSTest {
         assert tap["result"] == "done" and "within" in tap["args"]["selector"], tap
         assert "index" not in json.dumps(tap["args"]["selector"]), tap
 
-    with subtest("while the agent thinks, another adapter's lease opens and closes without waiting, and the agent reads again"):
+    with subtest("while the agent thinks, another adapter's lease waits until the agent is done, and what it then writes makes the agent read again"):
         start_agent(
             "thinking",
             ["nodes", {}],
+            ["sleep", 20],
+            ["click", send],
+            ["done", {}],
             ["sleep", 25],
             ["click", send],
             ["nodes", {}],
@@ -234,11 +237,11 @@ testers.runNixOSTest {
         )
         _, read = answers("thinking", 2)
         assert not read["isError"], read
-        machine.sleep(5)
-        _, opened, typed, reread, closed = adapter(
+        _, refused, opened, typed, reread, closed = adapter(
             "test-adapter",
             "test",
-            ["lease.open", {"wait": 0}, {"timeout": 60}],
+            ["lease.open", {"wait": 0}],
+            ["lease.open", {}, {"timeout": 60}],
             ["input.text", {"selector": {"res_id": f"{ids}/field"}, "text": cut_in, "then": "read"}, {"outcome": "done"}],
             ["screen.read", {"all": True}],
             ["lease.close", {}, {}],
@@ -247,15 +250,19 @@ testers.runNixOSTest {
         assert screen["rested"] and screen["version"] == reread["result"]["version"], (screen, reread)
         assert screen["nodes"] == reread["result"]["nodes"], (screen, reread)
         assert any(node["text"] == cut_in for node in screen["nodes"]), screen
-        thought = answers("thinking", 6)
+        thought = answers("thinking", 8)
         answered.extend(show(thought))
-        _, _, stale, again, tapped, waited = thought
-        assert read["time"] < opened["time"] < closed["time"] < stale["time"], (read, opened, closed, stale)
+        _, _, kept, done, stale, again, tapped, waited = thought
+        assert not refused["ok"] and "not free within 0 s" in refused["error"], refused
+        assert read["time"] < refused["time"] < kept["time"] < opened["time"] < closed["time"] < stale["time"], (read, refused, kept, opened, closed, stale)
+        assert [(a["isError"], said(a)) for a in (kept, done)] == [(False, "done"), (False, "Others may use the phone now.")], (kept, done)
         assert stale["isError"] and "changed" in stale["text"] and "nodes" in stale["text"], stale
         assert not again["isError"] and f'textbox "{cut_in}" [' in again["text"], again
         assert (tapped["isError"], said(tapped), waited["text"]) == (False, "done", "present"), (tapped, waited)
         taps = [r for r in calls("adapter:agent") if r["op"] == "input.tap"]
-        assert [r["result"] for r in taps[-2:]] == ["failed: stale", "done"], taps
+        assert [r["result"] for r in taps[-3:]] == ["done", "failed: stale", "done"], taps
+        holds = [(r["event"], r.get("why")) for r in records() if r["kind"] == "hold" and r["peer"] == "adapter:agent"]
+        assert ("ended", "done") in holds, holds
 
     with subtest("an agent that gives up on a tap and sends it again taps once"):
         _, _, _, lost, retried, _, tapped = agent(
@@ -451,13 +458,14 @@ testers.runNixOSTest {
         spoken = "목록에 있는 앱"
 
         def limited(*steps):
-            output = machine.succeed(f"mcp-client http://127.0.0.1:7443/mcp ${limitedToken} {shlex.quote(json.dumps(steps))}")
-            return show([json.loads(line) for line in output.splitlines()])[1:]
+            output = machine.succeed(f"mcp-client http://127.0.0.1:7443/mcp ${limitedToken} {shlex.quote(json.dumps([*steps, ['done', {}]]))}")
+            return show([json.loads(line) for line in output.splitlines()])[1:-1]
 
         def in_front():
             _, read = adapter("test-adapter", "test", ["screen.read", {"all": True}])
             return read["result"]["package"], [n["text"] for n in read["result"]["nodes"] if n["text"]]
 
+        agent(["done", {}])
         machine.succeed("systemctl start puppetroid-limited.service")
         machine.wait_for_open_port(7443)
         machine.succeed(f"{adb} shell input keyevent KEYCODE_HOME")
@@ -500,7 +508,7 @@ testers.runNixOSTest {
         )
         assert all(a["isError"] and hidden in a["text"] for a in behind), behind
         assert in_front() == (settings, texts), (texts, in_front())
-        made = calls("adapter:limited")[before:]
+        made = calls("adapter:limited")[before:-1]
         assert [r["result"] for r in made] == ["failed: outside_grant"] * len(behind), made
         assert [r.get("app") for r in made] == [settings] * len(behind), made
         assert settings not in json.dumps(behind, ensure_ascii=False), behind
