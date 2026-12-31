@@ -18,7 +18,10 @@ let
   );
 
   mcpClient = writers.writePython3Bin "mcp-client" {
-    libraries = ps: [ ps.mcp ];
+    libraries = ps: [
+      ps.mcp
+      ps.pillow
+    ];
     doCheck = false;
   } (builtins.readFile ./helpers/mcp-client.py);
 in
@@ -46,6 +49,7 @@ testers.runNixOSTest {
           screenMcp = {
             enable = true;
             apps = "all";
+            capture = [ testPackage ];
             clients.first.tokenHash = "sha256:${builtins.hashString "sha256" token}";
           };
         };
@@ -96,8 +100,9 @@ testers.runNixOSTest {
     send = {"resourceId": f"{ids}/send"}
     shown = {"resourceId": f"{ids}/shown"}
 
+    adb = "ADB_SERVER_SOCKET=localfilesystem:/run/puppetroid/adb/adb.sock adb -s emulator-5554"
     answered = []
-    ops = {"nodes": "screen.read", "app_start": "app.start", "wait": "screen.wait", "wait_idle": "screen.wait", "set_text": "input.text", "click": "input.tap", "scroll": "screen.scroll", "swipe": "input.swipe", "info": "screen.info", "done": "screen.done"}
+    ops = {"nodes": "screen.read", "app_start": "app.start", "wait": "screen.wait", "wait_idle": "screen.wait", "set_text": "input.text", "click": "input.tap", "scroll": "screen.scroll", "swipe": "input.swipe", "info": "screen.info", "done": "screen.done", "capture": "screen.capture", "click_at": "input.tap"}
 
     def said(answer):
         return answer["text"].split(". ", 1)[0]
@@ -147,11 +152,11 @@ testers.runNixOSTest {
     with subtest("an MCP client lists the tools and reaches no shell"):
         connected, listed, shell = agent(["list", {}], ["device.shell", {"argv": ["id"]}])
         assert connected["version"] == "2026-07-28", connected
-        assert set(listed["tools"]) == {"nodes", "click", "long_click", "set_text", "wait", "wait_idle", "press", "app_start", "scroll", "swipe", "info", "done"}, listed
+        assert set(listed["tools"]) == {"nodes", "click", "long_click", "set_text", "wait", "wait_idle", "press", "app_start", "scroll", "swipe", "info", "done", "capture", "click_at"}, listed
         handshake, listed_again = agent(["list", {}], mode="legacy")
         assert handshake["version"] == "2025-11-25", handshake
         assert listed_again["tools"] == listed["tools"], listed_again
-        assert not any({"x", "y"} & set(properties) for properties in listed["tools"].values()), listed
+        assert [name for name, properties in listed["tools"].items() if {"x", "y"} & set(properties)] == ["click_at"], listed
         assert "device.shell" in shell["error"], shell
         _, refused = adapter("puppetroid-agent", "agent", ["device.shell", {"argv": ["id"]}])
         assert refused == {"op": "device.shell", "time": refused["time"], "ok": False, "error": "device.shell is for the CLI only"}, refused
@@ -441,6 +446,34 @@ testers.runNixOSTest {
         taps = [r for r in calls("adapter:agent")[before:] if r["op"] == "input.tap"]
         assert [(t["result"], t["args"]["selector"]["class"]) for t in taps] == [("done", "android.widget.TextView")] * 2, taps
 
+    with subtest("an agent taps a pin that no node names by a picture of a map that moves"):
+        def touches():
+            log = machine.succeed(f"{adb} shell logcat -d -s PuppetroidTestApp")
+            return [line.split("city: a touch on ")[1].strip() for line in log.splitlines() if "city: a touch on " in line]
+
+        def named(answer):
+            return answer["text"].split("Screen ", 1)[1][:5]
+
+        _, _, opened, read, shown = agent(
+            ["nodes", {}],
+            ["app_start", {"package_name": "${testPackage}", "url": "puppetroid-city://map"}],
+            ["nodes", {}],
+            ["capture", {}],
+        )
+        assert not opened["isError"] and "button" not in read["text"] and "image" not in read["text"], (opened, read)
+        picture = shown["picture"]
+        width, height = picture["size"]
+        assert not shown["isError"] and picture["kind"] == "image/jpeg" and f"a picture of {width}x{height} pixels" in shown["text"], shown
+        assert (width, height < 640) == (320, True), shown
+        x, y = picture["red"]
+        _, tapped = agent(["click_at", {"screen": named(shown), "x": x, "y": y}])
+        assert (tapped["isError"], said(tapped)) == (False, "done"), tapped
+        assert touches() == ["the pin"], touches()
+        _, again = agent(["click_at", {"screen": named(shown), "x": x, "y": y}])
+        assert again["isError"] and "Nothing was tapped" in again["text"], again
+        assert touches() == ["the pin"], touches()
+        print(f"a capture took {shown['took']:.2f} s, and the tap with the screen after it {tapped['took']:.2f} s")
+
     with subtest("an agent's step is one click that shows the screen after it"):
         prefix = [["nodes", {}], ["app_start", {"package_name": "${testPackage}"}]]
         steps = [["click", send]]
@@ -452,7 +485,6 @@ testers.runNixOSTest {
         print(f"agent step of click: median {statistics.median(per_step):.2f} s of {len(per_step)}, from {min(per_step):.2f} to {max(per_step):.2f}, each " + ", ".join(f"{t:.2f}" for t in per_step))
 
     with subtest("an agent with a list of apps uses the one on it, and gets nothing of another that comes to the front"):
-        adb = "ADB_SERVER_SOCKET=localfilesystem:/run/puppetroid/adb/adb.sock adb -s emulator-5554"
         settings = "com.android.settings"
         hidden = "an app is in front that you may not use, so nothing of it is shown."
         spoken = "목록에 있는 앱"

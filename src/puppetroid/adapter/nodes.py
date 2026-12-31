@@ -35,6 +35,10 @@ class Failure(StrEnum):
     UNKNOWN_SHORTCUT = "unknown_shortcut"
     REJECTED = "rejected"
     OUTSIDE_GRANT = "outside_grant"
+    STALE = "stale"
+    CAPTURE_NOT_ALLOWED = "capture_not_allowed"
+    CAPTURE_BLOCKED = "capture_blocked"
+    MOVED = "moved"
     ERROR = "error"
 
 

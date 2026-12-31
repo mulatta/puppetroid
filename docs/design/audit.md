@@ -26,7 +26,7 @@ with `event` `audio`, which is null without a call. The other fields depend on
 
 | Kind | When | Fields |
 | --- | --- | --- |
-| `op` | The owner answers a request on its socket, refuses it, or drops it because its connection closed | `peer`, `device`, `op`, `args`, `ref`, `result`, `ms`, `count`, `adb`, `run`, `claim`, `app`, `content` |
+| `op` | The owner answers a request on its socket, refuses it, or drops it because its connection closed | `peer`, `device`, `op`, `args`, `ref`, `result`, `ms`, `count`, `adb`, `run`, `claim`, `app`, `capture`, `content` |
 | `maintenance` | The same, for a [maintenance op](owner.md#maintenance-ops), and for a `lease.open` that brings a `script` | The fields of `op` |
 | `lease` | A lease gets the write turn, and when that lease ends | `peer`, `device`, `event` (`opened` or `ended`), `timeout` when it opened, and `grant`, the name of the macro, when it opened with one, `why` when it ended |
 | `hold` | [The hold of an agent](screen.md#the-hold-of-an-agent) begins, and when it ends | `peer`, `device`, `event` (`began` or `ended`), and `why` when it ended: `idle`, `done`, `timeout`, `lease`, `gone` or `unregistered` |
@@ -104,6 +104,9 @@ The fields of an `op` record:
   An op that ended with `outside_grant` names the app that was in its way,
   which the adapter does not learn. An op that asked the phone nothing, such as
   one that the gate refused, has none, and so has one whose question failed.
+- `capture` is there when `screen.capture` answered a picture: its `id`, which `at` of a
+  later `input.tap` names, the keyed `hash` of its base64, and its size in `bytes`. No
+  file holds the picture itself.
 - `content` is the hash of [the content](#the-content-of-a-screen-op) of the
   same op.
 

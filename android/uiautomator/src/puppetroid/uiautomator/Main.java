@@ -8,8 +8,6 @@ import com.fasterxml.jackson.databind.ObjectMapper;
 import com.genymobile.scrcpy.Workarounds;
 import com.github.uiautomator2.Console;
 import com.github.uiautomator2.stub.AutomatorHttpServer;
-import com.github.uiautomator2.stub.AutomatorService;
-import com.github.uiautomator2.stub.AutomatorServiceImpl;
 import com.googlecode.jsonrpc4j.JsonRpcServer;
 import java.lang.reflect.Field;
 import uiautomator.InstrumentShellWrapper;
@@ -45,7 +43,7 @@ public final class Main {
             }
         };
         server.setServerSocketFactory(() -> socket);
-        server.route("/jsonrpc/0", new JsonRpcServer(new ObjectMapper(), new AutomatorServiceImpl(), AutomatorService.class));
+        server.route("/jsonrpc/0", new JsonRpcServer(new ObjectMapper(), new PhoneServiceImpl(), PhoneService.class));
         server.start();
         System.out.println("listening");
         while (server.isAlive()) {

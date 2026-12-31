@@ -270,14 +270,10 @@ def _claims(value: Any, where: str, requires: Desired) -> frozenset[Claim]:
     return frozenset(claims)
 
 
-def _listed(value: Any, where: str) -> Apps:
+def _listed(value: Any, where: str) -> frozenset[str]:
     if not isinstance(value, list):
         raise ConfigError(f"{where}: expected a list")
-    if not value:
-        raise ConfigError(f"{where}: names no app, so the adapter could open nothing")
-    return Apps(
-        frozenset(_package(app, f"{where}[{i}]") for i, app in enumerate(value))
-    )
+    return frozenset(_package(app, f"{where}[{i}]") for i, app in enumerate(value))
 
 
 def _screen(given: Mapping[str, Any], where: str, requires: Desired) -> Screen:
@@ -290,8 +286,20 @@ def _screen(given: Mapping[str, Any], where: str, requires: Desired) -> Screen:
             f"{where}.grants: requires.screen gives the whole screen, "
             "so the grants would limit nothing"
         )
+    capture = given.get("capture", [])
+    if capture != "all":
+        capture = _listed(capture, f"{where}.capture")
+    if capture and not requires.screen and "apps" not in given:
+        raise ConfigError(
+            f"{where}.capture: the adapter has neither the whole screen nor a list "
+            "of apps, so it could capture nothing"
+        )
     if "apps" in given:
         apps = _listed(given["apps"], f"{where}.apps")
+        if not apps:
+            raise ConfigError(
+                f"{where}.apps: names no app, so the adapter could open nothing"
+            )
         if requires.screen:
             raise ConfigError(
                 f"{where}.apps: requires.screen gives the whole screen, "
@@ -301,9 +309,16 @@ def _screen(given: Mapping[str, Any], where: str, requires: Desired) -> Screen:
             raise ConfigError(
                 f"{where}.apps: an adapter has a list of apps or grants, not both"
             )
-        return apps
+        if capture == "all":
+            capture = apps
+        if beyond := sorted(capture - apps):
+            raise ConfigError(
+                f"{where}.capture: {', '.join(beyond)} is not in apps, so the "
+                "adapter may not use it"
+            )
+        return Apps(apps, capture)
     if requires.screen:
-        return Whole()
+        return Whole(capture)
     return Grants(macros) if macros else None
 
 
@@ -499,7 +514,9 @@ def parse_config(value: Any, environ: Mapping[str, str] = os.environ) -> Config:
     for name, adapter in _object(top.get("adapters", {}), "adapters").items():
         where = f"adapters.{name}"
         fields = _fields(
-            adapter, where, {"device", "user", "requires", "claims", "grants", "apps"}
+            adapter,
+            where,
+            {"device", "user", "requires", "claims", "grants", "apps", "capture"},
         )
         device = _string(fields.get("device"), f"{where}.device")
         if device not in devices:
@@ -562,6 +579,15 @@ def parse_rights(value: Any) -> dict[str, Adapter]:
     return parse_config(stripped).adapters
 
 
+def _capture_json(screen: Screen) -> list[str] | str:
+    match screen:
+        case Whole("all"):
+            return "all"
+        case Whole(capture) | Apps(capture=capture):
+            return sorted(capture)
+    return []
+
+
 def rights_json(adapter: Adapter) -> dict[str, Any]:
     requires, screen = adapter.requires, adapter.screen
     channels = {"calls": requires.calls, "sms": requires.sms}
@@ -575,6 +601,7 @@ def rights_json(adapter: Adapter) -> dict[str, Any]:
         "claims": sorted(adapter.claims),
         "screen": isinstance(screen, Whole),
         "apps": sorted(screen.packages) if isinstance(screen, Apps) else [],
+        "capture": _capture_json(screen),
         "grants": {
             name: {
                 "app": grant.app,

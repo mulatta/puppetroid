@@ -172,6 +172,13 @@ let
       // lib.optionalAttrs (listed a != [ ]) {
         apps = lib.sort lib.lessThan (lib.unique (listed a));
       }
+      // lib.optionalAttrs (a.screenMcp.enable && a.screenMcp.capture != [ ]) {
+        capture =
+          if a.screenMcp.capture == "all" then
+            "all"
+          else
+            lib.sort lib.lessThan (lib.unique a.screenMcp.capture);
+      }
       // lib.optionalAttrs (a.grants != { }) {
         grants = lib.mapAttrs (_: grant: {
           inherit (grant) app;

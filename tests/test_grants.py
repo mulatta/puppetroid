@@ -50,6 +50,7 @@ SHARE = {
     "files": [{"file": "a.png", "name": "a.png", "mime": "image/png"}],
 }
 SCREEN_OPS = {op for op, entry in OWNER["ops"].items() if "screen" in entry["peers"]}
+CLOSED = {"screen.capture"}
 APART = {"lease.open", "lease.close", "screen.done", "files.put", "files.fetched"}
 AFTER = {"then": "read", "rest": 0}
 IN_LIST = {"within": {"res_id": LIST, "index": 1}}
@@ -119,6 +120,7 @@ REFUSED: dict[str, list[dict[str, Any]]] = {
         },
     ],
     "screen.info": [{"display": 1}],
+    "screen.capture": [{}],
     "screen.toast": [{"since": 0}],
     "screen.scroll": [
         {"container": FOREIGN, "target": {"text": "우유"}},
@@ -159,6 +161,7 @@ REFUSED: dict[str, list[dict[str, Any]]] = {
         {"selector": {"res_id": SEND}, "long": True},
         {"selector": {"res_id": SEND}, "long": 1},
         {"selector": {"res_id": SEND}, "seen": 0},
+        {"at": {"capture": "0123456789abcdef", "x": 1, "y": 2}},
     ],
     "input.text": [
         {"selector": {"res_id": SEND}, "text": "달걀"},
@@ -216,16 +219,16 @@ def state(macro: Macro | None = SENDING) -> State:
 
 class Decide(unittest.TestCase):
     def test_every_screen_op_of_the_contract_has_rows_and_so_has_each_argument(self):
-        with_rows = {*APART, *ALLOWED}
-        self.assertEqual(with_rows, SCREEN_OPS)
-        self.assertEqual(set(REFUSED), set(ALLOWED))
-        for op, allowed in ALLOWED.items():
-            named = set[str]().union(*allowed, *REFUSED[op])
+        self.assertEqual({*APART, *CLOSED, *ALLOWED}, SCREEN_OPS)
+        self.assertEqual(set(REFUSED), {*CLOSED, *ALLOWED})
+        for op, refused in REFUSED.items():
+            named = set[str]().union(*ALLOWED.get(op, ()), *refused)
             with self.subTest(op=op):
                 self.assertLessEqual(set(OWNER["ops"][op]["args"]), named)
 
     def test_every_screen_op_of_the_contract_has_a_rule(self):
-        for op in SCREEN_OPS - APART:
+        self.assertEqual(access.GRANTED.keys() & CLOSED, set())
+        for op in SCREEN_OPS - APART - CLOSED:
             with self.subTest(op=op):
                 self.assertIn(op, access.GRANTED)
                 self.assertLessEqual(
@@ -233,10 +236,10 @@ class Decide(unittest.TestCase):
                 )
 
     def test_an_op_without_a_rule_is_refused(self):
-        rules = Rules({"screen.capture": frozenset({Role.SCREEN})}, {})
+        rules = Rules({"screen.unruled": frozenset({Role.SCREEN})}, {})
         self.assertEqual(
-            decide(rules, MACROS, "screen.capture", {}, state()),
-            Refused(UNGRANTED.format("screen.capture")),
+            decide(rules, MACROS, "screen.unruled", {}, state()),
+            Refused(UNGRANTED.format("screen.unruled")),
         )
 
     def test_each_row_is_allowed_or_refused(self):

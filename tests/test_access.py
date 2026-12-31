@@ -46,7 +46,7 @@ STAYING = {
     "texts": adapter("texts", "sms", sms=True),
     "agent": adapter("agent", "calls", calls=True),
     "reader": adapter("reader", **READS),
-    "driver": adapter("driver", screen=True),
+    "driver": adapter("driver", screen=True) | {"capture": [MSG]},
     "macros": adapter("macros")
     | {"grants": {"fetch": {"app": MSG, "tap": ["progress"], "text": ["message"]}}},
     "unlinked": adapter("unlinked", **READS) | {"device": "tablet"},
@@ -97,6 +97,7 @@ GROUPS = {
         "input.swipe",
     ),
     "without a lease": ("files.put", "files.fetched", "screen.done"),
+    "capture": ("screen.capture",),
     "share": ("share.send",),
     "cli": (
         "device.observe",
@@ -159,6 +160,7 @@ def registered(name: str) -> Row:
         "act on calls": lacks(name, "calls"),
         **on_screen(lacks(name, "screen")),
         "without a lease": lacks(name, "screen"),
+        "capture": lacks(name, "screen"),
         "share": lacks(name, "screen"),
         "cli": Answer("{op} is for the CLI only"),
     }
@@ -189,13 +191,15 @@ TABLE: dict[str, Row] = {
     },
     "driver": registered("driver")
     | on_screen(OK)
-    | {"without a lease": OK, "share": unclaimed("driver", CLAIM)},
+    | {"without a lease": OK, "capture": OK, "share": unclaimed("driver", CLAIM)},
     "macros": registered("macros")
     | {
         "open": Answer("adapter 'macros' has to name a grant"),
         "close": OK,
         "without a lease": OK,
-        **dict.fromkeys(("screen", "share"), Answer("this op needs lease.open first")),
+        **dict.fromkeys(
+            ("screen", "capture", "share"), Answer("this op needs lease.open first")
+        ),
     },
     "unlinked": registered("unlinked"),
 }
@@ -235,7 +239,7 @@ WHO: dict[str, access.Who] = {
     "texts": access.Adapter("texts", frozenset({Channel.SMS}), frozenset({"sms"})),
     "agent": access.Adapter("agent", frozenset({Channel.CALLS}), frozenset({"calls"})),
     "reader": access.Adapter("reader", frozenset(Channel)),
-    "driver": access.Adapter("driver", screen=Whole()),
+    "driver": access.Adapter("driver", screen=Whole(frozenset({MSG}))),
     "macros": access.Adapter("macros", screen=Grants({"fetch": Grant(MSG)})),
     "unlinked": access.Adapter("unlinked"),
 }

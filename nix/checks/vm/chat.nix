@@ -34,7 +34,10 @@ let
   };
 
   mcpClient = writers.writePython3Bin "mcp-client" {
-    libraries = ps: [ ps.mcp ];
+    libraries = ps: [
+      ps.mcp
+      ps.pillow
+    ];
     doCheck = false;
   } (builtins.readFile ./helpers/mcp-client.py);
 

@@ -60,6 +60,11 @@ def text(said: str, error: bool = False) -> Message:
     return {"content": [{"type": "text", "text": said}], "isError": error}
 
 
+def image(said: str, data: str, mime: str) -> Message:
+    picture = {"type": "image", "data": data, "mimeType": mime}
+    return {"content": [*text(said)["content"], picture], "isError": False}
+
+
 def answer(
     client: str | None,
     headers: Headers,

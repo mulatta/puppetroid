@@ -1,7 +1,7 @@
 from collections.abc import Callable, Container, Mapping
 from dataclasses import dataclass, field
 from enum import StrEnum
-from typing import Any
+from typing import Any, Literal
 
 from .request import NO_LEASE
 from .selector import SelectorError, Step, parse_selector
@@ -32,7 +32,7 @@ class Rules:
 
 @dataclass(frozen=True)
 class Whole:
-    pass
+    capture: frozenset[str] | Literal["all"] = frozenset()
 
 
 @dataclass(frozen=True)
@@ -50,6 +50,7 @@ class Grants:
 @dataclass(frozen=True)
 class Apps:
     packages: frozenset[str]
+    capture: frozenset[str] = frozenset()
 
 
 type Screen = Whole | Apps | Grants | None
@@ -198,6 +199,7 @@ LISTED: Table[Apps] = {
     "screen.read": {"within": _in_listed_or_none, "all": _any},
     "screen.wait": {"selector": _in_listed_or_none, "until": _any, "timeout": _any},
     "screen.info": {},
+    "screen.capture": {},
     "screen.done": {},
     "screen.scroll": {
         "container": _in_listed,
@@ -205,7 +207,12 @@ LISTED: Table[Apps] = {
         "direction": _any,
         **WRITE,
     },
-    "input.tap": {"selector": _in_listed, "long": _any, **WRITE},
+    "input.tap": {
+        "selector": _in_listed_or_none,
+        "at": _any,
+        "long": _any,
+        **WRITE,
+    },
     "input.text": {"selector": _in_listed, "text": _any, **WRITE},
     "input.key": {"key": _pressed, **WRITE},
     "input.swipe": {"selector": _in_listed, "direction": _any, **WRITE},
@@ -286,6 +293,12 @@ def _on_screen(
             return _granted(name, grants, op, args, macro)
         case _ if op == "lease.open" and args.get("grant") is not None:
             return Refused("grant is for an adapter with grants")
+        case Adapter(name, screen=Whole(capture) | Apps(capture=capture)) if (
+            op == "screen.capture" and not capture
+        ):
+            return Refused(
+                f"adapter {name!r} may capture no app, because the host allows it none"
+            )
         case Adapter(name, screen=Apps() as apps):
             listed = ", ".join(sorted(apps.packages))
             beyond = f"may use only {listed}, and this {op} asks for more"

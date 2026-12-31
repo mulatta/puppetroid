@@ -10,6 +10,11 @@ let
   adapters = lib.filterAttrs (_: a: a.screenMcp.enable) cfg.adapters;
   checkClients = import ./clients.nix { inherit lib; };
   packageName = import ../package-name.nix { inherit lib; };
+  beyond =
+    a:
+    lib.optionals (lib.isList a.screenMcp.apps && lib.isList a.screenMcp.capture) (
+      lib.subtractLists a.screenMcp.apps a.screenMcp.capture
+    );
 in
 {
   options.puppetroid.adapters = mkOption {
@@ -59,6 +64,23 @@ in
                 adds `apps.<package>.state = "installed"` to
                 {option}`requires`, and `"all"` adds `screen = true`. The list
                 holds for every client. Two lists need two adapters.
+              '';
+            };
+            capture = mkOption {
+              type = types.either (types.enum [ "all" ]) (types.listOf packageName);
+              default = [ ];
+              example = [ "com.example.map" ];
+              description = ''
+                The packages of the apps that the agent may take a picture of
+                and tap by a point of that picture, for an app that draws its
+                content without nodes, such as a map. `"all"` is every app
+                that {option}`screenMcp.apps` lets the agent use. None by
+                default, whatever {option}`screenMcp.apps` holds,
+                because a picture shows more than the nodes and goes to the
+                provider of the agent's model. A notification that covers the
+                app is in the picture too. An app that
+                {option}`screenMcp.apps` lacks fails evaluation. See
+                [A picture of the screen](../design/screen.md#a-picture-of-the-screen).
               '';
             };
             clients = mkOption {
@@ -119,6 +141,10 @@ in
           {
             assertion = a.screenMcp.apps != [ ];
             message = "${at}.screenMcp.apps is empty, so the agent could open nothing. List the packages that it may use, or write \"all\".";
+          }
+          {
+            assertion = beyond a == [ ];
+            message = "${at}.screenMcp.capture: ${lib.concatStringsSep ", " (beyond a)} is not in screenMcp.apps, so the agent may not use it. Add it there, or remove it here.";
           }
           {
             assertion = !a.chat.enable;

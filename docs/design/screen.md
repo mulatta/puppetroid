@@ -149,10 +149,13 @@ A write has one of three outcomes, the same three as a reply:
 | `no_match` | The selector matched no node |
 | `ambiguous` | The selector matched several nodes and had no `index`. `nodes` lists them |
 | `disabled` | The one node that the selector matched has `enabled` false. `nodes` lists it |
-| `stale` | A write with `seen` met a device on which another write ran since that version, that was unplugged since then, or on which the owner just closed a [known popup](#known-popups). `version` is the current one, and `popup` names the popup the owner closed. With `popup` and `then` `read`, `screen` holds the screen after the popup closed, at that `version` |
+| `stale` | A tap by picture met [another window than the one of the picture](#a-tap-at-a-point-of-a-picture), or a write with `seen` met a device on which another write ran since that version, that was unplugged since then, or on which the owner just closed a [known popup](#known-popups). `version` is the current one, and `popup` names the popup the owner closed. With `popup` and `then` `read`, `screen` holds the screen after the popup closed, at that `version` |
 | `no_launcher` | Android found no launcher activity in the package of `app.start`, or the phone lacks the package |
 | `no_handler` | Android found no activity that opens the `url` of `app.start`, in its `package` when it is given |
 | `outside_grant` | An app is in front that the adapter's [list of apps](#the-apps-of-an-adapter) lacks, or, in a lease with a grant, another app than the grant's, and the op needs its app there. Nothing was pressed, typed, swiped, or scrolled. `version` is the current one. The reads answer it too, with the outcome `failed` |
+| `capture_not_allowed` | The adapter may use the app in front, and the host does not let it capture that app. `version` is there after `screen.capture` |
+| `capture_blocked` | `screen.capture` met a window that forbids screenshots |
+| `moved` | The window in front changed, or the phone turned, while `screen.capture` took its shot |
 | `rejected` | The phone did not take the touch, the key, or the text. A field that cannot be edited rejects a text |
 | `error` | The server answered with an error, or `am start` did not report that the activity started. `detail` has its text |
 
@@ -255,8 +258,9 @@ follow were chosen for what their answer says:
   not start runs no op at all.
 
 The ops leave these things out on purpose: a shell command, a call to the
-server by its own method names, and the clipboard. The planned
-`screen.capture` will cover a picture of the screen.
+server by its own method names, and the clipboard. [A picture of the
+screen](#a-picture-of-the-screen) serves an app that draws its content without
+nodes.
 
 ## A phone op outside a lease
 
@@ -287,7 +291,8 @@ starts at a random number each time the owner starts, so a version from an
 earlier owner does not match. The count is the owner's: a change that the
 phone makes on its own, such as a dialog or a popup that closes, does not
 move it. A selector, which the owner resolves at the time of the op, covers
-that case. A point does not, so the MCP adapter offers no tap by point.
+that case. A point does not, so an agent taps a point only [on a
+picture](#a-tap-at-a-point-of-a-picture).
 
 A read outside a lease needs nothing more. A write outside a lease carries
 `seen`, the version of the screen that the caller acted on. When the turn
@@ -470,6 +475,72 @@ phone when a lookup of its own fails, stay unused: the owner's writes never
 fail a lookup on the server, and the watchers' clicks would happen outside
 the turn, the audit and the count.
 
+## A picture of the screen
+
+Some apps draw their content without nodes. A map names no street and no pin, so no
+selector reaches one. `screen.capture` returns a picture of the screen as a JPEG, and
+`input.tap` with `at` taps a point of that picture.
+
+The host names each app that an adapter may capture, in
+`screenMcp.capture` of the MCP adapter, or writes `"all"` for every app that the adapter
+may use: each app of its list, or any app when it has the whole screen. The default is
+the empty list, and the right to use an app does not add the app to it. A picture
+shows more than the nodes do, and it goes to the provider of the agent's model. An
+adapter with grants and the CLI capture nothing.
+
+A capture goes this way, in one write turn:
+
+1. The owner asks for the window in front: its app, the size and the rotation of the
+   display, and the type, the bounds and the title of each window on it. When the host
+   does not name the app, no shot is taken.
+2. It takes one shot.
+3. It asks for the window in front again. When the app is another one that the host does
+   not name, the answer is `capture_not_allowed`, and after any other change `moved`.
+4. It answers the shot, scaled so that the longer side is at most 1200 pixels, with
+   an ID.
+
+The picture starts below the status bar, whether the app shows the bar or not. The phone
+cuts and scales it in [the uiautomator server](#the-uiautomator-server), with classes
+of this repository beside upstream's, because the owner has no library for images. The
+shot is Android's own screenshot, and Android says with it whether a window on the screen
+forbids screenshots. Then the answer is `capture_blocked`, and the owner tries no other
+way. The method that says so is not part of Android's public interface. It was checked on
+Android 14 only, and on a version that lacks it the op is an error.
+
+The owner keeps no picture, on disk or in memory. For a later tap it keeps the ID, the
+version, the window in front, and the cut and the size of the picture, for the newest
+capture of each adapter. The audit holds the keyed hash of the picture and its size, see
+[the audit](audit.md#the-audit).
+
+### A tap at a point of a picture
+
+`at` names the capture and a pixel of its picture. The owner converts the pixel to the
+phone's pixels with the cut and the scale, and refuses one outside the picture. The tap
+carries `seen`, as each write outside a lease does. In the write turn, right before the
+touch, the owner asks for the window in front once more. It answers `stale` and touches
+nothing when one of these holds:
+
+- the count of writes moved since the capture
+- the adapter took a newer picture, or the owner started again
+- the app in front, the size, the rotation, or a window differs
+
+When the host no longer names the app, the answer is `capture_not_allowed`. A tap moves
+the count, so the next one needs a new capture.
+
+The owner does not notice a change inside the same window, such as a popup that the app
+draws itself. It takes no second shot to look for one, because a map that moves differs
+in every shot, and then no point of it could be tapped. The tool text of `click_at` tells
+the agent to take a new picture when the screen may have changed.
+
+These limits remain:
+
+- **A wrong point.** The owner cannot tell whether the point is the one that the agent's
+  task needs, or whether the content of the window moved under it.
+- **What lies over the app.** A notification that slides over the app, a second app in a
+  split screen, and a picture in picture are in the picture, although the host named
+  only the app in front.
+- **Where the picture goes.** The agent's program sends it to the provider of the model.
+
 ## The screen of a macro
 
 An adapter with [`grants`](adapters.md#adapter-options) drives the screen in macros, and
@@ -586,7 +657,8 @@ adapter may use them only when the list names their package.
 | --- | --- |
 | `app.start` | A listed `package`, whatever is in front. A `url` only beside such a `package` |
 | `input.key` | `home` always. `back` and `enter` while a listed app is in front |
-| `input.tap`, `input.text`, `input.swipe`, `screen.scroll` | By selector only, while a listed app is in front |
+| `input.tap`, `input.text`, `input.swipe`, `screen.scroll` | By selector only, while a listed app is in front. A tap also at a point of a picture |
+| `screen.capture` | While an app is in front that the host names in [a list of its own](#a-picture-of-the-screen) |
 | `screen.read`, `screen.wait`, `screen.info` | While a listed app is in front. A read shows the nodes of listed apps |
 | `screen.toast` | Never. See below |
 | `lease.open`, `lease.close`, `screen.done`, `files.put`, `files.fetched` | Always |
@@ -686,6 +758,8 @@ The package builds upstream's source unchanged and adds its own entry point,
   so the caller passes a new random name on each start, and it sends nothing
   before the server prints `listening`. Since Android 10, an app cannot list
   the names in use.
+- It serves two methods beside upstream's, `front` and `capture`, for
+  [a picture of the screen](#a-picture-of-the-screen).
 - It drops an accessibility event that upstream's code fails on. Upstream's
   listener for toasts throws on a notification event without a class name. Any
   app can send such an event, and it ended upstream's server.
@@ -776,11 +850,12 @@ Android version, or for a bug in a method that puppetroid calls.
   device: the turn, the hold of an adapter, the `version`, and how long the
   server runs. The MCP adapter keeps what belongs to an agent: its refs and the
   screens it showed.
-- **The MCP tools take no point.** A popup that closes on its own does not move
-  the `version`, so a tap at its old point lands on what lies under it. That
-  happened on a real phone and opened a web page. Points wait for
-  `screen.capture` and for an answer to
-  [what "the screen changed" means](../plan/screen.md#open).
+- **The MCP tools take a point only of a picture.** A popup that closes on its own does
+  not move the `version`, so a tap at its old point lands on what lies under it. That
+  happened on a real phone and opened a web page. So a point counts the pixels of one
+  picture, and the owner taps it only while
+  [the windows are those of that picture](#a-tap-at-a-point-of-a-picture). For anything
+  that a node names, the tools ask for the node.
 - **A ref takes the place of a node ID in the owner.** An earlier version of this
   plan had node IDs in `screen.read`, valid for one `version`. The adapter's
   refs name a node by its identity and need nothing of the owner.

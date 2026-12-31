@@ -69,6 +69,7 @@ from .phone import (
     start_app,
     tap_popup,
 )
+from .picture import Kept
 from .reconcile import (
     IN_CALL,
     WITHOUT_CALLS,
@@ -268,6 +269,7 @@ class Owner:
         self.lease_timeouts: dict[str, int] = {}
         self.share_bytes: dict[str, int] = {}
         self.shelf = Shelf()
+        self.captures: dict[tuple[str, str], Kept] = {}
         self.popups: dict[str, tuple[Popup, ...]] = {}
         self.cli_lease_timeouts: dict[str, int] = {}
         self.server_idle: dict[str, int] = {}

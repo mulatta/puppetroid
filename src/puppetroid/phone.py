@@ -181,7 +181,7 @@ class Confined:
     def _look(self) -> Any:
         info = self._call("deviceInfo", [], CALL_TIMEOUT)
         front = info.get("currentPackageName") if isinstance(info, dict) else None
-        _in_front(front)
+        in_front(front)
         self._app = self.admit(front)
         return info
 
@@ -195,7 +195,7 @@ class Confined:
         }
 
 
-def _in_front(app: object) -> None:
+def in_front(app: object) -> None:
     witness = WITNESS.get()
     if witness is not None and isinstance(app, str) and app:
         witness.app = app
@@ -207,7 +207,7 @@ def ask_front(call: Call) -> None:
     except (CommandFailed, OSError):
         return
     if isinstance(info, dict):
-        _in_front(info.get("currentPackageName"))
+        in_front(info.get("currentPackageName"))
 
 
 def _node(element: ET.Element, parent: int | None) -> Node:
@@ -259,7 +259,7 @@ def read_screen(call: Call) -> list[Node]:
         call("dumpWindowHierarchy", [False, MAX_DEPTH, True], CALL_TIMEOUT)
     )
     if screen:
-        _in_front(screen[0].package)
+        in_front(screen[0].package)
     return call.shown(screen) if isinstance(call, Confined) else screen
 
 
@@ -533,7 +533,7 @@ def window(call: Call) -> Window:
             "displayRotation": int(rotation),
             "currentPackageName": str(package),
         }:
-            _in_front(package)
+            in_front(package)
             return Window(width, height, rotation, package)
         case other:
             raise CommandFailed(f"deviceInfo answered no window: {other!r}")

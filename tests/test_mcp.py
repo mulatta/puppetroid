@@ -78,6 +78,8 @@ TOOLS = {
     "swipe",
     "info",
     "done",
+    "capture",
+    "click_at",
 }
 WRITES = {
     "click",
@@ -87,6 +89,7 @@ WRITES = {
     "swipe",
     "press",
     "app_start",
+    "click_at",
 }
 WRITTEN = {"click", "setText", "scrollTo", "swipe", "pressKeyCode"}
 LIST = {"className": "android.widget.FrameLayout"}
@@ -304,13 +307,15 @@ class Transport(Served):
         )
         self.assertEqual(status, 202)
 
-    async def test_the_tools_are_the_run_functions_without_points_or_a_shell(self):
+    async def test_only_a_picture_takes_a_point_and_no_tool_reaches_a_shell(self):
         tools = (await self.rpc("tools/list"))["result"]["tools"]
         self.assertEqual({tool["name"] for tool in tools}, TOOLS)
         for tool in tools:
             with self.subTest(tool=tool["name"]):
                 properties = tool["inputSchema"]["properties"]
-                self.assertFalse({"x", "y", "fx", "fy"} & properties.keys())
+                points = {"x", "y", "fx", "fy"} & properties.keys()
+                by_picture = tool["name"] == "click_at"
+                self.assertEqual(points, {"x", "y"} if by_picture else set())
         answer = await self.rpc("tools/call", name="shell", arguments={"argv": ["id"]})
         self.assertEqual(answer["error"]["code"], -32602)
         self.assertEqual(self.phone.calls, [])

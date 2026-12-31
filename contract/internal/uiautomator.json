@@ -3,7 +3,10 @@
   "ready": "listening",
   "socket": "localabstract",
   "path": "/jsonrpc/0",
-  "service": "com.github.uiautomator2.stub.AutomatorService",
+  "services": [
+    "com.github.uiautomator2.stub.AutomatorService",
+    "puppetroid.uiautomator.PhoneService"
+  ],
   "methods": [
     {
       "method": "dumpWindowHierarchy",
@@ -54,7 +57,31 @@
         "currentPackageName": "string"
       }
     },
-    { "method": "getLastToast", "params": [], "result": "string" }
+    { "method": "getLastToast", "params": [], "result": "string" },
+    {
+      "method": "front",
+      "params": [],
+      "result": "object",
+      "fields": {
+        "package": "string",
+        "width": "integer",
+        "height": "integer",
+        "rotation": "integer",
+        "windows": "array"
+      }
+    },
+    {
+      "method": "capture",
+      "params": ["integer", "integer"],
+      "result": "object",
+      "fields": {
+        "secure": "boolean",
+        "top": "integer",
+        "width": "integer",
+        "height": "integer",
+        "picture": "string"
+      }
+    }
   ],
   "selector": {
     "class": "com.github.uiautomator2.stub.Selector",

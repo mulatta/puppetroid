@@ -20,7 +20,12 @@ RIGHTS: dict[str, Any] = CONFIG | {
             "requires": {"sms": True, "calls": True},
             "claims": ["sms"],
         },
-        "agent": {"device": "phone", "user": "agent", "requires": {"screen": True}},
+        "agent": {
+            "device": "phone",
+            "user": "agent",
+            "requires": {"screen": True},
+            "capture": "all",
+        },
         "messenger": {
             "device": "phone",
             "user": "messenger",
@@ -36,11 +41,13 @@ RIGHTS: dict[str, Any] = CONFIG | {
             "device": "phone",
             "user": "shopper",
             "apps": [APP, "com.example.cafe"],
+            "capture": ["com.example.cafe"],
         },
     },
 }
 PRINTED = """\
 agent on phone: the whole screen
+agent on phone: pictures of every app
 messenger on phone: reads notifications/com.example.messenger
 messenger on phone: reads notifications/com.example.other
 messenger on phone: acts on notifications/com.example.messenger
@@ -52,6 +59,7 @@ messenger on phone: macro send fills message
 plain on phone: no rights
 shopper on phone: the screen of com.example.cafe
 shopper on phone: the screen of com.example.messenger
+shopper on phone: pictures of com.example.cafe
 texts on tablet: reads calls
 texts on tablet: reads sms
 texts on tablet: acts on sms

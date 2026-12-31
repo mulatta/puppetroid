@@ -22,7 +22,7 @@ NAME = 80
 BUDGET = 3000
 REFS = 4096
 SCREENS = 64
-READS = frozenset({"screen.read", "screen.wait", "screen.info"})
+READS = frozenset({"screen.read", "screen.wait", "screen.info", "screen.capture"})
 LETTERS = "bcdfghjkmnpqrstvwxz"
 INSTRUCTIONS = (
     "Drive one Android phone. Read the screen with nodes first. An answer that"
@@ -35,7 +35,8 @@ INSTRUCTIONS = (
     " write never came, repeat it with the same screen: two writes never run"
     " on one screen. Name the node of a write by its ref, the number in"
     " brackets on a screen you read, or by a selector. The host may let you use"
-    " some apps only. While another app is in front, an answer names a screen"
+    " some apps only, and may let you take pictures of some of these with capture,"
+    " for what no node names, such as a place on a map. While another app is in front, an answer names a screen"
     " and shows nothing of the app: press home or start an app that you may use."
     " Between two of your calls the screen is kept for you for a while, and other"
     " programs wait for it. Call done when your task on the phone ends."
@@ -51,6 +52,25 @@ STALE = (
     " did not get, or the phone was unplugged. Read the screen with nodes,"
     " then act on what it shows."
 )
+NO_PICTURE = (
+    "Nothing was done: the screen you named is no picture. Take one with capture and"
+    " give the name in its answer with a point of that picture."
+)
+OLD_PICTURE = (
+    "Nothing was tapped: something ran on the phone, a window opened or closed, or the"
+    " phone turned after your picture, or a newer picture was taken. Take a new one"
+    " with capture, and give a point of that one."
+)
+CAPTURE = {
+    "capture_not_allowed": "The host lets you use the app in front and not take"
+    " pictures of it. Go on with nodes.",
+    "capture_blocked": "The app in front, or a window over it, forbids pictures of"
+    " the screen. Another try gives none either while it shows this. Go on with"
+    " nodes.",
+    "moved": "No picture was taken: another window came or went, or the phone turned"
+    " meanwhile. Wait with wait_idle, then capture again.",
+}
+PICTURE = "Screen {} as a picture of {}x{} pixels, without the status bar."
 UNKNOWN = (
     "unknown: the phone may still have done it. Read the screen with nodes"
     " before you act again."
@@ -174,7 +194,8 @@ class Screen:
     name: str
     version: int
     package: str
-    whole: list[str] | None
+    whole: list[str] | None = None
+    capture: str | None = None
 
 
 class Screens:
@@ -182,12 +203,18 @@ class Screens:
         self.lock = threading.Lock()
         self.shown: OrderedDict[str, Screen] = OrderedDict()
 
-    def add(self, version: int, package: str, whole: list[str] | None) -> str:
+    def add(
+        self,
+        version: int,
+        package: str,
+        whole: list[str] | None = None,
+        capture: str | None = None,
+    ) -> str:
         with self.lock:
             name = _letters()
             while name in self.shown:
                 name = _letters()
-            self.shown[name] = Screen(name, version, package, whole)
+            self.shown[name] = Screen(name, version, package, whole, capture)
             while len(self.shown) > SCREENS:
                 self.shown.popitem(last=False)
         return name
@@ -224,9 +251,14 @@ class Caller:
             args |= {"seen": given.version, "then": "read"}
         result = self.link.call(op, self.record, **args)
         if _hidden(result):
-            result["name"] = self.agent.screens.add(result["version"], "", None)
+            result["name"] = self.agent.screens.add(result["version"], "")
         elif op == "screen.read":
             self._show(result, args.get("within"))
+        elif "picture" in result:
+            version, package, id = (
+                result[k] for k in ("version", "package", "capture")
+            )
+            result["name"] = self.agent.screens.add(version, package, capture=id)
         if "screen" in result:
             screen = result["screen"]
             self._show(screen, None)
@@ -549,6 +581,41 @@ def long_click(call: Caller, arguments: Message) -> str:
     return f"done. {after(tapped)}"
 
 
+def _pixels(arguments: Message, name: str) -> int:
+    value = arguments.get(name)
+    if not isinstance(value, int) or isinstance(value, bool):
+        raise Invalid(f"{name} is not a whole number of pixels")
+    return value
+
+
+@dataclass(frozen=True)
+class Picture:
+    said: str
+    data: str
+
+
+def capture(call: Call, arguments: Message) -> Picture:
+    taken = ask(call, "screen.capture", lambda result: result)
+    said = PICTURE.format(taken["name"], taken["width"], taken["height"])
+    return Picture(said, taken["picture"])
+
+
+def click_at(call: Caller, arguments: Message) -> str:
+    if call.acts_on is None or call.acts_on.capture is None:
+        raise Invalid(NO_PICTURE)
+    at = {
+        "capture": call.acts_on.capture,
+        "x": _pixels(arguments, "x"),
+        "y": _pixels(arguments, "y"),
+    }
+    try:
+        return f"done. {after(_write(call, 'input.tap', at=at))}"
+    except Failed as e:
+        if e.reason == "stale" and "popup" not in e.result:
+            raise Invalid(OLD_PICTURE) from None
+        raise
+
+
 def set_text(call: Caller, arguments: Message) -> str:
     text = _string(arguments, "text")
     found = call.node(arguments, frozenset({"text"}))
@@ -678,7 +745,7 @@ class Tool:
     description: str
     properties: Message
     required: tuple[str, ...]
-    run: Callable[[Caller, Message], str]
+    run: Callable[[Caller, Message], str | Picture]
     writes: bool = False
 
 
@@ -722,6 +789,44 @@ TOOLS = {
             {"ref": REF, **SELECTOR},
             (),
             long_click,
+            writes=True,
+        ),
+        Tool(
+            "capture",
+            "Take a picture of the screen, for content that nodes does not name,"
+            " such as a place on a map. For anything that nodes names, use nodes and"
+            " click: a ref finds its node wherever it is, and a point does not."
+            " The picture leaves out the status bar. The answer names the screen, for"
+            " click_at with a point of the picture. The host allows this for some"
+            " apps only, and an app can forbid it.",
+            {},
+            (),
+            capture,
+        ),
+        Tool(
+            "click_at",
+            "Tap a point of the picture that capture gave you. Use click for"
+            " anything that nodes names. x and y count the pixels of that picture"
+            " from its upper left corner, and screen is the name in the answer of"
+            " capture. Nothing is tapped when another write ran, a window opened or"
+            " closed, or the phone turned after the picture. A change inside the same"
+            " window is not noticed, such as a popup that the app draws itself, so"
+            " take a new picture when the screen may have changed. Each tap needs a"
+            " new picture too.",
+            {
+                "x": {
+                    "type": "integer",
+                    "minimum": 0,
+                    "description": "pixels from the left edge of the picture",
+                },
+                "y": {
+                    "type": "integer",
+                    "minimum": 0,
+                    "description": "pixels from the upper edge of the picture",
+                },
+            },
+            ("x", "y"),
+            click_at,
             writes=True,
         ),
         Tool(
@@ -870,7 +975,9 @@ def _failure(e: Failed) -> str:
         return f"Screen {e.result['name']}: {HIDDEN}"
     if e.reason == "unknown":
         return UNKNOWN
-    said = str(e)
+    said = CAPTURE.get(e.reason, str(e))
+    if e.op == "screen.capture":
+        return said
     if e.reason == "ambiguous":
         found = e.result.get("nodes", [])
         candidates = (
@@ -896,7 +1003,10 @@ def _run(tool: Tool, call: Caller, arguments: Message) -> Message:
                 for key, value in arguments.items()
                 if key not in ("screen", "full")
             }
-        return mcp.text(tool.run(call, arguments))
+        said = tool.run(call, arguments)
+        if isinstance(said, Picture):
+            return mcp.image(said.said, said.data, "image/jpeg")
+        return mcp.text(said)
     except Failed as e:
         return mcp.text(_failure(e), error=True)
     except (Invalid, Refused, ValueError) as e:

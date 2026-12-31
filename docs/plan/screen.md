@@ -18,7 +18,7 @@ Each lands only when a script needs it. A selector key of this table raises in
 | --- | --- | --- |
 | `app.start` with an activity | `app_start` | |
 | `app.stop` | `app_stop` | |
-| `screen.capture` | `screenshot` | See [Tasks](#tasks) |
+| A picture for a script | `screenshot` | The owner has [`screen.capture`](../design/screen.md#a-picture-of-the-screen) for an adapter, and the CLI may not call it |
 | More keys for `input.key` | `press` | Today home, back and enter |
 | Matches by part of a text or by a pattern | `textContains`, `textMatches` | Private in the audit, like `text` |
 | Points as ratios of the window | `click(0.5, 0.5)` | The client can convert them with `screen.info`, without a new op |
@@ -42,15 +42,8 @@ These methods of the server on the phone stay unused:
 
 ## Tasks
 
-- [ ] Builds: `screen.capture` returns an image of the screen with its
-      `version`. `input.tap` by `x` and `y` carries that version as `seen`. This
-      serves apps whose accessibility tree is incomplete, such as a map, where no
-      node names the place to tap. Only an adapter whose `requires` sets `screen`
-      calls it. Its record holds the keyed hash of the image and its size, and no
-      image.
-- [ ] Unit: a tap at the point of an older capture is refused with `stale` and
-      touches nothing. `screen.capture` from an adapter without `screen` is
-      refused.
+- [ ] Measure, on the real phone: `screen.capture` of a map app, its size and its time,
+      and whether its text is legible.
 - [ ] Measure, on the real phone: an agent's step over MCP with `serverIdle` set.
       Without it, a start of the server, a tap, the wait and the read added up to
       about 4 s, and the start was 1.2 to 1.3 s of that.
@@ -65,11 +58,10 @@ These methods of the server on the phone stay unused:
 
 ## Open
 
-- **What "the screen changed" means for a capture.** The `version` moves only for
-  writes through the owner. A change that the phone makes on its own, such as a
-  dialog, does not move it. Whether the owner also compares the window's size,
-  its rotation and the app in front, which `screen.info` reads in one call, is
-  not decided.
+- **What else a picture may show.** A split screen or a picture in picture shows a
+  second app beside the one in front, and the host may not have named it. The owner
+  sees the bounds of each window and could refuse the capture. Whether it should is not
+  decided.
 - **Replies and SMS from a run.** The notification ops and `sms.send` stay with
   adapters. They go by the adapter's name, which owns the acknowledgements of the
   feed, and by its `requires`, which picks the packages. An operator has neither.

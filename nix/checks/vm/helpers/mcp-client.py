@@ -1,4 +1,6 @@
 import asyncio
+import base64
+import io
 import json
 import re
 import sys
@@ -8,6 +10,7 @@ import httpx2
 from mcp import Client
 from mcp.client.streamable_http import streamable_http_client
 from mcp.shared.exceptions import MCPError
+from PIL import Image
 
 
 def show(step, **answer):
@@ -15,6 +18,23 @@ def show(step, **answer):
         json.dumps({"step": step, "time": time.time(), **answer}, ensure_ascii=False),
         flush=True,
     )
+
+
+def pictured(contents):
+    if not contents:
+        return {}
+    [content] = contents
+    picture = Image.open(io.BytesIO(base64.b64decode(content.data))).convert("RGB")
+    red = [
+        (x, y)
+        for y in range(picture.height)
+        for x in range(picture.width)
+        for r, g, b in [picture.getpixel((x, y))]
+        if r > 200 and g < 60 and b < 60
+    ]
+    middle = [sum(axis) // len(red) for axis in zip(*red)] if red else None
+    size = [picture.width, picture.height]
+    return {"picture": {"kind": content.mime_type, "size": size, "red": middle}}
 
 
 async def main():
@@ -62,6 +82,7 @@ async def main():
                 isError=result.is_error,
                 text=text,
                 took=time.monotonic() - started,
+                **pictured(result.content[1:]),
             )
 
 

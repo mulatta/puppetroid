@@ -13,7 +13,7 @@ This page is generated from [`contract/public/mcp.json`](../../contract/public/m
 
 `server/discover` and `initialize` both carry this text for the agent:
 
-> Drive one Android phone. Read the screen with nodes first. An answer that shows a screen names it with five letters after the word Screen. Each write has the argument screen: give it the name of the newest screen you got. The write runs only when no other write ran on the phone after that screen. Its answer shows the screen after it comes to rest under a new name, for your next write: only the lines that changed since the screen you named when they are few, or the whole screen. When the answer to a write never came, repeat it with the same screen: two writes never run on one screen. Name the node of a write by its ref, the number in brackets on a screen you read, or by a selector. The host may let you use some apps only. While another app is in front, an answer names a screen and shows nothing of the app: press home or start an app that you may use. Between two of your calls the screen is kept for you for a while, and other programs wait for it. Call done when your task on the phone ends.
+> Drive one Android phone. Read the screen with nodes first. An answer that shows a screen names it with five letters after the word Screen. Each write has the argument screen: give it the name of the newest screen you got. The write runs only when no other write ran on the phone after that screen. Its answer shows the screen after it comes to rest under a new name, for your next write: only the lines that changed since the screen you named when they are few, or the whole screen. When the answer to a write never came, repeat it with the same screen: two writes never run on one screen. Name the node of a write by its ref, the number in brackets on a screen you read, or by a selector. The host may let you use some apps only, and may let you take pictures of some of these with capture, for what no node names, such as a place on a map. While another app is in front, an answer names a screen and shows nothing of the app: press home or start an app that you may use. Between two of your calls the screen is kept for you for a while, and other programs wait for it. Call done when your task on the phone ends.
 
 ## Tools
 
@@ -72,6 +72,37 @@ Press the node of ref, or the one node that the selector names, for a second.
 | `packageName` | string | no |  |  |
 | `instance` | integer | no | at least 0 | which of several matches, in the order of nodes, from 0 |
 | `within` | object | no |  | a selector, with the same fields, of a node that holds this one |
+| `full` | boolean | no | false by default | show the whole screen after the write, not only the lines that changed |
+
+A call that worked answers this text, with the [parts](#answers) in braces:
+
+```text
+done. {after}
+```
+
+### `capture`
+
+Take a picture of the screen, for content that nodes does not name, such as a place on a map. For anything that nodes names, use nodes and click: a ref finds its node wherever it is, and a point does not. The picture leaves out the status bar. The answer names the screen, for click_at with a point of the picture. The host allows this for some apps only, and an app can forbid it.
+
+It takes no arguments.
+
+A call that worked answers this text, with the [parts](#answers) in braces:
+
+```text
+Screen {screen} as a picture of {picture_width}x{picture_height} pixels, without the status bar.
+```
+
+After the text the result holds the picture: a content of the type `image` with the base64 `data` and the `mimeType` `image/jpeg`.
+
+### `click_at`
+
+Tap a point of the picture that capture gave you. Use click for anything that nodes names. x and y count the pixels of that picture from its upper left corner, and screen is the name in the answer of capture. Nothing is tapped when another write ran, a window opened or closed, or the phone turned after the picture. A change inside the same window is not noticed, such as a popup that the app draws itself, so take a new picture when the screen may have changed. Each tap needs a new picture too.
+
+| Argument | Type | Required | Limits | Description |
+| --- | --- | --- | --- | --- |
+| `screen` | string | yes |  | the newest screen you got: the five letters after Screen in the answer that showed it |
+| `x` | integer | yes | at least 0 | pixels from the left edge of the picture |
+| `y` | integer | yes | at least 0 | pixels from the upper edge of the picture |
 | `full` | boolean | no | false by default | show the whole screen after the write, not only the lines that changed |
 
 A call that worked answers this text, with the [parts](#answers) in braces:
@@ -246,7 +277,7 @@ Others may use the phone now.
 
 ## Answers
 
-The result of a call that worked holds one text. A name in braces in that text stands for a part of it. A call that failed sets `isError`, and its text says why.
+The result of a call that worked holds one text, and what the tool says it holds after it. A name in braces in that text stands for a part of it. A call that failed sets `isError`, and its text says why.
 
 | Part | Kind | Limits | Description |
 | --- | --- | --- | --- |
@@ -259,6 +290,8 @@ The result of a call that worked holds one text. A name in braces in that text s
 | `height` | `integer` |  | The height of the window in pixels. |
 | `rotation` | `integer` |  | The rotation of the window in quarter turns. |
 | `package` | `string` |  | The package of the app in front. |
+| `picture_width` | `integer` |  | The width of the picture in pixels, which `x` of `click_at` counts in. |
+| `picture_height` | `integer` |  | The height of the picture in pixels, which `y` of `click_at` counts in. |
 | `after` | [`same`](#part-same) or [`changed`](#part-changed) or [`shown`](#part-shown) or [`too_large`](#part-too_large) or [`unread`](#part-unread) or [`hidden`](#part-hidden) |  | The screen after the write. Each write tool sends `then` `read`, so the owner reads the screen inside the write, and the answer names it for the next write. |
 | `given` | `string` |  | The name of the screen that the write named in `screen`. |
 | `unchanged` | `integer` |  | The number of lines of the screen after the write that the screen before it had too. |
