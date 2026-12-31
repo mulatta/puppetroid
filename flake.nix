@@ -162,6 +162,7 @@
           packages = packages.${system};
           devshell = devShells.${system}.default;
           formatting = formatter.${system}.check self;
+          otherSystems = lib.attrValues (removeAttrs self.checks [ system ]);
         }
       );
     };

@@ -6,6 +6,7 @@
   nixosModules,
   devshell,
   formatting,
+  otherSystems,
 }:
 let
   adapterLibrary = packages.puppetroid-adapter.overridePythonAttrs (old: {
@@ -66,16 +67,6 @@ in
     ];
   });
   docs-linkcheck = pkgs.callPackage ./docs-linkcheck.nix { };
-  access-point-privileges = pkgs.callPackage ./access-point-privileges.nix {
-    inherit (lib) nixosSystem;
-    module = nixosModules.default;
-  };
-  # nixbot evaluates the checks in the order of their names and stops handing them out while one takes gigabytes.
-  z-module-eval = pkgs.callPackage ./module-eval.nix {
-    inherit (lib) nixosSystem;
-    module = nixosModules.default;
-    kakaotalkModule = nixosModules.kakaotalk;
-  };
   spec = pkgs.callPackage ./spec.nix {
     inherit (packages) quint;
   };
@@ -83,10 +74,6 @@ in
     inherit (packages.reference) pages;
   };
   reference-unit = pkgs.callPackage ./reference-unit.nix { };
-  readme = pkgs.callPackage ./readme.nix {
-    inherit (lib) nixosSystem;
-    module = nixosModules.default;
-  };
 }
 // lib.optionalAttrs pkgs.stdenv.hostPlatform.isLinux {
   inherit (packages) pipecat-ai puppetroid-voice;
@@ -105,6 +92,23 @@ in
   };
 }
 // lib.optionalAttrs (pkgs.stdenv.hostPlatform.system == "x86_64-linux") {
+  access-point-privileges = pkgs.callPackage ./access-point-privileges.nix {
+    inherit (lib) nixosSystem;
+    module = nixosModules.default;
+  };
+  readme = pkgs.callPackage ./readme.nix {
+    inherit (lib) nixosSystem;
+    module = nixosModules.default;
+  };
+  other-systems = lib.deepSeq (map (check: check.drvPath) (
+    lib.concatMap lib.attrValues otherSystems
+  )) (pkgs.runCommand "puppetroid-other-systems" { } "touch $out");
+  # nixbot evaluates the checks in the order of their names and stops handing them out while one takes gigabytes.
+  z-module-eval = pkgs.callPackage ./module-eval.nix {
+    inherit (lib) nixosSystem;
+    module = nixosModules.default;
+    kakaotalkModule = nixosModules.kakaotalk;
+  };
   audio-bond = androidPkgs.callPackage ./vm/audio-bond.nix {
     module = nixosModules.default;
     inherit (packages) companion-test;
