@@ -7,16 +7,43 @@
   kakaotalkModule,
 }:
 let
-  machine = machineOn "x86_64-linux" [ ];
+  whole = import (path + "/nixos/modules/module-list.nix");
+
+  parts =
+    map (name: path + "/nixos/modules/${name}.nix") [
+      "config/system-path"
+      "config/users-groups"
+      "misc/extra-arguments"
+      "misc/ids"
+      "misc/nixpkgs"
+      "misc/version"
+      "programs/shadow"
+      "security/polkit"
+      "services/hardware/bluetooth"
+      "services/networking/firewall"
+      "services/networking/nftables"
+      "services/networking/ssh/sshd"
+      "services/system/dbus"
+      "system/boot/kernel"
+      "system/boot/stage-1"
+      "system/boot/systemd"
+      "system/boot/systemd/journald"
+      "system/etc/etc"
+      "virtualisation/nixos-containers"
+    ]
+    ++ [ { _module.check = false; } ];
+
+  machine = machineOn "x86_64-linux" parts [ ];
 
   machineOn =
-    system: modules:
+    system: baseModules: modules:
     let
       pkgs = import path { inherit system; };
     in
     settings:
     (nixosSystem {
       system = null;
+      inherit baseModules;
       modules = modules ++ [
         module
         {
@@ -209,7 +236,7 @@ let
 
   voice =
     settings:
-    machine {
+    machineOn "x86_64-linux" whole [ ] {
       enable = lib.mkForce false;
       voice = lib.mkMerge [
         {
@@ -366,7 +393,7 @@ let
 
   kakaotalkWith =
     chat:
-    machineOn "aarch64-linux" [ kakaotalkModule ] {
+    machineOn "aarch64-linux" whole [ kakaotalkModule ] {
       adapters.kakaotalk = {
         device = "phone1";
         chat = {
