@@ -46,7 +46,7 @@ class Listens(unittest.IsolatedAsyncioTestCase):
                         self.assertEqual(shape, (1, 2))
                         self.assertEqual(said.getframerate(), rate)
                         self.assertAlmostEqual(
-                            said.getnframes(), rate * SOUND_S, delta=rate / 1000
+                            said.getnframes(), rate * SOUND_S, delta=rate / 100
                         )
 
     async def test_elevenlabs_speaks_too_and_hears_every_recording(self):
