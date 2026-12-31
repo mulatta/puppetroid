@@ -191,6 +191,14 @@ in
     callsModule = nixosModules.calls;
     inherit (packages) companion-test;
     puppetroid-adapter = adapterLibrary;
+    part = "owner";
+  };
+  calls-service = androidPkgs.callPackage ./vm/calls.nix {
+    module = nixosModules.default;
+    callsModule = nixosModules.calls;
+    inherit (packages) companion-test;
+    puppetroid-adapter = adapterLibrary;
+    part = "service";
   };
   lock = androidPkgs.callPackage ./vm/lock.nix {
     module = nixosModules.default;

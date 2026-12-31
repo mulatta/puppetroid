@@ -1006,7 +1006,7 @@ silence of 20 milliseconds and the same longest of 40.
 A slow disk makes the gap longer. The new audio connection waits until the audit has
 two records on the disk, its `hello` and its `call.audio`. With 40 milliseconds more
 for each write to the disk, the median silence was 100 milliseconds. In the VM check
-`calls`, where each part is a process of its own beside an emulator, ten takes left 2
+`calls-service`, where each part is a process of its own beside an emulator, ten takes left 2
 to 5 chunks of silence, and the longest was the one whose records took the longest.
 
 `test_continuity.py` checks the same in the unit tests, where the time of the computer

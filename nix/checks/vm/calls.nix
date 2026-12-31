@@ -10,6 +10,7 @@
   callsModule,
   companion-test,
   puppetroid-adapter,
+  part,
 }:
 let
   controller = "00:11:22:33:44:55";
@@ -98,124 +99,8 @@ let
       python3.withPackages (ps: [ ps.aiohttp ])
     }/bin/python3 ${./helpers/take-clients.py} ${toString takes}
   '';
-in
-testers.runNixOSTest {
-  name = "puppetroid-calls";
 
-  nodes.machine =
-    { lib, pkgs, ... }:
-    {
-      imports = [
-        emulator.phone
-        emulator.owner
-        emulator.signing.node
-        module
-      ];
-
-      puppetroid = {
-        audit.hashKeyFile = "/etc/puppetroid-test/audit-key";
-        devices.phone = {
-          serialFile = "/etc/puppetroid-test/serial-phone";
-          dnd = "none";
-        };
-        adapters.agent = {
-          device = "phone";
-          user = "calls-adapter";
-          claims = [ "calls" ];
-        };
-        adapters.listener = {
-          device = "phone";
-          user = "listener-adapter";
-          requires.calls = true;
-        };
-        adapters.test = {
-          device = "phone";
-          user = "test-adapter";
-          requires = {
-            screen = true;
-            apps.${testPackage} = {
-              state = "installed";
-              apk = companion-test;
-            };
-          };
-        };
-      };
-
-      specialisation.service.configuration = service;
-
-      specialisation.dialing.configuration = {
-        imports = [ linked ];
-        puppetroid.devices.phone.dial = {
-          enable = true;
-          inherit longest;
-        };
-      };
-
-      specialisation.declining.configuration = {
-        imports = [ service ];
-        puppetroid.adapters.calls.calls = {
-          country = "+1";
-          nationalPrefix = "";
-          others = "decline";
-        };
-      };
-
-      specialisation.serving.configuration = {
-        imports = [ service ];
-        puppetroid.adapters.calls.calls = {
-          country = "+1";
-          others = "serve";
-        };
-      };
-
-      specialisation.dialers.configuration = {
-        imports = [ service ];
-        puppetroid.devices.phone.dial.enable = true;
-        puppetroid.adapters.calls.calls = {
-          country = "+1";
-          nationalPrefix = "1";
-          clients.first.dial = "any";
-        };
-      };
-
-      specialisation.off.configuration.puppetroid.adapters = lib.mkForce { };
-
-      users.users.calls-adapter = {
-        isSystemUser = true;
-        group = "calls-adapter";
-      };
-      users.groups.calls-adapter = { };
-      users.users.listener-adapter = {
-        isSystemUser = true;
-        group = "listener-adapter";
-      };
-      users.groups.listener-adapter = { };
-      users.users.test-adapter = {
-        isSystemUser = true;
-        group = "test-adapter";
-      };
-      users.groups.test-adapter = { };
-
-      environment.etc."puppetroid-test/audit-key".text = "a test hash key";
-
-      environment.systemPackages = [
-        pkgs.android-tools
-        pkgs.flac
-        pkgs.jq
-        audioHelper
-        callsAdapter
-        leaseAdapter
-      ];
-
-      systemd.services.emulator = {
-        environment.HOME = "/var/lib/emulator";
-        script = lib.mkBefore ''
-          # An empty token lets adb emu use the console without authentication.
-          : > $HOME/.emulator_console_auth_token'';
-      };
-    };
-
-  testScript = ''
+  common = ''
     import shlex
     import statistics
 
@@ -343,6 +228,22 @@ testers.runNixOSTest {
         assert machine.succeed(f"{owned} shell {holders}").strip() == "puppetroid.companion"
         machine.wait_until_succeeds("journalctl -u puppetroid | grep -q 'phone: companion link up'", timeout=120)
 
+    def helper(until, mode=""):
+        machine.execute("systemctl stop helper")
+        links = machine.succeed("journalctl -u puppetroid -o cat | grep -c 'phone: audio helper connected' || true")
+        address = machine.succeed(f"{owned} shell settings get secure bluetooth_address").strip().upper()
+        machine.succeed(f"systemd-run --collect --unit=helper -p User=puppetroid-audio audio-helper {until} ${controller} {address} {mode}")
+        machine.wait_until_succeeds(f"[ $(journalctl -u puppetroid -o cat | grep -c 'phone: audio helper connected') -gt {int(links)} ]", timeout=30)
+
+    def client(name):
+        machine.succeed(
+            f"systemd-run --collect --unit={name} -p DynamicUser=yes -p StandardOutput=file:/run/{name}.txt"
+            " -E CALLS_URL=http://127.0.0.1:7443 -E 'CALLS_TOKEN=${token}' ${client}"
+        )
+        machine.wait_until_succeeds("journalctl -u puppetroid-calls -o cat | grep -q 'the owner tells of calls'", timeout=30)
+  '';
+
+  parts.owner = ''
     with subtest("the service holds the link"):
         links = [r["event"] for r in records() if r["kind"] == "link"]
         assert links == ["up"], links
@@ -564,20 +465,6 @@ testers.runNixOSTest {
         assert found == [r for r in calls if r not in dialed] and len(found) >= 3 * ${toString rounds}, (len(found), len(calls))
         assert [r["event"] for r in dialed] == ["dialed", "answered", "ended"], dialed
 
-    def helper(until, mode=""):
-        machine.execute("systemctl stop helper")
-        links = machine.succeed("journalctl -u puppetroid -o cat | grep -c 'phone: audio helper connected' || true")
-        address = machine.succeed(f"{owned} shell settings get secure bluetooth_address").strip().upper()
-        machine.succeed(f"systemd-run --collect --unit=helper -p User=puppetroid-audio audio-helper {until} ${controller} {address} {mode}")
-        machine.wait_until_succeeds(f"[ $(journalctl -u puppetroid -o cat | grep -c 'phone: audio helper connected') -gt {int(links)} ]", timeout=30)
-
-    def client(name):
-        machine.succeed(
-            f"systemd-run --collect --unit={name} -p DynamicUser=yes -p StandardOutput=file:/run/{name}.txt"
-            " -E CALLS_URL=http://127.0.0.1:7443 -E 'CALLS_TOKEN=${token}' ${client}"
-        )
-        machine.wait_until_succeeds("journalctl -u puppetroid-calls -o cat | grep -q 'the owner tells of calls'", timeout=30)
-
     with subtest("a device that declares no dial dials nothing"):
         start("undeclared", ["dial", "${placed}"])
         (refused,) = said("undeclared", 1)
@@ -681,7 +568,9 @@ testers.runNixOSTest {
             machine.sleep(1)
         *_, cut = recorded(dialing["call"])
         assert cut["event"] == "ended" and cut["why"] == "link", cut
+  '';
 
+  parts.service = ''
     with subtest("a client of the call service answers a call, speaks, is interrupted, and hangs up"):
         machine.succeed("/run/booted-system/specialisation/service/bin/switch-to-configuration test || true")
         machine.wait_for_open_port(7443)
@@ -976,11 +865,9 @@ testers.runNixOSTest {
             print("the emulator ends a call to a number with a + before it is picked up, also when no client asked for it, so no client took the dialed call")
         for unit in ("puppetroid", "puppetroid-calls"):
             assert "5550666" not in machine.succeed(f"journalctl -u {unit} -o cat"), unit
-        api, owner = timed["to_dialing"], to_dialing
-        for name, took in (("POST /v1/dials to the dialing event of the API", api), ("call.dial to dialing at the owner, earlier in this run", owner)):
-            shown = ", ".join(f"{t:.3f}" for t in took)
-            print(f"{name}: median {statistics.median(took):.3f} s of {len(took)} ({shown})")
-        print(f"the API adds {statistics.median(api) - statistics.median(owner):.3f} s between the two medians")
+        api = timed["to_dialing"]
+        shown = ", ".join(f"{t:.3f}" for t in api)
+        print(f"POST /v1/dials to the dialing event of the API: median {statistics.median(api):.3f} s of {len(api)} ({shown})")
         assert max(api) <= 2, api
         helper(100000)
 
@@ -990,4 +877,122 @@ testers.runNixOSTest {
         machine.wait_until_succeeds(f"jq -e '.findings == []' {status}", timeout=180)
         assert int(machine.succeed(f"{owned} shell \"{sms}\" || true")) == 0
   '';
+in
+testers.runNixOSTest {
+  name = "puppetroid-calls-${part}";
+
+  nodes.machine =
+    { lib, pkgs, ... }:
+    {
+      imports = [
+        emulator.phone
+        emulator.owner
+        emulator.signing.node
+        module
+      ];
+
+      puppetroid = {
+        audit.hashKeyFile = "/etc/puppetroid-test/audit-key";
+        devices.phone = {
+          serialFile = "/etc/puppetroid-test/serial-phone";
+          dnd = "none";
+        };
+        adapters.agent = {
+          device = "phone";
+          user = "calls-adapter";
+          claims = [ "calls" ];
+        };
+        adapters.listener = {
+          device = "phone";
+          user = "listener-adapter";
+          requires.calls = true;
+        };
+        adapters.test = {
+          device = "phone";
+          user = "test-adapter";
+          requires = {
+            screen = true;
+            apps.${testPackage} = {
+              state = "installed";
+              apk = companion-test;
+            };
+          };
+        };
+      };
+
+      specialisation.service.configuration = service;
+
+      specialisation.dialing.configuration = {
+        imports = [ linked ];
+        puppetroid.devices.phone.dial = {
+          enable = true;
+          inherit longest;
+        };
+      };
+
+      specialisation.declining.configuration = {
+        imports = [ service ];
+        puppetroid.adapters.calls.calls = {
+          country = "+1";
+          nationalPrefix = "";
+          others = "decline";
+        };
+      };
+
+      specialisation.serving.configuration = {
+        imports = [ service ];
+        puppetroid.adapters.calls.calls = {
+          country = "+1";
+          others = "serve";
+        };
+      };
+
+      specialisation.dialers.configuration = {
+        imports = [ service ];
+        puppetroid.devices.phone.dial.enable = true;
+        puppetroid.adapters.calls.calls = {
+          country = "+1";
+          nationalPrefix = "1";
+          clients.first.dial = "any";
+        };
+      };
+
+      specialisation.off.configuration.puppetroid.adapters = lib.mkForce { };
+
+      users.users.calls-adapter = {
+        isSystemUser = true;
+        group = "calls-adapter";
+      };
+      users.groups.calls-adapter = { };
+      users.users.listener-adapter = {
+        isSystemUser = true;
+        group = "listener-adapter";
+      };
+      users.groups.listener-adapter = { };
+      users.users.test-adapter = {
+        isSystemUser = true;
+        group = "test-adapter";
+      };
+      users.groups.test-adapter = { };
+
+      environment.etc."puppetroid-test/audit-key".text = "a test hash key";
+
+      environment.systemPackages = [
+        pkgs.android-tools
+        pkgs.flac
+        pkgs.jq
+        audioHelper
+        callsAdapter
+        leaseAdapter
+      ];
+
+      systemd.services.emulator = {
+        environment.HOME = "/var/lib/emulator";
+        script = lib.mkBefore ''
+          # An empty token lets adb emu use the console without authentication.
+          : > $HOME/.emulator_console_auth_token'';
+      };
+    };
+
+  testScript = common + parts.${part};
 }
