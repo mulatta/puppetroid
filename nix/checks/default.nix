@@ -40,6 +40,15 @@ in
   unit = packages.puppetroid.overridePythonAttrs (old: {
     src = old.passthru.checkSrc;
     doCheck = true;
+    nativeCheckInputs = [
+      pkgs.python3Packages.pytest
+      pkgs.python3Packages.pytest-xdist
+    ];
+    checkPhase = ''
+      runHook preCheck
+      python3 -m pytest -q -p no:cacheprovider -n 8 --dist worksteal tests
+      runHook postCheck
+    '';
   });
   audio-unit = packages.puppetroid-audio.overridePythonAttrs (old: {
     src = old.passthru.checkSrc;
@@ -87,8 +96,6 @@ in
   voice-session = pkgs.callPackage ./voice-session.nix {
     inherit (packages) pipecat-ai;
     voice-bench = pkgs.callPackage ./voice-bench.nix { };
-    name = "voice-session";
-    arguments = "-m unittest";
   };
 }
 // lib.optionalAttrs (pkgs.stdenv.hostPlatform.system == "x86_64-linux") {

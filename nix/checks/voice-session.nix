@@ -8,12 +8,12 @@
   writeShellApplication,
   pipecat-ai,
   ty,
-  name,
-  arguments,
 }:
 let
   python = python3.withPackages (ps: [
     ps.aiohttp
+    ps.pytest
+    ps.pytest-xdist
     pipecat-ai
   ]);
   src = lib.fileset.toSource {
@@ -30,7 +30,7 @@ let
   };
   tests = "${src}/tests";
 in
-runCommand name
+runCommand "voice-session"
   {
     nativeBuildInputs = [
       curl
@@ -63,6 +63,6 @@ runCommand name
     export PYTHONPATH=${src}/src:${tests}:${tests}/adapter/call_service:${tests}/voice/bench:${tests}/voice/session
     export PYTHONDONTWRITEBYTECODE=1 HOME=$TMPDIR
     cd ${tests}/voice/session
-    python3 ${arguments}
+    python3 -m pytest -q -p no:cacheprovider -n 8 --dist worksteal .
     touch $out
   ''
