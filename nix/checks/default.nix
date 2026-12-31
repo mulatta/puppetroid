@@ -151,12 +151,21 @@ in
   companion-calls = androidPkgs.callPackage ./vm/companion.nix {
     module = nixosModules.default;
     inherit (packages) companion-test;
-    part = "calls";
+    name = "companion-calls";
+    parts = [
+      "beside"
+      "calls"
+    ];
   };
   companion-dials = androidPkgs.callPackage ./vm/companion.nix {
     module = nixosModules.default;
     inherit (packages) companion-test;
-    part = "dials";
+    name = "companion-dials";
+    parts = [
+      "dials"
+      "quick_ends"
+      "restarts"
+    ];
   };
   notifications = androidPkgs.callPackage ./vm/notifications.nix {
     module = nixosModules.default;

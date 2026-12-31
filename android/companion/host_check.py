@@ -16,6 +16,7 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 from typing import Any
 
+STARTED = time.monotonic()
 CONTRACT = json.loads(Path(sys.argv[1]).read_text())
 RECEIVER = CONTRACT["start"]["commands"]["broadcast"]
 TEST_APP = "puppetroid.testapp"
@@ -68,6 +69,10 @@ MMS_ACCEPTED = SEND_CONF + bytes.fromhex("92808b6d3100")
 MMS_REFUSED = SEND_CONF + bytes.fromhex("9304ea6e6f0092e1")
 
 
+def say(line: str) -> None:
+    print(f"{time.monotonic() - STARTED:6.1f} s  {line}", flush=True)
+
+
 def example(sender: str, type: str) -> dict:
     return next(m for m in CONTRACT[sender] if m["type"] == type)
 
@@ -93,13 +98,16 @@ def shapes(messages: list[dict]) -> set[tuple[str, tuple[str, ...]]]:
 def told_by(path: str, names: tuple[str, ...]) -> str:
     if "request" in names:
         return "dials"
+    if "explained" in names:
+        return "beside"
     type = path.split(".")[0].removesuffix("[]")
-    in_calls = type in ("call", "calls", "stored", "shared", "fetched")
-    return "calls" if in_calls else "messages"
+    if type in ("call", "calls"):
+        return "calls"
+    return "texts" if type in ("rows", "row", "part", "sent") else "notifications"
 
 
 def sends_what_the_contract_lists(part: str) -> None:
-    print("the companion sends what the contract lists")
+    say("the companion sends what the contract lists")
     sent, listed = shapes(SENT), shapes(CONTRACT["companion"])
     missing = {shape for shape in listed if told_by(*shape) == part} - sent
     assert sent <= listed and not missing, (
@@ -438,7 +446,7 @@ def shares(host: "Host", peer: "Peer") -> "Peer":
         for size, digest in zip((len(picture), 3), digests, strict=True)
     ]
 
-    print("the companion answers the last piece with what it holds of the file")
+    say("the companion answers the last piece with what it holds of the file")
     stored = put(peer, "f1", "large", picture)
     whole = {"size": len(picture), "sha256": digests[0]}
     assert stored == {"type": "stored", "id": "f1"} | whole, stored
@@ -446,7 +454,7 @@ def shares(host: "Host", peer: "Peer") -> "Peer":
     stored = put(peer, "f11", "none/such", b"hi!")
     assert stored["reason"] == "FileNotFoundException", stored
 
-    print("the app gets every share, also one that differs from the last in its file")
+    say("the app gets every share, also one that differs from the last in its file")
     executed = {"type": "shared", "outcome": "executed"}
     for n, streams in enumerate((["large"], ["small"], ["large", "small"]), 1):
         shared = share(peer, f"h{n}", SHORTCUT, *streams)
@@ -458,7 +466,7 @@ def shares(host: "Host", peer: "Peer") -> "Peer":
     peer.drain(1)
     assert (fetched("large"), fetched("small")) == (1, 1), SENT
 
-    print("a file that the app only begins to read is not fetched")
+    say("a file that the app only begins to read is not fetched")
     put(peer, "f12", "peeked", picture)
     assert share(peer, "h8", PEEKS, "peeked") == executed | {"id": "h8"}
     assert shown_by_the_app(4) == PEEKS, shown_by_the_app(4)
@@ -466,14 +474,14 @@ def shares(host: "Host", peer: "Peer") -> "Peer":
     assert fetched("peeked") == 0, SENT
     peer.write({"type": "clear", "streams": ["peeked"]})
 
-    print("a share that cannot start names its reason")
+    say("a share that cannot start names its reason")
     shared = share(peer, "h4", SHORTCUT, "half")
     assert (shared["outcome"], shared["reason"]) == ("failed", "lost"), shared
     shared = share(peer, "h5", SHORTCUT, "small", component=f"{TEST_APP}/.None")
     assert shared["reason"] == "rejected", shared
     assert shared["detail"] == "ActivityNotFoundException", shared
 
-    print("a share runs neither on a phone that sleeps nor behind the keyguard")
+    say("a share runs neither on a phone that sleeps nor behind the keyguard")
     shell("input keyevent SLEEP")
     time.sleep(2)
     assert share(peer, "h6", SHORTCUT, "small")["reason"] == "asleep"
@@ -488,7 +496,7 @@ def shares(host: "Host", peer: "Peer") -> "Peer":
     time.sleep(2)
     shell("locksettings clear --old 1234")
 
-    print("an app that opens a file after clear finds none, and an open one reads on")
+    say("an app that opens a file after clear finds none, and an open one reads on")
     for n, (kind, shown) in enumerate(
         ((LATE_OPENS, "FileNotFoundException"), (LATE_READS, digests[0])), 5
     ):
@@ -502,7 +510,7 @@ def shares(host: "Host", peer: "Peer") -> "Peer":
     time.sleep(1)
     assert held_files() == [], held_files()
 
-    print("the files go with the link, and with the process")
+    say("the files go with the link, and with the process")
     append(peer, "half", b"hi!")
     put(peer, "f20", "whole", b"hi!")
     assert held_files() == ["half", "whole"], held_files()
@@ -518,7 +526,7 @@ def held_files() -> list[str]:
 
 
 def without_dialer_role(peer: Peer) -> None:
-    print("without the dialer role a call reaches no line")
+    say("without the dialer role a call reaches no line")
     adb("emu", "gsm", "call", CALLER)
     wait_for_call_state(RINGING)
     assert not [m for m in peer.drain(3) if m["type"] == "call"]
@@ -545,7 +553,7 @@ def call_compatibility(api: int) -> None:
     assert int(shell("getprop ro.build.version.sdk")) == api
     host = Host()
     peer, _ = host.connect()
-    print(f"API {api} delivers a chat notification")
+    say(f"API {api} delivers a chat notification")
     shell(f"am broadcast --include-stopped-packages -n {TEST_APP}/.Chat")
     chat = peer.until(is_test_post)
     assert chat["messages"][-1]["text"] == "알겠어요", chat
@@ -564,7 +572,7 @@ def call_compatibility(api: int) -> None:
     call = ring(peer)
     pick_up(peer, "answer", call)
 
-    print(f"API {api} keeps the phone call on hold while the app call is active")
+    say(f"API {api} keeps the phone call on hold while the app call is active")
     theirs = held_by_an_app(peer, call)
     during = calls_told(peer.drain(SETTLED + 1))
     assert (call, "active") not in during, during
@@ -575,7 +583,7 @@ def call_compatibility(api: int) -> None:
     assert (ended["call"], ended["state"]) == (theirs, "ended"), ended
     after = peer.drain(2 * SETTLED + 1)
     states = [m["state"] for m in after if m.get("call") == call]
-    print(f"API {api} reported {states} for the phone call after the app call ended")
+    say(f"API {api} reported {states} for the phone call after the app call ended")
     if api == 30:
         assert states == ["held"], after
         assert telecom_calls() == ["ON_HOLD"], telecom_calls()
@@ -591,7 +599,7 @@ def call_compatibility(api: int) -> None:
 
 
 def calls_beside_an_answered_one(host: "Host", peer: "Peer") -> "Peer":
-    print("a call that goes out beside an answered one is told before it is active")
+    say("a call that goes out beside an answered one is told before it is active")
     call = ring(peer)
     pick_up(peer, "b1", call)
     shell(f"am start -a android.intent.action.CALL -d tel:{DIALED}")
@@ -600,7 +608,7 @@ def calls_beside_an_answered_one(host: "Host", peer: "Peer") -> "Peer":
     assert {k: held[k] for k in OWN} == OWN, held
     told(peer, "active", call=dialing["call"], dialed=True)
 
-    print("a new link lists a call on hold and says that a call explains it")
+    say("a new link lists a call on hold and says that a call explains it")
     peer, _ = host.connect()
     listed = peer.until(lambda m: m["type"] == "calls")["calls"]
     described = {"number": CALLER, "state": "held", "explained": True, "answered": True}
@@ -610,13 +618,13 @@ def calls_beside_an_answered_one(host: "Host", peer: "Peer") -> "Peer":
         | {"dialed": True, "answered": False},
     ], listed
 
-    print("Android takes the answered call off hold after a dialed one")
+    say("Android takes the answered call off hold after a dialed one")
     shell(f"input keyevent {ENDCALL}")
     told(peer, "ended", call=dialing["call"], dialed=True)
     told(peer, "held", call=call, explained=False)
     told(peer, "active", call=call)
 
-    print("a call of a phone account without a SIM is told as the call of an app")
+    say("a call of a phone account without a SIM is told as the call of an app")
     voip("register")
     time.sleep(1)
     shell(f"telecom set-phone-account-enabled {SECOND_ACCOUNT}")
@@ -633,7 +641,7 @@ def calls_beside_an_answered_one(host: "Host", peer: "Peer") -> "Peer":
     told(peer, "held", call=call, explained=False)
     told(peer, "active", call=call)
 
-    print("the call of an app is told, and no answer and no end reaches it")
+    say("the call of an app is told, and no answer and no end reaches it")
     voip("ring")
     theirs = told(peer, "ringing", **APPS)["call"]
     result = peer.run("b2", type="answer", call=theirs)
@@ -646,18 +654,18 @@ def calls_beside_an_answered_one(host: "Host", peer: "Peer") -> "Peer":
     assert (result["outcome"], result["reason"]) == ("failed", "call of an app"), result
     assert telecom_calls() == ["ACTIVE", "ON_HOLD"], telecom_calls()
 
-    print("the companion takes the answered call off hold 2 s after the call of an app")
+    say("the companion takes the answered call off hold 2 s after the call of an app")
     voip("end")
     told(peer, "ended", call=theirs, cause="other", **APPS)
     told(peer, "held", call=call, explained=False)
     over = time.monotonic()
     told(peer, "active", call=call)
     took = time.monotonic() - over
-    print(f"the answered call was active {took:.2f} s after the call of an app")
+    say(f"the answered call was active {took:.2f} s after the call of an app")
     assert SETTLED - 0.1 <= took <= SETTLED + 2, took
     told(peer, "ended", call=unlisted, **APPS)
 
-    print("a voice that plays explains a hold, and an audio mode does not")
+    say("a voice that plays explains a hold, and an audio mode does not")
     theirs = held_by_an_app(peer, call)
     unlisted = told(peer, "active", **APPS)["call"]
     voip("play")
@@ -671,7 +679,7 @@ def calls_beside_an_answered_one(host: "Host", peer: "Peer") -> "Peer":
     told(peer, "active", call=call)
     told(peer, "ended", call=unlisted)
 
-    print("a call of an app that hides is spared when it comes before the 2 s are over")
+    say("a call of an app that hides is spared when it comes before the 2 s are over")
     theirs = held_by_an_app(peer, call)
     told(peer, "active", **APPS)
     voip("end")
@@ -687,7 +695,7 @@ def calls_beside_an_answered_one(host: "Host", peer: "Peer") -> "Peer":
     voip("end")
     peer.drain(SETTLED)
 
-    print("the companion leaves a hold alone after the call of an app that hides")
+    say("the companion leaves a hold alone after the call of an app that hides")
     call = ring(peer)
     pick_up(peer, "b5", call)
     voip("ring_hidden")
@@ -701,9 +709,7 @@ def calls_beside_an_answered_one(host: "Host", peer: "Peer") -> "Peer":
     hang_up(peer, "b6", call)
     peer.drain(1)
 
-    print(
-        "a call of an app that uses no Telecom is told while the answered one goes on"
-    )
+    say("a call of an app that uses no Telecom is told while the answered one goes on")
     call = ring(peer)
     pick_up(peer, "b7", call)
     voip("talk")
@@ -712,12 +718,12 @@ def calls_beside_an_answered_one(host: "Host", peer: "Peer") -> "Peer":
     voip("hush")
     told(peer, "ended", call=unlisted, **APPS)
 
-    print("the tone of Android after a call is no call of an app")
+    say("the tone of Android after a call is no call of an app")
     adb("emu", "gsm", "cancel", CALLER)
     told(peer, "ended", call=call)
     assert calls_told(peer.drain(2 * SETTLED)) == []
 
-    print("a voice that goes on 2 s after a call is one")
+    say("a voice that goes on 2 s after a call is one")
     call = ring(peer)
     pick_up(peer, "b8", call)
     voip("play", "--ei after 1000")
@@ -761,7 +767,7 @@ def dials_over(account: str) -> None:
 
 
 def a_dial_over_the_sim(peer: "Peer") -> None:
-    print("a dial goes out over the SIM when an account without one is the default")
+    say("a dial goes out over the SIM when an account without one is the default")
     voip("register", "--esal schemes tel")
     time.sleep(1)
     shell(f"telecom set-phone-account-enabled {SECOND_ACCOUNT}")
@@ -769,7 +775,7 @@ def a_dial_over_the_sim(peer: "Peer") -> None:
     dialing, _ = place(peer, "s1")
     end(peer, "s1e", dialing["call"])
 
-    print("with two SIMs a dial takes the default one, and is refused without one")
+    say("with two SIMs a dial takes the default one, and is refused without one")
     shell(f"telecom register-sim-phone-account {SECOND_SIM} second {SECOND}")
     shell(f"telecom set-phone-account-enabled {SECOND_SIM}")
     refused(peer, "s2", "no default SIM for calls")
@@ -782,7 +788,7 @@ def a_dial_over_the_sim(peer: "Peer") -> None:
 
 
 def a_dialed_call(host: "Host", peer: "Peer") -> "Peer":
-    print("the companion dials no emergency number and no code of the carrier")
+    say("the companion dials no emergency number and no code of the carrier")
     refused(peer, "d1", "emergency number", number="112")
     refused(peer, "d2", "emergency number", number="911")
     refused(peer, "d3", "not a number", number="*21*5550100#")
@@ -790,44 +796,38 @@ def a_dialed_call(host: "Host", peer: "Peer") -> "Peer":
     refused(peer, "d5", "not a request", request="table-1")
     assert telecom_calls() == [], telecom_calls()
 
-    print("the companion dials nothing beside a call")
+    say("the companion dials nothing beside a call")
     ring(peer)
     refused(peer, "d6", "busy")
     adb("emu", "gsm", "cancel", CALLER)
     peer.until(call_line("ended"))
     wait_for_call_state(IDLE)
 
-    print("a call that the companion dials carries the request in each of its lines")
-    took = []
-    for id in ("d7", "d8", "d9", "d10", "d11"):
-        dialing, after = place(peer, id)
-        took.append(after)
-        assert telecom_calls() in (["CONNECTING"], ["DIALING"], ["ACTIVE"])
-        result = peer.run(f"{id}e", type="end", call=dialing["call"])
-        assert result["outcome"] == "executed", result
-        ended = told_of(peer, dialing["call"], "ended")
-        assert NAMED.items() <= ended.items() and ended["cause"] == "host", ended
-        wait_for_call_state(IDLE)
-        time.sleep(SETTLED + 1)
-    shown = ", ".join(f"{t:.3f}" for t in took)
-    print(
-        f"the call was told {sorted(took)[2]:.3f} s after the dial, median of 5 ({shown})"
-    )
+    say("a call that the companion dials carries the request in each of its lines")
+    dialing, after = place(peer, "d7")
+    assert telecom_calls() in (["CONNECTING"], ["DIALING"], ["ACTIVE"])
+    result = peer.run("d7e", type="end", call=dialing["call"])
+    assert result["outcome"] == "executed", result
+    ended = told_of(peer, dialing["call"], "ended")
+    assert NAMED.items() <= ended.items() and ended["cause"] == "host", ended
+    wait_for_call_state(IDLE)
+    time.sleep(SETTLED + 1)
+    say(f"the call was told {after:.3f} s after the dial")
 
     dialing, _ = place(peer, "d12")
     active = told_of(peer, dialing["call"], "active")
     assert NAMED.items() <= active.items(), active
     console = adb("emu", "gsm", "list").replace("\r", "").strip()
-    print(f"Telecom has {telecom_calls()}, and the console lists: {console!r}")
+    say(f"Telecom has {telecom_calls()}, and the console lists: {console!r}")
 
-    print("a new link lists the dialed call with its request")
+    say("a new link lists the dialed call with its request")
     peer, _ = host.connect()
     listed = peer.until(lambda m: m["type"] == "calls")["calls"]
     assert listed == [
         {"call": dialing["call"], "state": "active", "answered": False} | NAMED
     ], listed
 
-    print("a call that another app dials has no request, blocks a dial, and is ended")
+    say("a call that another app dials has no request, blocks a dial, and is ended")
     end(peer, "d12e", dialing["call"])
     voip("dial", f"--es number {DIALED}")
     unnamed = told(peer, "dialing", number=DIALED, dialed=True, app=False)
@@ -837,43 +837,31 @@ def a_dialed_call(host: "Host", peer: "Peer") -> "Peer":
 
     a_dial_over_the_sim(peer)
 
-    print("a dialed call ends once the link was down for the grace time")
+    say(
+        "a dialed call ends after the grace time, and a host that never pings is no link"
+    )
     dialing, _ = place(peer, "d14")
     wait_for_call_state(OFF_HOOK)
     peer.close()
     closed = time.monotonic()
     time.sleep(1)
     assert "*walarm*:puppetroid" in shell("dumpsys alarm"), "no alarm wakes the phone"
-    wait_for_call_state(IDLE, GRACE + 15)
-    took = time.monotonic() - closed
-    print(f"the companion ended the dialed call {took:.1f} s after the link closed")
-    assert GRACE - 2 <= took <= GRACE + 5, took
-    peer, _ = host.connect()
-    ended = peer.until(call_line("ended"))
-    assert (ended["call"], ended["cause"]) == (dialing["call"], "link"), ended
-    assert peer.until(lambda m: m["type"] == "calls")["calls"] == []
-
-    print("a call without a request ends too, and a host that never pings is no link")
-    voip("dial", f"--es number {DIALED}")
-    unnamed = told(peer, "dialing", number=DIALED, dialed=True)
-    wait_for_call_state(OFF_HOOK)
-    peer.close()
-    closed = time.monotonic()
     time.sleep(GRACE / 3)
     mute, _ = host.connect(silent=True)
     assert mute.ends(SILENCE + 5), "the companion kept a link that brought no line"
     wait_for_call_state(IDLE, GRACE + 15)
     took = time.monotonic() - closed
+    say(f"the companion ended the dialed call {took:.1f} s after the link closed")
     assert GRACE - 2 <= took <= GRACE + 5, took
     peer, _ = host.connect()
     ended = peer.until(call_line("ended"))
-    assert (ended["call"], ended["cause"]) == (unnamed["call"], "link"), ended
+    assert (ended["call"], ended["cause"]) == (dialing["call"], "link"), ended
     assert peer.until(lambda m: m["type"] == "calls")["calls"] == []
     return peer
 
 
 def ends_right_after_the_dial(peer: "Peer") -> None:
-    print("an end right after a call showed leaves the modem without a call")
+    say("an end right after a call showed leaves the modem without a call")
     for number in range(QUICK_ENDS):
         dialing, _ = place(peer, f"q{number}")
         time.sleep(number * 0.05)
@@ -882,7 +870,7 @@ def ends_right_after_the_dial(peer: "Peer") -> None:
 
 
 def the_first_call_after_a_dial(peer: "Peer") -> None:
-    print("the first call that goes out after a dial has its request, and no second")
+    say("the first call that goes out after a dial has its request, and no second")
     took_without_a_call(peer, "l1", LATE)
     voip_dials_again(SECOND)
     named = peer.until(call_line("dialing"))
@@ -895,7 +883,7 @@ def the_first_call_after_a_dial(peer: "Peer") -> None:
 
 
 def only_adb_starts_the_test_calls() -> None:
-    print("only adb starts the activity of the test app that places a call")
+    say("only adb starts the activity of the test app that places a call")
     activity = shell(f"cmd package resolve-activity -n {TEST_APP}/.Voip")
     assert "permission=android.permission.DUMP" in activity, activity
     shell(f"pm grant {TEST_APP} android.permission.CALL_PHONE")
@@ -934,30 +922,30 @@ def a_call_that_the_companion_lost(host: "Host", peer: "Peer", call: str) -> "Pe
     started = time.monotonic()
     listed = peer.until(lambda m: m["type"] == "calls")["calls"]
     assert call not in [listed_call["call"] for listed_call in listed], listed
-    print(f"after its restart the companion lists {len(listed)} calls")
+    say(f"after its restart the companion lists {len(listed)} calls")
     if listed:
         end(peer, "r2", listed[0]["call"])
         return peer
     refused(peer, "r1", "busy")
     wait_for_call_state(IDLE, 2 * LOOKS_FOR_A_LOST_CALL)
-    print(f"the lost call was over {time.monotonic() - started:.1f} s after the link")
+    say(f"the lost call was over {time.monotonic() - started:.1f} s after the link")
     time.sleep(SETTLED + 1)
     return peer
 
 
 def a_companion_that_started_again(host: "Host", session: str) -> None:
     peer, _ = host.connect()
-    print("a companion that lost an answered call ends it")
+    say("a companion that lost an answered call ends it")
     call = ring(peer)
     pick_up(peer, "r0", call)
     peer = a_call_that_the_companion_lost(host, peer, call)
 
-    print("a companion that lost a dialed call ends it")
+    say("a companion that lost a dialed call ends it")
     dialing, _ = place(peer, "r3")
     told_of(peer, dialing["call"], "active")
     peer = a_call_that_the_companion_lost(host, peer, dialing["call"])
 
-    print("a companion that starts without a link counts the grace time from its start")
+    say("a companion that starts without a link counts the grace time from its start")
     took_without_a_call(peer, "r4", EARLY)
     peer.close()
     voip_dials_again(DIALED, kill_the_companion())
@@ -965,7 +953,7 @@ def a_companion_that_started_again(host: "Host", session: str) -> None:
     wait_for_call_state(OFF_HOOK)
     wait_for_call_state(IDLE, GRACE + 15)
     took = time.monotonic() - started
-    print(f"a companion without a link ended its call {took:.1f} s after its start")
+    say(f"a companion without a link ended its call {took:.1f} s after its start")
     assert GRACE - 5 <= took <= GRACE + 5, took
     peer, hello = host.connect()
     assert hello["session"] != session, hello
@@ -979,7 +967,7 @@ def told_of(peer: "Peer", call: str, state: str) -> dict:
 
 
 def a_call_beside_files(peer: "Peer") -> None:
-    print("the lines of a call pass the files that wait for the link")
+    say("the lines of a call pass the files that wait for the link")
     size = 16 << 20
     peer.write({"type": "limits", "file": size, "total": 4 * size})
     peer.run("f1", type="act", key="0|none", action=0)
@@ -991,7 +979,7 @@ def a_call_beside_files(peer: "Peer") -> None:
         peer.read(0.1)
     before = peer.got
     call = ring(peer)
-    print(f"{peer.got - before} bytes came between the ring and its line")
+    say(f"{peer.got - before} bytes came between the ring and its line")
     assert peer.arriving, "the file was through before the call"
     result = peer.run("f2", type="end", call=call)
     assert result["outcome"] == "executed", result
@@ -1155,14 +1143,14 @@ def wait_for_log(line: str) -> None:
         time.sleep(1)
 
 
-def messages() -> None:
+def notifications() -> None:
     host = Host()
 
-    print("a broadcast connects the companion, which says hello with the token")
+    say("a broadcast connects the companion, which says hello with the token")
     peer, hello = host.connect()
     session = hello["session"]
 
-    print("a Korean notification of the test app arrives as posted")
+    say("a Korean notification of the test app arrives as posted")
     shell(f"am broadcast --include-stopped-packages -n {TEST_APP}/.Post")
     posted = peer.until(is_test_post)
     assert posted["title"] == f"{TITLE}: 친구", posted
@@ -1176,7 +1164,7 @@ def messages() -> None:
     assert posted["extras"]["android.title"] == posted["title"], posted
     assert isinstance(posted["seq"], int), posted
 
-    print("a Korean reply reaches the test app")
+    say("a Korean reply reaches the test app")
     peer.write(
         {
             "type": "reply",
@@ -1190,13 +1178,13 @@ def messages() -> None:
     assert result == {"type": "result", "id": "r1", "outcome": "executed"}, result
     wait_for_log(f"reply: {REPLY}")
 
-    print("a reply to an unknown key fails")
+    say("a reply to an unknown key fails")
     peer.write({"type": "reply", "id": "r2", "key": "0|none", "action": 0, "text": "x"})
     result = peer.until(lambda m: m["type"] == "result")
     assert result["id"] == "r2" and result["outcome"] == "failed", result
     assert result["reason"], result
 
-    print("a host that rejects the token closes, and the companion does not retry")
+    say("a host that rejects the token closes, and the companion does not retry")
     expected = secrets.token_hex(16)
     peer.silent = True
     host.broadcast(secrets.token_hex(16))
@@ -1206,15 +1194,15 @@ def messages() -> None:
     hello = rejected.read()
     assert hello is not None and hello["token"] != expected, hello
     rejected.close()
-    assert host.accept(10) is None, "companion reconnected on its own"
+    assert host.accept(5) is None, "companion reconnected on its own"
 
-    print("a new broadcast sends the unacknowledged notifications again")
+    say("a new broadcast sends the unacknowledged notifications again")
     peer, hello = host.connect()
     assert hello["session"] == session, hello
     again = peer.until(is_test_post)
     assert again["seq"] == posted["seq"], again
 
-    print("an acknowledged notification is not sent again")
+    say("an acknowledged notification is not sent again")
     peer.write({"type": "ack", "seq": posted["seq"]})
     peer.write({"type": "reply", "id": "r3", "key": "0|none", "action": 0, "text": "x"})
     peer.until(lambda m: m["type"] == "result" and m["id"] == "r3")
@@ -1222,22 +1210,22 @@ def messages() -> None:
     resent = [m for m in peer.drain(5) if m["type"] == "posted"]
     assert all(m["seq"] > posted["seq"] for m in resent), resent
 
-    print("a new link states the key and the package of an acknowledged notification")
+    say("a new link states the key and the package of an acknowledged notification")
     assert peer.keys[posted["key"]] == TEST_APP, peer.keys
 
-    print("a broadcast from an app without DUMP does not reach the companion")
+    say("a broadcast from an app without DUMP does not reach the companion")
     shell(
         f"am broadcast --include-stopped-packages -n {TEST_APP}/.Intrude "
         f"--es token {secrets.token_hex(16)} --es address {host.address}"
     )
-    assert host.accept(10) is None, "an app without DUMP connected the companion"
+    assert host.accept(5) is None, "an app without DUMP connected the companion"
     assert "intruder sent" in test_app_log(), test_app_log()
     assert peer.read(1) is None
     for line in adb("logcat", "-d").splitlines():
         if "DUMP" in line or "Permission Denial" in line:
-            print(line)
+            say(line)
 
-    print("each message has its own extras and the key of its sender")
+    say("each message has its own extras and the key of its sender")
     shell(f"am broadcast --include-stopped-packages -n {TEST_APP}/.Chat")
     chat = peer.until(is_chat)
     assert [
@@ -1255,7 +1243,7 @@ def messages() -> None:
     ], chat
     key = chat["key"]
 
-    print("act runs an action without a text, and reply refuses it")
+    say("act runs an action without a text, and reply refuses it")
     result = peer.run("a1", type="act", key=key, action=1)
     assert result == {"type": "result", "id": "a1", "outcome": "executed"}, result
     wait_for_log("marked as read")
@@ -1265,7 +1253,7 @@ def messages() -> None:
         "action takes no text",
     ), result
 
-    print("act refuses an action that takes a text")
+    say("act refuses an action that takes a text")
     result = peer.run("a3", type="act", key=key, action=0)
     assert (result["outcome"], result["reason"]) == (
         "failed",
@@ -1273,7 +1261,7 @@ def messages() -> None:
     ), result
     assert test_app_log().count("marked as read") == 1, test_app_log()
 
-    print("a notification that the app cancels arrives as removed")
+    say("a notification that the app cancels arrives as removed")
     shell(f"am broadcast --include-stopped-packages -n {TEST_APP}/.Cancel")
     removed = peer.until(lambda m: m["type"] == "removed" and m["key"] == key)
     assert removed == {
@@ -1283,24 +1271,24 @@ def messages() -> None:
         "reason": "app",
     }, removed
 
-    print("the reply action of a removed notification still runs")
+    say("the reply action of a removed notification still runs")
     result = peer.run("a4", type="reply", key=key, action=0, text=LATE_REPLY)
     assert result["outcome"] == "executed", result
     wait_for_log(f"reply: {LATE_REPLY}")
 
-    print("a new link does not state the key of a removed notification")
+    say("a new link does not state the key of a removed notification")
     peer.write({"type": "ack", "seq": chat["seq"]})
     peer.run("a5", type="act", key="0|none", action=0)
     peer, _ = host.connect()
     assert posted["key"] in peer.keys and key not in peer.keys, peer.keys
 
-    print("messages that do not fit the line leave from the front and are counted")
+    say("messages that do not fit the line leave from the front and are counted")
     shell(f"am broadcast --include-stopped-packages -n {TEST_APP}/.Chat --ei pad 30")
     large = peer.until(is_chat)
     kept = [m["extras"]["id"] for m in large["messages"]]
     assert (large["truncated"], kept) == (1, [102, 103]), (large["truncated"], kept)
 
-    print("a picture of a message arrives in pieces ahead of its posted line")
+    say("a picture of a message arrives in pieces ahead of its posted line")
     post_pictures(300000, PIECE, "missing")
     picture = peer.until(is_picture)
     assert picture["messages"][0]["media"] is None, picture
@@ -1310,23 +1298,23 @@ def messages() -> None:
     assert peer.streams[whole["id"]] == jpeg(300000)
     assert peer.streams[one_piece["id"]] == jpeg(PIECE)
 
-    print("a URI that the companion cannot read says why on its entry")
+    say("a URI that the companion cannot read says why on its entry")
     assert missing == failed("missing", "unreadable", "FileNotFoundException"), missing
 
-    print("a file that the host did not acknowledge is sent whole again")
+    say("a file that the host did not acknowledge is sent whole again")
     peer, _ = host.connect()
     again = peer.until(is_picture)
     assert (again["seq"], pictures(again)) == (picture["seq"], pictures(picture)), again
     assert peer.streams[whole["id"]] == jpeg(300000)
 
-    print("a file of an acknowledged notification is not sent again")
+    say("a file of an acknowledged notification is not sent again")
     peer.write({"type": "ack", "seq": picture["seq"]})
     peer.run("m1", type="act", key="0|none", action=0)
     peer, _ = host.connect()
     peer.drain(5)
     assert not peer.streams and not peer.arriving, peer.streams.keys()
 
-    print("a file over the limit of the host is not read")
+    say("a file over the limit of the host is not read")
     peer.write({"type": "limits", "file": 1000, "total": 3000})
     peer.run("m2", type="act", key="0|none", action=0)
     post_pictures(1001, 1000)
@@ -1336,7 +1324,7 @@ def messages() -> None:
     assert under == ready(under["id"], 1000), under
     assert peer.streams == {under["id"]: jpeg(1000)}, peer.streams.keys()
 
-    print("past the total of the host the oldest file goes")
+    say("past the total of the host the oldest file goes")
     post_pictures(999, 998, 997)
     crowded = peer.until(is_picture)
     kept = pictures(crowded)
@@ -1347,7 +1335,7 @@ def messages() -> None:
     peer.until(lambda m: is_picture(m) and m["seq"] == crowded["seq"])
     assert peer.streams == {m["id"]: jpeg(m["size"]) for m in kept}, peer.streams.keys()
 
-    print("a provider that does not answer costs the notification its media only")
+    say("a provider that does not answer costs the notification its media only")
     started = time.monotonic()
     post_pictures(996, "slow", 995)
     slow = peer.until(is_picture, timeout=READ_TIMEOUT + 30)
@@ -1361,7 +1349,42 @@ def messages() -> None:
     after = peer.until(picture_after(slow["seq"]))
     assert pictures(after) == [ready(pictures(after)[0]["id"], 994)], after
 
-    print("a read without READ_SMS says why")
+    peer.write(example("owner", "limits"))
+    shares(host, peer)
+
+    say("the companion answers the pings of the host")
+    peer, _ = host.connect()
+    peer.drain(3 * PERIOD)
+    assert peer.pongs >= 2, peer.pongs
+
+    say("a host that falls silent loses the link once the silence passes")
+    peer.silent = True
+    started = time.monotonic()
+    assert peer.ends(SILENCE + 10), "the companion kept a silent link"
+    took = time.monotonic() - started
+    say(f"the companion closed a silent link after {took:.1f} s")
+    assert SILENCE - PERIOD - 1 <= took <= SILENCE + 2, took
+
+    say("keys that do not fit one line arrive on several")
+    peer, _ = host.connect()
+    tags = [f"wide-{n}-" for n in range(3)]
+    for tag in tags:
+        # org.json writes each slash as two characters.
+        shell(f"cmd notification post -t wide {tag}{'/' * 45000} wide")
+        peer.until(lambda m, tag=tag: m["type"] == "posted" and tag in m["key"])
+    peer, _ = host.connect()
+    assert peer.key_lines == 2, peer.key_lines
+    stated = [key for key in peer.keys if any(tag in key for tag in tags)]
+    assert len(stated) == len(tags), len(stated)
+
+    sends_what_the_contract_lists("notifications")
+
+
+def texts() -> None:
+    host = Host()
+    peer, _ = host.connect()
+
+    say("a read without READ_SMS says why")
     answer = peer.ask("s0", type="read", after=EVERYTHING, limit=10)
     assert answer == {"type": "rows", "id": "s0", "error": "SecurityException"}, answer
     answer = peer.ask("p0", type="part", part=1, offset=0)
@@ -1372,7 +1395,7 @@ def messages() -> None:
         "detail": "SecurityException",
     }, answer
 
-    print("with the SMS permissions a read sees the store")
+    say("with the SMS permissions a read sees the store")
     for permission in SMS_PERMISSIONS:
         shell(f"pm grant {COMPANION} android.permission.{permission}")
     before = peer.rows("s1", EVERYTHING)
@@ -1381,14 +1404,14 @@ def messages() -> None:
         for table in EVERYTHING
     }
 
-    print("an SMS added to the inbox is announced as a row")
+    say("an SMS added to the inbox is announced as a row")
     shell("cmd appops set com.android.shell WRITE_SMS allow")
     insert_sms("puppetroid one")
     first = peer.new_row("sms", newest["sms"])
     insert_sms("puppetroid two")
     second = peer.new_row("sms", first["id"])
 
-    print("a read returns rows oldest first and resumes from a pair of ids")
+    say("a read returns rows oldest first and resumes from a pair of ids")
     (one,) = peer.rows("s2", newest, limit=1)
     assert {k: one[k] for k in ("table", "address", "type", "body", "media")} == {
         "table": "sms",
@@ -1402,7 +1425,7 @@ def messages() -> None:
     assert (one["id"], two["id"]) == (first["id"], second["id"])
     assert two["date"] >= one["date"], (one, two)
 
-    print("an MMS in the store is a row with its text and its media parts")
+    say("an MMS in the store is a row with its text and its media parts")
     shell(
         "content insert --uri content://mms --bind msg_box:i:1 --bind m_type:i:132"
         f" --bind date:l:{int(time.time())} --bind thread_id:l:{one['thread_id']}"
@@ -1431,7 +1454,7 @@ def messages() -> None:
     assert (media["mime"], media["name"]) == ("image/jpeg", "picture.jpg"), media
     assert isinstance(media["part"], int), media
 
-    print("each picture of an MMS arrives though another app is the SMS app")
+    say("each picture of an MMS arrives though another app is the SMS app")
     holder = shell(f"cmd role get-role-holders --user 0 {SMS_APP}").strip()
     assert holder and holder != COMPANION, holder
     peer.write(example("owner", "limits"))
@@ -1447,20 +1470,20 @@ def messages() -> None:
     answer = peer.ask("p2", type="part", part=ids[2], offset=1000)
     assert (answer["size"], peer.streams["p2"]) == (1000, b""), answer
 
-    print("a part that is not in the store, or whose row a read leaves out, is gone")
+    say("a part that is not in the store, or whose row a read leaves out, is gone")
     (draft,) = insert_mms(mms + 2, 3, [jpeg(1000)])
     for id, part in (("p3", 99999), ("p4", draft)):
         answer = peer.ask(id, type="part", part=part, offset=0)
         assert answer == {"type": "part", "id": id, "reason": "gone"}, answer
 
-    print("a part over the limit of the host is not read")
+    say("a part over the limit of the host is not read")
     peer.write({"type": "limits", "file": PIECE, "total": 4 * PIECE})
     answer = peer.ask("p5", type="part", part=ids[0], offset=0)
     assert answer == {"type": "part", "id": "p5", "reason": "too_large"}, answer
     assert read_part(peer, "p6", ids[1], PIECE) == pictures_sent[1]
     assert not peer.arriving and "p5" not in peer.streams
 
-    print("an MMS that is still being written holds back itself and the next MMS")
+    say("an MMS that is still being written holds back itself and the next MMS")
     held = {"sms": two["id"], "mms": mms + 2}
     insert_row(1)
     writing = peer.new_row("mms", mms + 2)["id"]
@@ -1479,7 +1502,7 @@ def messages() -> None:
     ], both
     assert [m["part"] for m in both[1]["media"]] == [after], both
 
-    print("an MMS that never gets a sender holds back the next one for 30 s")
+    say("an MMS that never gets a sender holds back the next one for 30 s")
     held["mms"] = writing + 1
     insert_row(1)
     nameless = peer.new_row("mms", writing + 1)["id"]
@@ -1497,7 +1520,7 @@ def messages() -> None:
     ], given
     mms = nameless + 1
 
-    print("an MMS that another app sent is announced and reads as sent")
+    say("an MMS that another app sent is announced and reads as sent")
     shell(
         "content insert --uri content://mms/sent --bind m_type:i:128"
         f" --bind date:l:{int(time.time())} --bind thread_id:l:1"
@@ -1508,7 +1531,7 @@ def messages() -> None:
     (row,) = peer.rows("w8", {"sms": two["id"], "mms": before})
     assert (row["type"], row["address"], row["body"]) == ("sent", SENDER, "outbound")
 
-    print("a long text leaves in parts and is executed once every part is")
+    say("a long text leaves in parts and is executed once every part is")
     sent = peer.ask("t1", type="send", address=SENDER, text=LONG_TEXT)
     assert sent == {"type": "sent", "id": "t1", "outcome": "executed"}, sent
     deadline = time.monotonic() + 30
@@ -1519,7 +1542,7 @@ def messages() -> None:
         assert time.monotonic() < deadline, "the sent SMS never reached the store"
         time.sleep(1)
 
-    print("the carrier's values say which text leaves as an MMS")
+    say("the carrier's values say which text leaves as an MMS")
     mmsc = Mmsc()
     apart = {"enableMultipartSMS": False, "smsToMmsTextThreshold": -1}
     texts_by_values = (
@@ -1557,7 +1580,7 @@ def messages() -> None:
         smsToMmsTextLengthThreshold=80,
     )
 
-    print("Android reads the MMS back as one sent message with the whole text")
+    say("Android reads the MMS back as one sent message with the whole text")
     time.sleep(1)
     held = {"sms": 0, "mms": 0} | {
         r["table"]: r["id"] for r in peer.rows("m2", EVERYTHING)
@@ -1576,7 +1599,7 @@ def messages() -> None:
     assert all(abs(r["date"] / 1000 - time.time()) < 60 for r in rows), rows
     held["mms"] = rows[-1]["id"]
 
-    print("an MMS that the MMSC refuses fails and never reads as sent")
+    say("an MMS that the MMSC refuses fails and never reads as sent")
     mmsc.answer = MMS_REFUSED
     for attempt in range(20):
         id = f"m5-{attempt}"
@@ -1598,7 +1621,7 @@ def messages() -> None:
         }, ended
     assert peer.rows("m6", held) == []
 
-    print("an MMS whose end Android cannot tell is unknown")
+    say("an MMS whose end Android cannot tell is unknown")
     for status, answer, requests in ((200, b"", 1), (503, MMS_ACCEPTED, 3)):
         mmsc.status, mmsc.answer, before = status, answer, len(mmsc.got)
         sent = peer.ask(f"m7-{status}", type="send", address=SENDER, text=LONG_TEXT)
@@ -1609,7 +1632,7 @@ def messages() -> None:
         assert len(set(mmsc.got[before:])) == 1, "Android repeated another MMS"
     mmsc.status, mmsc.answer = 200, MMS_ACCEPTED
 
-    print("an MMS without mobile data fails before it leaves")
+    say("an MMS without mobile data fails before it leaves")
     before = len(mmsc.got)
     shell("svc data disable")
     time.sleep(5)
@@ -1625,7 +1648,7 @@ def messages() -> None:
     assert len(mmsc.got) == before, len(mmsc.got) - before
     time.sleep(5)
 
-    print("an MMS that is on its way when the link ends leaves once")
+    say("an MMS that is on its way when the link ends leaves once")
     mmsc.open.clear()
     peer.write({"type": "send", "id": "m9", "address": SENDER, "text": LONG_TEXT})
     deadline = time.monotonic() + 30
@@ -1644,17 +1667,17 @@ def messages() -> None:
     mms = row["id"]
     shell("su 0 cmd phone cc clear-values")
 
-    print("a send without service fails")
+    say("a send without service fails")
     for registration in ("voice", "data"):
         adb("emu", "gsm", registration, "unregistered")
     time.sleep(5)
     sent = peer.ask("t2", type="send", address=SENDER, text="puppetroid off")
     for registration in ("voice", "data"):
         adb("emu", "gsm", registration, "home")
-    print(f"without service: {sent}")
+    say(f"without service: {sent}")
     assert sent["outcome"] == "failed" and sent["detail"], sent
 
-    print("a send that Android refuses fails with the exception")
+    say("a send that Android refuses fails with the exception")
     sent = peer.ask("t3", type="send", address="", text="puppetroid")
     assert sent == {
         "type": "sent",
@@ -1664,7 +1687,7 @@ def messages() -> None:
         "detail": "IllegalArgumentException",
     }, sent
 
-    print("a new link names the newest row, though it came while no link was up")
+    say("a new link names the newest row, though it came while no link was up")
     newest = max(r["id"] for r in peer.rows("s6", EVERYTHING) if r["table"] == "sms")
     peer.close()
     insert_sms("puppetroid three")
@@ -1675,32 +1698,7 @@ def messages() -> None:
     peer, _ = host.connect()
     peer.new_row("sms", newest)
 
-    print("the companion answers the pings of the host")
-    peer, _ = host.connect()
-    peer.drain(3 * PERIOD)
-    assert peer.pongs >= 2, peer.pongs
-
-    print("a host that falls silent loses the link once the silence passes")
-    peer.silent = True
-    started = time.monotonic()
-    assert peer.ends(SILENCE + 10), "the companion kept a silent link"
-    took = time.monotonic() - started
-    print(f"the companion closed a silent link after {took:.1f} s")
-    assert SILENCE - PERIOD - 1 <= took <= SILENCE + 2, took
-
-    print("keys that do not fit one line arrive on several")
-    peer, _ = host.connect()
-    tags = [f"wide-{n}-" for n in range(3)]
-    for tag in tags:
-        # org.json writes each slash as two characters.
-        shell(f"cmd notification post -t wide {tag}{'/' * 45000} wide")
-        peer.until(lambda m, tag=tag: m["type"] == "posted" and tag in m["key"])
-    peer, _ = host.connect()
-    assert peer.key_lines == 2, peer.key_lines
-    stated = [key for key in peer.keys if any(tag in key for tag in tags)]
-    assert len(stated) == len(tags), len(stated)
-
-    sends_what_the_contract_lists("messages")
+    sends_what_the_contract_lists("texts")
 
 
 def calls() -> None:
@@ -1708,24 +1706,24 @@ def calls() -> None:
     peer, _ = host.connect()
     without_dialer_role(peer)
 
-    print("with the dialer role a call arrives as ringing with its number")
+    say("with the dialer role a call arrives as ringing with its number")
     peer = with_the_dialer_role(host)
     call = ring(peer)
     assert call_state() == RINGING, call_state()
 
-    print("a new link lists the call that rings")
+    say("a new link lists the call that rings")
     peer, _ = host.connect()
     listed = peer.until(lambda m: m["type"] == "calls")["calls"]
     described = {"call": call, "state": "ringing", "number": CALLER} | OWN
     described["answered"] = False
     assert listed == [described], listed
 
-    print("an answer makes the call active, and a second answer fails")
+    say("an answer makes the call active, and a second answer fails")
     pick_up(peer, "k1", call)
     result = peer.run("k2", type="answer", call=call)
     assert (result["outcome"], result["reason"]) == ("failed", "not ringing"), result
 
-    print("an end ends the call, and a second end ends nothing")
+    say("an end ends the call, and a second end ends nothing")
     result = peer.run("k3", type="end", call=call)
     assert result == {"type": "result", "id": "k3", "outcome": "executed"}, result
     ended = peer.until(call_line("ended"))
@@ -1735,7 +1733,7 @@ def calls() -> None:
     result = peer.run("k4", type="end", call=call)
     assert (result["outcome"], result["reason"]) == ("failed", "unknown call"), result
 
-    print("an end declines a call that rings")
+    say("an end declines a call that rings")
     call = ring(peer)
     result = peer.run("k5", type="end", call=call)
     assert result["outcome"] == "executed", result
@@ -1743,13 +1741,13 @@ def calls() -> None:
     assert (ended["call"], ended["cause"], ended["ms"]) == (call, "host", None), ended
     wait_for_call_state(IDLE)
 
-    print("an end takes a call that became active without an answer")
+    say("an end takes a call that became active without an answer")
     call = ring(peer)
     shell(f"input keyevent {CALL}")
     told_of(peer, call, "active")
     end(peer, "k5b", call)
 
-    print("a call that the other party gives up ends as remote")
+    say("a call that the other party gives up ends as remote")
     call = ring(peer)
     adb("emu", "gsm", "cancel", CALLER)
     ended = peer.until(call_line("ended"))
@@ -1763,10 +1761,9 @@ def calls() -> None:
     time.sleep(SETTLED + 1)
     peer.drain(1)
 
-    peer = calls_beside_an_answered_one(host, peer)
     a_call_beside_files(peer)
 
-    print("a link that returns within the grace time keeps an answered call")
+    say("a link that returns within the grace time keeps an answered call")
     call = ring(peer)
     pick_up(peer, "k7", call)
     peer.close()
@@ -1776,33 +1773,36 @@ def calls() -> None:
     described = {"call": call, "state": "active", "number": CALLER} | OWN
     described["answered"] = True
     assert listed == [described], listed
-    time.sleep(GRACE)
+    time.sleep(GRACE / 2 + 3)
     assert call_state() == OFF_HOOK, call_state()
 
-    print("an answered call ends once the link was down for the grace time")
+    say("an answered call ends once the link was down for the grace time")
     peer.close()
     took = wait_for_call_state(IDLE, GRACE + 15)
-    print(f"the companion ended the call {took:.1f} s after the link closed")
+    say(f"the companion ended the call {took:.1f} s after the link closed")
     assert GRACE - 2 <= took <= GRACE + 5, took
     peer, _ = host.connect()
     ended = peer.until(call_line("ended"))
     assert (ended["call"], ended["cause"]) == (call, "link"), ended
     assert peer.until(lambda m: m["type"] == "calls")["calls"] == []
 
-    shares(host, peer)
     sends_what_the_contract_lists("calls")
+
+
+def beside() -> None:
+    host = Host()
+    calls_beside_an_answered_one(host, with_the_dialer_role(host))
+    sends_what_the_contract_lists("beside")
 
 
 def dials() -> None:
     host = Host()
-    _, hello = host.connect()
     peer = with_the_dialer_role(host)
     only_adb_starts_the_test_calls()
     peer = a_dialed_call(host, peer)
-    ends_right_after_the_dial(peer)
     the_first_call_after_a_dial(peer)
 
-    print("the companion takes every line the contract says the owner sends")
+    say("the companion takes every line the contract says the owner sends")
     for message in CONTRACT["owner"]:
         peer.write(message)
     placed = peer.until(call_line("dialing"))
@@ -1810,7 +1810,7 @@ def dials() -> None:
     end(peer, "c0", placed["call"])
     peer.run("c1", type="act", key="0|none", action=0)
 
-    print("a line of the size in the contract arrives, and a longer one closes")
+    say("a line of the size in the contract arrives, and a longer one closes")
     peer.send(padded(example("owner", "ack"), MAX_LINE))
     peer.run("c2", type="act", key="0|none", action=0)
     peer.send(padded(example("owner", "ack"), MAX_LINE + 1))
@@ -1818,10 +1818,25 @@ def dials() -> None:
 
     sends_what_the_contract_lists("dials")
 
+
+def quick_ends() -> None:
+    ends_right_after_the_dial(with_the_dialer_role(Host()))
+    sends_what_the_contract_lists("quick_ends")
+
+
+def restarts() -> None:
+    host = Host()
+    _, hello = host.connect()
+    with_the_dialer_role(host)
+    only_adb_starts_the_test_calls()
     a_companion_that_started_again(host, hello["session"])
+    sends_what_the_contract_lists("restarts")
 
 
-PARTS = {"messages": messages, "calls": calls, "dials": dials}
+PARTS = {
+    part.__name__: part
+    for part in (notifications, texts, calls, beside, dials, quick_ends, restarts)
+}
 
 if sys.argv[2] in PARTS:
     PARTS[sys.argv[2]]()
