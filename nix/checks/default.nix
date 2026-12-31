@@ -162,6 +162,16 @@ in
     module = nixosModules.default;
     inherit (packages) companion-test;
   };
+  companion-calls = androidPkgs.callPackage ./vm/companion.nix {
+    module = nixosModules.default;
+    inherit (packages) companion-test;
+    part = "calls";
+  };
+  companion-dials = androidPkgs.callPackage ./vm/companion.nix {
+    module = nixosModules.default;
+    inherit (packages) companion-test;
+    part = "dials";
+  };
   notifications = androidPkgs.callPackage ./vm/notifications.nix {
     module = nixosModules.default;
     inherit (packages) companion-test;

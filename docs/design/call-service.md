@@ -331,9 +331,9 @@ key makes no second hold.
 
 ### Android versions
 
-The default `companion` check runs the full suite on API 34. To test the
-dialer with notification access on the three emulator images, run this from
-the repository root.
+The checks `companion`, `companion-calls` and `companion-dials` run the full
+suite on API 34, a part each. To test the dialer with notification access on
+the three emulator images, run this from the repository root.
 
 ```sh
 nix build --no-link --impure --expr '

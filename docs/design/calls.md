@@ -729,7 +729,7 @@ companion then does it with `Call.unhold()`, when all of this holds for 2 second
 Android tells of a change of the mode since version 12. On Android 11 the companion
 leaves each hold alone.
 
-In the check `companion` on the Android 14 emulator, the answered call was active
+In the check `companion-calls` on the Android 14 emulator, the answered call was active
 2.07 seconds after the call of an app that Telecom listed. The call of an app that
 hides, which was taken within the 2 seconds, went on.
 

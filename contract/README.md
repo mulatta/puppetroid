@@ -539,7 +539,7 @@ one commit that holds the side that sends, the side that reads, and the file.
 
 | File | What it lists | Checked by |
 | --- | --- | --- |
-| `companion.json` | the companion link: the commands that start the companion, the longest line, and an example of each kind of line each side sends | `tests/test_contract_companion.py` for the owner, `android/companion/host_check.py` in the flake check `companion` for the companion |
+| `companion.json` | the companion link: the commands that start the companion, the longest line, and an example of each kind of line each side sends | `tests/test_contract_companion.py` for the owner, `android/companion/host_check.py` in the flake checks `companion`, `companion-calls` and `companion-dials` for the companion |
 | `uiautomator.json` | the uiautomator link: how the owner starts the server and reaches it, and each JSON-RPC method the owner calls with the kinds of its params and its result | `tests/test_contract_uiautomator.py` for the owner, `android/uiautomator/check_contract.py` in the flake check `uiautomator-contract` for the server |
 
 The companion link has a version in `hello` all the same. An owner and a
