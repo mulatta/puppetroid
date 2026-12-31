@@ -804,6 +804,27 @@ public final class Tests {
             check(!new Fetched(10).completes(10, 10));
         });
 
+        test("the tone of a phone call that ends is no call of an app, and a voice that goes on is", () -> {
+            for (int ending : new int[] {Call.STATE_DISCONNECTING, Call.STATE_DISCONNECTED}) {
+                Handler.pass(60000);
+                link();
+                Call call = dialed(Call.STATE_ACTIVE);
+                becomes(call, ending);
+                Apps.plays = true;
+                Calls.look();
+                same(false, told("app").contains(true));
+                if (ending == Call.STATE_DISCONNECTING) {
+                    becomes(call, Call.STATE_DISCONNECTED);
+                }
+                same(false, told("app").contains(true));
+                Handler.pass(Apps.SETTLED_MS);
+                Calls.look();
+                same(true, last().opt("app"));
+                Apps.plays = false;
+                Calls.look();
+            }
+        });
+
         test("a companion that is no dialer goes on and dials nothing", () -> {
             Telecom.isDialer = false;
             link();

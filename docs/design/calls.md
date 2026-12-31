@@ -709,8 +709,9 @@ of an app's, and shows nothing for it.
 The companion looks at the mode and the players only while it is the dialer. Beside a
 call that Telecom lists they show the same app a second time, as a call of its own.
 Android plays a tone of its own with that usage for about a second after a phone
-call. A voice that begins within 2 seconds after one therefore counts only when it
-still plays after them.
+call, sometimes before Telecom tells the companion that the call is over. A voice that
+begins while a phone call disconnects, or within 2 seconds after it, therefore counts
+only when it still plays after them.
 
 A `held` line says in `explained` whether another call explains the hold: another
 call of Telecom that does not only ring, or a voice that plays. The audio mode does

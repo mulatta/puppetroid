@@ -203,6 +203,7 @@ public final class Calls extends InCallService {
             Apps.phoneCallEnded();
             seeksAwake = SEEKS;
         } else if (state == Call.STATE_DISCONNECTING) {
+            Apps.phoneCallEnded();
             entry.endAt = Math.min(entry.endAt, SystemClock.elapsedRealtime() + AGAIN_MS);
         } else if (entry.endAt != NEVER) {
             hangUp(entry);
