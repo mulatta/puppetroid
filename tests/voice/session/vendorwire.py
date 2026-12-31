@@ -179,9 +179,9 @@ class Qwen:
             while self.holds:
                 await asyncio.sleep(0.01)
                 await answer.write(bytes(2))
-        except ConnectionError:
+        except (ConnectionError, asyncio.CancelledError):
             self.cancelled += 1
             self.holds = False
-            return answer
+            raise
         self.read.append(asked["input"])
         return answer

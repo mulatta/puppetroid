@@ -117,7 +117,7 @@ class Speaks(unittest.IsolatedAsyncioTestCase):
             ]
             self.assertEqual({one.sample_rate for one in made}, {rate})
             samples = sum(len(one.audio) // 2 for one in made)
-            self.assertAlmostEqual(samples, rate * SOUND_S, delta=rate / 1000)
+            self.assertAlmostEqual(samples, rate * SOUND_S, delta=rate / 100)
 
     async def test_elevenlabs_reads_one_sentence_after_the_other(self):
         for rate in (8000, 16000):

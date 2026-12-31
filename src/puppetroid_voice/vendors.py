@@ -37,6 +37,11 @@ class ElevenLabsTts(ElevenLabsTTSService):
         self._stopped: str | None = None
         self._free = asyncio.Event()
         self._free.set()
+        self._connecting = asyncio.Lock()
+
+    async def _connect_websocket(self) -> None:
+        async with self._connecting:
+            await super()._connect_websocket()
 
     async def tts_process_generator(
         self, context_id: str, generator: AsyncGenerator[Frame | None]
