@@ -636,7 +636,7 @@
       "result": {}
     },
     "lease.open": {
-      "description": "Takes the device's write turn, with a timeout.",
+      "description": "Takes the device's write turn, with a timeout. The request waits for the turn, also while an agent [holds the screen](../design/screen.md#the-hold-of-an-agent). A lease of the CLI does not wait for a hold and ends it.",
       "peers": [
         "screen",
         "cli"
@@ -1088,6 +1088,15 @@
           "description": "The count of the writes that ran on the device. See [A phone op outside a lease](../design/screen.md#a-phone-op-outside-a-lease)."
         }
       }
+    },
+    "screen.done": {
+      "description": "Ends the [hold](../design/screen.md#the-hold-of-an-agent) of the adapter on its device, so that who waits for the screen gets it. An op that still runs goes on to its end. Without a hold the op does nothing, so an adapter may send it twice. The next phone op outside a lease begins a new hold.",
+      "peers": [
+        "screen"
+      ],
+      "turn": "none",
+      "args": {},
+      "result": {}
     },
     "screen.scroll": {
       "description": "Searches the container for the target and scrolls it in `direction`. `found` says whether the target is in view at the end. A container that matches no node or several fails the op as a selector of `input.tap` does, and nothing scrolls.",

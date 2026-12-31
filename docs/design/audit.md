@@ -18,7 +18,7 @@ Each record is one JSON object on one line:
 | `id` | Counts up by one for each record. When the owner starts, it continues from the last record in the newest file |
 | `time` | Seconds since the epoch, to the millisecond |
 | `prev` | `sha256:` and the SHA-256 of the line of the record before, without its newline. `null` in the first record |
-| `kind` | `op`, `maintenance`, `lease`, `link`, `call`, `run`, `popup`, `server`, `adb`, `audio_link`, or `pairing` |
+| `kind` | `op`, `maintenance`, `lease`, `hold`, `link`, `call`, `run`, `popup`, `server`, `adb`, `audio_link`, or `pairing` |
 
 A field that has no value is left out, except `call` in an `audio_link` record
 with `event` `audio`, which is null without a call. The other fields depend on
@@ -29,6 +29,7 @@ with `event` `audio`, which is null without a call. The other fields depend on
 | `op` | The owner answers a request on its socket, refuses it, or drops it because its connection closed | `peer`, `device`, `op`, `args`, `ref`, `result`, `ms`, `count`, `adb`, `run`, `claim`, `app`, `content` |
 | `maintenance` | The same, for a [maintenance op](owner.md#maintenance-ops), and for a `lease.open` that brings a `script` | The fields of `op` |
 | `lease` | A lease gets the write turn, and when that lease ends | `peer`, `device`, `event` (`opened` or `ended`), `timeout` when it opened, and `grant`, the name of the macro, when it opened with one, `why` when it ended |
+| `hold` | [The hold of an agent](screen.md#the-hold-of-an-agent) begins, and when it ends | `peer`, `device`, `event` (`began` or `ended`), and `why` when it ended: `idle`, `done`, `timeout`, `lease`, `gone` or `unregistered` |
 | `link` | The companion link comes up, and when a link that was up closes | `device`, `event` (`up` or `closed`), `session` when it came up, `why` when it closed |
 | `call` | A call of the phone rings or is dialed, becomes active, and ends, as the companion reports it. A call of an app has no record | `device`, `event` (`ringing`, `dialed`, `answered`, or `ended`), `call`, `number`, `peer`, `why` and `ms` when it ended, `audio_in` and `audio_out` when an audio link was declared. See below |
 | `run` | A reconcile run starts and ends | `device`, `event` (`start` or `end`), `findings` (their count) and `ms` at the end. An end without `findings` is a run that the owner stopped, or one whose device left the config before its turn |

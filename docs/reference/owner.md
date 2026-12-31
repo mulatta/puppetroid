@@ -107,6 +107,7 @@ The audit rule of an argument says what the op's record keeps of it.
 | [`screen.wait`](#screenwait) | `screen`, `cli` |  | `lease or alone` |
 | [`screen.info`](#screeninfo) | `screen`, `cli` |  | `lease or alone` |
 | [`screen.toast`](#screentoast) | `screen`, `cli` |  | `lease or alone` |
+| [`screen.done`](#screendone) | `screen` |  | `none` |
 | [`screen.scroll`](#screenscroll) | `screen`, `cli` |  | `lease or seen` |
 | [`input.tap`](#inputtap) | `screen`, `cli` |  | `lease or seen` |
 | [`input.text`](#inputtext) | `screen`, `cli` |  | `lease or seen` |
@@ -474,7 +475,7 @@ The result is `{}`.
 
 ### `lease.open`
 
-Takes the device's write turn, with a timeout.
+Takes the device's write turn, with a timeout. The request waits for the turn, also while an agent [holds the screen](../design/screen.md#the-hold-of-an-agent). A lease of the CLI does not wait for a hold and ends it.
 
 - Peers: `screen`, `cli`
 - Claim: none
@@ -705,6 +706,18 @@ The result is a JSON object of these fields:
 | --- | --- | --- | --- | --- |
 | `text` | `string` or `null` | yes |  | The text of the last toast since the server started, or null. |
 | `version` | `integer` | yes |  | The count of the writes that ran on the device. See [A phone op outside a lease](../design/screen.md#a-phone-op-outside-a-lease). |
+
+### `screen.done`
+
+Ends the [hold](../design/screen.md#the-hold-of-an-agent) of the adapter on its device, so that who waits for the screen gets it. An op that still runs goes on to its end. Without a hold the op does nothing, so an adapter may send it twice. The next phone op outside a lease begins a new hold.
+
+- Peers: `screen`
+- Claim: none
+- Turn: `none`
+
+It takes no arguments.
+
+The result is `{}`.
 
 ### `screen.scroll`
 

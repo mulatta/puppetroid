@@ -3055,6 +3055,67 @@ null
 
 
 
+## puppetroid\.devices\.\<name>\.holdIdle
+
+
+
+The seconds that an adapter with the screen or with a list of apps,
+such as ` puppetroid.adapters.<name>.screenMcp `, keeps the
+screen after its last
+[phone op outside a lease](\.\./design/screen\.md\#a-phone-op-outside-a-lease),
+so that no other party writes to the phone between two of its ops\.
+[The hold of an agent](\.\./design/screen\.md\#the-hold-of-an-agent)
+says who waits meanwhile\. 0 ends the hold with each op\. It belongs to
+the device, because it holds off reconcile and every other adapter,
+so an adapter that sets it in ` requires ` fails evaluation and
+parsing\.
+
+
+
+*Type:*
+integer between 0 and 86400 (both inclusive)
+
+
+
+*Default:*
+
+```nix
+30
+```
+
+*Declared by:*
+ - [nix/modules/device\.nix](../../nix/modules/device.nix)
+
+
+
+## puppetroid\.devices\.\<name>\.holdTimeout
+
+
+
+The longest time in seconds that such a hold lasts from the start of its
+first op, however many ops follow\. Whoever waits then goes first, and
+the next op waits behind them\. It belongs to the device, as
+` holdIdle ` does, and an adapter that sets it in ` requires `
+fails evaluation and parsing\.
+
+
+
+*Type:*
+integer between 1 and 86400 (both inclusive)
+
+
+
+*Default:*
+
+```nix
+300
+```
+
+*Declared by:*
+ - [nix/modules/device\.nix](../../nix/modules/device.nix)
+
+
+
 ## puppetroid\.devices\.\<name>\.idleScreen
 
 
@@ -3122,8 +3183,6 @@ null
 
 
 ## puppetroid\.devices\.\<name>\.keepApps
-
-
 
 Patterns of third-party apps that ` unlistedApps = "remove" ` leaves
 on the phone, such as apps that a person installs from the store\. A
@@ -3199,6 +3258,8 @@ integer between 1 and 86400 (both inclusive)
 
 
 ## puppetroid\.devices\.\<name>\.lockOnUnplug
+
+
 
 ` true ` locks the phone when it loses USB power\. The owner installs
 the companion, allows it as a notification listener, and makes it

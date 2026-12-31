@@ -128,6 +128,18 @@ class LeaseRecord:
     grant: str | None = None
 
 
+type HoldEnd = Literal["done", "idle", "timeout", "lease", "gone", "unregistered"]
+
+
+@dataclass(frozen=True)
+class HoldRecord:
+    kind: ClassVar[str] = "hold"
+    peer: str
+    device: str
+    event: Literal["began", "ended"]
+    why: HoldEnd | None = None
+
+
 @dataclass(frozen=True)
 class LinkRecord:
     kind: ClassVar[str] = "link"
@@ -265,6 +277,7 @@ class Work:
 type Record = (
     OpRecord
     | LeaseRecord
+    | HoldRecord
     | LinkRecord
     | CallRecord
     | AudioLinkRecord

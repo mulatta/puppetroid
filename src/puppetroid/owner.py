@@ -9,7 +9,7 @@ import signal
 import socket
 import subprocess
 import time
-from collections import defaultdict
+from collections import Counter, defaultdict
 from collections.abc import (
     AsyncGenerator,
     AsyncIterator,
@@ -28,6 +28,7 @@ from pathlib import Path
 from typing import Any, Literal
 
 from . import bond, credential, helper, pairing
+from .adapter.access import Apps, Whole
 from .adapter.request import CLOSED, TIMED_OUT, RequestError, not_free
 from .adapter.stderr import log
 from .adb import PhoneGone, connect, reached
@@ -35,6 +36,8 @@ from .audio import Talk
 from .audit import (
     SCOPE,
     Audit,
+    HoldEnd,
+    HoldRecord,
     Journal,
     LeaseRecord,
     Ledger,
@@ -83,6 +86,7 @@ from .tell import Ends, LinkState
 from .turn import (
     RECONCILE,
     DeviceTurn,
+    Hold,
     Lease,
     LeaseError,
     Single,
@@ -267,6 +271,9 @@ class Owner:
         self.popups: dict[str, tuple[Popup, ...]] = {}
         self.cli_lease_timeouts: dict[str, int] = {}
         self.server_idle: dict[str, int] = {}
+        self.hold_idle: dict[str, int] = {}
+        self.hold_timeouts: dict[str, int] = {}
+        self.greeted: Counter[str] = Counter()
         self.companions: dict[str, Companion] = {}
         self.talks: dict[Talk, str] = {}
         self.installs: dict[str, Installs] = defaultdict(Installs)
@@ -308,6 +315,8 @@ class Owner:
         self.popups = config.popups
         self.cli_lease_timeouts = config.cli_lease_timeouts
         self.server_idle = config.server_idle
+        self.hold_idle = config.hold_idle
+        self.hold_timeouts = config.hold_timeouts
         self.audit.keep(config.content_days)
         self.config_hash = hashlib.sha256(data).hexdigest()
         self.config_error = None
@@ -421,6 +430,12 @@ class Owner:
                     case Cli(uid):
                         if self.peers.identify(uid) != lease.holder:
                             self.end_lease(lease, f"uid {uid} is no longer an operator")
+            hold = turn.hold
+            if hold is not None:
+                spec = self.adapters.get(hold.holder.adapter)
+                screen = spec.screen if spec and spec.device == name else None
+                if not isinstance(screen, Whole | Apps):
+                    self._end_hold(name, "unregistered")
 
     def _touch(self) -> None:
         self.changed.set()
@@ -490,7 +505,16 @@ class Owner:
     def _advance(self, name: str) -> None:
         if self.stopping:
             return
-        party = self.turns[name].grant()
+        turn = self.turns[name]
+        held = turn.hold
+        party = turn.grant()
+        if held is not None and turn.hold is not held:
+            self._hold_ended(name, held, "lease")
+        if turn.hold is not None and turn.hold is not held:
+            who = label(turn.hold.holder)
+            self.audit.record(HoldRecord(who, name, "began"))
+        if turn.hold is not None:
+            self._watch_hold(name, turn.hold)
         if isinstance(party, Lease):
             longest = self.longest_leases(party.holder).get(name, party.timeout)
             party.timeout = min(party.timeout, longest)
@@ -509,7 +533,7 @@ class Owner:
                 party.timeout, self.end_lease, party, TIMED_OUT
             )
         elif isinstance(party, Single):
-            self._spawn(self._hold(name, party.run()))
+            self._spawn(self._in_turn(name, party.run()))
         elif party is not None:
             self._spawn(self._reconcile(name))
 
@@ -518,7 +542,35 @@ class Owner:
         self.tasks.add(task)
         task.add_done_callback(self.tasks.discard)
 
-    async def _hold[T](self, name: str, work: Coroutine[Any, Any, T]) -> T:
+    def _watch_hold(self, name: str, hold: Hold) -> None:
+        ends, why = self.turns[name].hold_ends(hold)
+        loop = asyncio.get_running_loop()
+        left = ends - time.monotonic()
+        hold.set_timer(loop.call_later(left, self._end_hold, name, why))
+
+    def _end_hold(self, name: str, why: HoldEnd) -> None:
+        turn = self.turns[name]
+        hold = turn.hold
+        if hold is None or self.stopping:
+            return
+        turn.end_hold()
+        self._hold_ended(name, hold, why)
+        self._advance(name)
+
+    def _hold_ended(self, name: str, hold: Hold, why: HoldEnd) -> None:
+        self.audit.record(HoldRecord(label(hold.holder), name, "ended", why))
+
+    def end_hold_of(self, adapter: str, why: HoldEnd) -> None:
+        for name, turn in self.turns.items():
+            if turn.hold is not None and turn.hold.holder.adapter == adapter:
+                self._end_hold(name, why)
+
+    def adapter_left(self, adapter: str) -> None:
+        self.greeted[adapter] -= 1
+        if not self.greeted[adapter]:
+            self.end_hold_of(adapter, "gone")
+
+    async def _in_turn[T](self, name: str, work: Coroutine[Any, Any, T]) -> T:
         try:
             return await work
         finally:
@@ -551,7 +603,7 @@ class Owner:
             ended = self.audit.record(
                 LeaseRecord(label(lease.holder), name, "ended", why=why)
             )
-            self._spawn(self._hold(name, self._drain(lease, ended)))
+            self._spawn(self._in_turn(name, self._drain(lease, ended)))
 
     async def op[T](
         self, lease: Lease, work: Callable[[Uiautomator], T], writes: bool = False
@@ -719,6 +771,7 @@ class Owner:
     async def alone[T](
         self,
         name: str,
+        holder: AdapterUser,
         work: Callable[[Uiautomator], T],
         seen: int | None,
         look: Callable[[Uiautomator], dict[str, Any]] | None = None,
@@ -734,7 +787,8 @@ class Owner:
             writes = seen is not None
             return await self._serve(name, work, writes, current, writes, look)
 
-        return await self._single(name, run, partial(self._rest, name))
+        hold = Hold(holder, self.hold_idle[name], self.hold_timeouts[name])
+        return await self._single(name, run, partial(self._rest, name), holder, hold)
 
     async def _rest(self, name: str) -> None:
         turn = self.turns[name]
@@ -753,6 +807,8 @@ class Owner:
         name: str,
         work: Callable[[], Coroutine[Any, Any, T]],
         after: Callable[[], Coroutine[Any, Any, None]] | None = None,
+        holder: Peer | None = None,
+        hold: Hold | None = None,
     ) -> T:
         async def run() -> None:
             SCOPE.set(scope)
@@ -768,7 +824,8 @@ class Owner:
         if self.stopping:
             raise Stopping("the owner is stopping")
         scope = SCOPE.get()
-        single = Single(run, asyncio.get_running_loop().create_future())
+        answer = asyncio.get_running_loop().create_future()
+        single = Single(run, answer, holder, hold)
         self.turns[name].ask(single)
         self._advance(name)
         try:
@@ -811,13 +868,13 @@ class Owner:
             finally:
                 lease.ops.release()
 
-        lease = turn.holder
-        if lease is not None and lease.holder == holder:
+        lease = turn.user
+        if isinstance(lease, Lease) and lease.holder == holder:
             await lease.ops.acquire()
             if lease.ended is None:
                 return await self._to_its_end(run_in(lease))
             lease.ops.release()
-        return await self._single(name, run, partial(self._rest, name))
+        return await self._single(name, run, partial(self._rest, name), holder)
 
     async def observe(self, name: str, packages: Sequence[Package]) -> dict[str, Any]:
         return await self._write(observe_device, name, packages)
@@ -849,7 +906,7 @@ class Owner:
 
     def _cool(self, name: str) -> None:
         if not self.stopping and self.turns[name].cool():
-            self._spawn(self._hold(name, self._stop_warm(name, "idle")))
+            self._spawn(self._in_turn(name, self._stop_warm(name, "idle")))
 
     async def _stop_warm(self, name: str, why: Literal["idle", "stopping"]) -> None:
         stopped = self.audit.record(ServerRecord(name, "stopped", why))
@@ -963,7 +1020,7 @@ class Owner:
         SCOPE.set(Scope(self.audit, start))
         try:
             with contextlib.suppress(Stopping):
-                ran = await self._hold(name, self._run_once(name))
+                ran = await self._in_turn(name, self._run_once(name))
                 if ran is not None:
                     config_hash, findings = ran
                     if name in self.audio_links:

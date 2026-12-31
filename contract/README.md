@@ -131,7 +131,8 @@ it as well, and so does the value `outside_grant` of `unread`, which only an
 adapter with `apps` meets. `why` of an `ended` event may be
 `audio_link` or `unattended` only on a device that declares an audio link, so
 these values keep it as well. `held` on `call.end` keeps it too: an owner from
-before reads over it, and then ends the call in any state.
+before reads over it, and then ends the call in any state. The op `screen.done`
+keeps it as well.
 
 Version 2 came with `given` on `call.audio` and the frames `given` and
 `carried`. The argument is optional and only an adapter that asks gets the
@@ -209,8 +210,8 @@ whenever the owner named one.
 | Turn | The op |
 | --- | --- |
 | `lease` | needs a lease of its connection, and runs inside that lease's turn |
-| `lease or alone` | runs inside a lease of its connection; an adapter with `screen` and no lease may run it alone, and it then waits for the turn and holds it for this op |
-| `lease or seen` | runs inside a lease of its connection; an adapter with `screen` and no lease may run it alone with `seen`, and the owner refuses it with `stale` when another write ran since that version |
+| `lease or alone` | runs inside a lease of its connection; an adapter with `screen` and no lease may run it alone. It then waits for the turn, has it for this op, and begins or goes on with [the adapter's hold](../docs/design/screen.md#the-hold-of-an-agent) |
+| `lease or seen` | runs inside a lease of its connection; an adapter with `screen` and no lease may run it alone with `seen`, in its hold too, and the owner refuses it with `stale` when another write ran since that version |
 | `takes` | waits for the turn and holds it: `lease.open` until the lease ends, `device.reconcile` for one run, `device.shell` for one command, `notifications.act` for one action, unless the adapter that calls it holds the lease: the action is then an op of that lease |
 | `none` | neither waits for the turn nor holds it |
 

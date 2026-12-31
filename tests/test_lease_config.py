@@ -97,5 +97,29 @@ class ServerIdle(unittest.TestCase):
             parse({}, {"serverIdle": 10})
 
 
+class Hold(unittest.TestCase):
+    def test_half_a_minute_after_its_last_op_and_five_minutes_at_most(self):
+        config = parse({})
+        self.assertEqual(config.hold_idle, {"p": 30})
+        self.assertEqual(config.hold_timeouts, {"p": 300})
+        config = parse({"holdIdle": 0, "holdTimeout": 60})
+        self.assertEqual(config.hold_idle, {"p": 0})
+        self.assertEqual(config.hold_timeouts, {"p": 60})
+
+    def test_only_an_integer_up_to_a_day(self):
+        for name, least in (("holdIdle", 0), ("holdTimeout", 1)):
+            for value in (least - 1, 86401, 1.5, "10", True, None):
+                with (
+                    self.subTest(name=name, value=value),
+                    self.assertRaises(ConfigError),
+                ):
+                    parse({name: value})
+
+    def test_an_adapter_cannot_require_them(self):
+        for name in ("holdIdle", "holdTimeout"):
+            with self.subTest(name=name), self.assertRaises(ConfigError):
+                parse({}, {name: 10})
+
+
 if __name__ == "__main__":
     unittest.main()

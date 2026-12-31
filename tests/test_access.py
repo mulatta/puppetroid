@@ -96,7 +96,7 @@ GROUPS = {
         "input.key",
         "input.swipe",
     ),
-    "files": ("files.put", "files.fetched"),
+    "without a lease": ("files.put", "files.fetched", "screen.done"),
     "share": ("share.send",),
     "cli": (
         "device.observe",
@@ -158,7 +158,7 @@ def registered(name: str) -> Row:
         "calls": lacks(name, "calls"),
         "act on calls": lacks(name, "calls"),
         **on_screen(lacks(name, "screen")),
-        "files": lacks(name, "screen"),
+        "without a lease": lacks(name, "screen"),
         "share": lacks(name, "screen"),
         "cli": Answer("{op} is for the CLI only"),
     }
@@ -189,12 +189,12 @@ TABLE: dict[str, Row] = {
     },
     "driver": registered("driver")
     | on_screen(OK)
-    | {"files": OK, "share": unclaimed("driver", CLAIM)},
+    | {"without a lease": OK, "share": unclaimed("driver", CLAIM)},
     "macros": registered("macros")
     | {
         "open": Answer("adapter 'macros' has to name a grant"),
         "close": OK,
-        "files": OK,
+        "without a lease": OK,
         **dict.fromkeys(("screen", "share"), Answer("this op needs lease.open first")),
     },
     "unlinked": registered("unlinked"),

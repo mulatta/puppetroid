@@ -446,6 +446,9 @@ class Connection:
             raise RequestError("this op needs hello first")
         return self.adapter
 
+    def user(self) -> AdapterUser:
+        return AdapterUser(self.bound())
+
     def shelved(self) -> Files:
         adapter, device = self.bound(), self.owner.adapters[self.bound()].device
         if self.files is None:
@@ -513,7 +516,9 @@ class Connection:
                 return found
 
         if self.alone():
-            found, version = await self.owner.alone(self.screen(), looked, None)
+            found, version = await self.owner.alone(
+                self.screen(), self.user(), looked, None
+            )
         else:
             found, version = await self.owner.op(self.held(), looked)
         if isinstance(found, OutsideGrant):
@@ -563,7 +568,7 @@ class Connection:
                 if not self.alone():
                     raise RequestError("an op inside a lease takes no seen")
                 (outcome, screen), version = await self.owner.alone(
-                    self.screen(), then, seen, look
+                    self.screen(), self.user(), then, seen, look
                 )
         except Stale as e:
             if e.__cause__ is not None:
@@ -613,6 +618,7 @@ async def hello(connection: Connection, args: dict[str, Any]) -> Message:
     if connection.peer() != AdapterUser(name):
         raise RequestError(f"adapter {name!r} is registered to another user")
     connection.adapter = name
+    connection.owner.greeted[name] += 1
     return {"device": adapters[name].device, "protocol": PROTOCOL}
 
 
@@ -819,7 +825,7 @@ async def lease_open(connection: Connection, args: dict[str, Any]) -> Message:
         device = _device(connection, args)
         _typed(args, "script")
     else:
-        holder = AdapterUser(connection.bound())
+        holder = connection.user()
         for name in ("device", "script"):
             if args.get(name) is not None:
                 raise RequestError(f"{name} is for the CLI only")
@@ -940,6 +946,11 @@ async def screen_toast(connection: Connection, args: dict[str, Any]) -> Message:
     text, version = await connection.look(phone.last_toast, Needs.ITS_FRONT)
     connection.show(toast=text)
     return {"text": text, "version": version}
+
+
+async def screen_done(connection: Connection, args: dict[str, Any]) -> Message:
+    connection.owner.end_hold_of(connection.bound(), "done")
+    return {}
 
 
 async def screen_scroll(connection: Connection, args: dict[str, Any]) -> Message:
@@ -1118,6 +1129,7 @@ OPS: dict[object, Op] = {
     "screen.wait": screen_wait,
     "screen.info": screen_info,
     "screen.toast": screen_toast,
+    "screen.done": screen_done,
     "screen.scroll": screen_scroll,
     "input.tap": input_tap,
     "input.text": input_text,
@@ -1223,6 +1235,8 @@ async def _serve(
         if connection.talk is not None:
             connection.talk.close()
         owner.control_closed(connection)
+        if connection.adapter is not None:
+            owner.adapter_left(connection.adapter)
         writer.close()
         if connection.talk is not None:
             try:

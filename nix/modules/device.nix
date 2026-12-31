@@ -478,6 +478,33 @@ let
         adapter that sets it in `requires` fails evaluation and parsing.
       '';
     };
+    options.holdIdle = mkOption {
+      type = types.ints.between 0 86400;
+      default = 30;
+      description = ''
+        The seconds that an adapter with the screen or with a list of apps,
+        such as {option}`puppetroid.adapters.<name>.screenMcp`, keeps the
+        screen after its last
+        [phone op outside a lease](../design/screen.md#a-phone-op-outside-a-lease),
+        so that no other party writes to the phone between two of its ops.
+        [The hold of an agent](../design/screen.md#the-hold-of-an-agent)
+        says who waits meanwhile. 0 ends the hold with each op. It belongs to
+        the device, because it holds off reconcile and every other adapter,
+        so an adapter that sets it in `requires` fails evaluation and
+        parsing.
+      '';
+    };
+    options.holdTimeout = mkOption {
+      type = types.ints.between 1 86400;
+      default = 300;
+      description = ''
+        The longest time in seconds that such a hold lasts from the start of its
+        first op, however many ops follow. Whoever waits then goes first, and
+        the next op waits behind them. It belongs to the device, as
+        {option}`holdIdle` does, and an adapter that sets it in `requires`
+        fails evaluation and parsing.
+      '';
+    };
   };
 
   mediaModule = {

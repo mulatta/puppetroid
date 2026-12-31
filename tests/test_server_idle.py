@@ -8,7 +8,8 @@ from test_seen import DECLARED, TAP, Seen
 
 def warm(seconds: int, **device: Any) -> str:
     return json.dumps(
-        DECLARED | {"devices": {"phone": {"serverIdle": seconds, **device}}}
+        DECLARED
+        | {"devices": {"phone": {"holdIdle": 0, "serverIdle": seconds, **device}}}
     )
 
 

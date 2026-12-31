@@ -3,14 +3,15 @@ import math
 import secrets
 import time
 from collections import deque
-from collections.abc import Callable, Coroutine
+from collections.abc import Callable, Coroutine, Iterator
 from dataclasses import dataclass, field
 from enum import StrEnum
 from typing import Any, Literal
 
 from .adapter.access import Macro
 from .adapter.request import NO_LEASE, TIMED_OUT
-from .peer import Peer
+from .audit import HoldEnd
+from .peer import AdapterUser, Cli, Peer
 from .phone import Popup
 
 
@@ -48,9 +49,26 @@ class Lease:
 
 
 @dataclass(eq=False)
+class Hold:
+    holder: AdapterUser
+    idle: int
+    timeout: int
+    began: float = math.inf
+    rested: float | None = None
+    timer: asyncio.TimerHandle | None = None
+
+    def set_timer(self, timer: asyncio.TimerHandle | None) -> None:
+        if self.timer is not None:
+            self.timer.cancel()
+        self.timer = timer
+
+
+@dataclass(eq=False)
 class Single:
     run: Callable[[], Coroutine[Any, Any, None]]
     answer: asyncio.Future[Any]
+    holder: Peer | None = None
+    hold: Hold | None = None
 
 
 class Stale(Exception):
@@ -73,7 +91,7 @@ type Party = Lease | Single | Literal["reconcile"]
 @dataclass
 class DeviceTurn:
     state: State = State.IDLE
-    holder: Lease | None = None
+    user: Lease | Hold | None = None
     waiting: deque[Party] = field(default_factory=deque)
     server: Server = Server.UNKNOWN
     connection: int = 0
@@ -84,20 +102,40 @@ class DeviceTurn:
         if party not in self.waiting:
             self.waiting.append(party)
 
+    def _next(self) -> Party | None:
+        hold = self.hold
+        if hold is None:
+            return self.waiting[0] if self.waiting else None
+        of_cli = (p for p in self.leases() if isinstance(p.holder, Cli))
+        return next(of_cli, None) or next(self._of(hold), None)
+
+    def _of(self, hold: Hold) -> Iterator[Lease | Single]:
+        for party in self.waiting:
+            if party != RECONCILE and party.holder == hold.holder:
+                yield party
+
     def grant(self) -> Party | None:
-        if self.state is not State.IDLE or not self.waiting:
+        party = self._next()
+        if self.state is not State.IDLE or party is None:
             return None
-        party = self.waiting.popleft()
+        self.waiting.remove(party)
         self.set_idle(None)
         if isinstance(party, Lease):
             self.state = State.LEASED
-            self.holder = party
+            self.end_hold()
+            self.user = party
             party.settled.set()
             if self.serving:
                 self.server_may_run()
                 party.used = True
         elif isinstance(party, Single):
             self.state = State.SINGLE
+            if party.hold is not None:
+                if self.hold is None:
+                    party.hold.began = time.monotonic()
+                    self.user = party.hold
+                else:
+                    self.hold.rested = None
         else:
             self.state = State.RECONCILING
         return party
@@ -107,7 +145,7 @@ class DeviceTurn:
             self.waiting.remove(party)
 
     def require(self, lease: Lease) -> None:
-        if self.state is not State.LEASED or self.holder is not lease:
+        if self.state is not State.LEASED or self.user is not lease:
             raise LeaseError(lease.ended or NO_LEASE)
         if time.monotonic() >= lease.expires:
             raise LeaseError(TIMED_OUT)
@@ -119,22 +157,44 @@ class DeviceTurn:
         if lease.timer is not None:
             lease.timer.cancel()
             lease.timer = None
-        if self.holder is not lease:
+        if self.user is not lease:
             self.waiting.remove(lease)
             lease.settled.set()
             return False
         self.state = State.DRAINING
         return True
 
+    @property
+    def hold(self) -> Hold | None:
+        return self.user if isinstance(self.user, Hold) else None
+
+    def hold_ends(self, hold: Hold) -> tuple[float, HoldEnd]:
+        longest = hold.began + hold.timeout
+        busy = hold.rested is None or next(self._of(hold), None) is not None
+        idle = math.inf if busy else hold.rested + hold.idle
+        return (idle, "idle") if idle < longest else (longest, "timeout")
+
+    def end_hold(self) -> None:
+        hold = self.hold
+        if hold is None:
+            return
+        hold.set_timer(None)
+        self.user = None
+        own = list(self._of(hold))
+        self.waiting = deque([p for p in self.waiting if p not in own] + own)
+
     def finish(self) -> None:
         self.state = State.IDLE
-        self.holder = None
+        if self.hold is None:
+            self.user = None
+        elif self.hold.rested is None:
+            self.hold.rested = time.monotonic()
 
     def singles(self) -> list[Single]:
         return [party for party in self.waiting if isinstance(party, Single)]
 
     def leases(self) -> list[Lease]:
-        held = [self.holder] if self.holder else []
+        held = [self.user] if isinstance(self.user, Lease) else []
         return held + [party for party in self.waiting if isinstance(party, Lease)]
 
     @property
@@ -156,7 +216,7 @@ class DeviceTurn:
 
     def cool(self) -> bool:
         self.set_idle(None)
-        if self.state is not State.IDLE or self.waiting or not self.serving:
+        if self.state is not State.IDLE or self._next() or not self.serving:
             return False
         self.state = State.SINGLE
         return True

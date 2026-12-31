@@ -55,6 +55,7 @@ SCREEN = (
     "screen.wait",
     "screen.info",
     "screen.toast",
+    "screen.done",
     "screen.scroll",
     "input.tap",
     "input.text",
@@ -210,6 +211,7 @@ EXAMPLES: dict[str, list[dict[str, Any]]] = {
     ],
     "screen.info": [{}],
     "screen.toast": [{}],
+    "screen.done": [{}],
     "screen.scroll": [
         {"container": LIST, "target": ROW},
         {"container": LIST, "target": ROW, "then": "read", "rest": 0},

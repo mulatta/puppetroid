@@ -198,6 +198,7 @@ LISTED: Table[Apps] = {
     "screen.read": {"within": _in_listed_or_none, "all": _any},
     "screen.wait": {"selector": _in_listed_or_none, "until": _any, "timeout": _any},
     "screen.info": {},
+    "screen.done": {},
     "screen.scroll": {
         "container": _in_listed,
         "target": _in_listed,
@@ -308,7 +309,7 @@ def _granted(
                 kept=f"adapter {name!r} has no grant of this name",
             )
         return Allowed()
-    if op in ("lease.close", "files.put", "files.fetched"):
+    if op in ("lease.close", "screen.done", "files.put", "files.fetched"):
         return Allowed()
     if macro is None:
         return Refused(NO_LEASE)

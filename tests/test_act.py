@@ -34,7 +34,7 @@ class Act(OwnerSocket):
         self.server.log.clear()
 
     def declare(self, **device: Any) -> None:
-        phone = {"notifications": [MSG], **device}
+        phone = {"notifications": [MSG], "holdIdle": 0, **device}
         self.config.write_text(json.dumps(DECLARED | {"devices": {"phone": phone}}))
         self.assertTrue(self.owner.load(), self.owner.config_error)
 
@@ -102,6 +102,25 @@ class Act(OwnerSocket):
         await act
         tapped = await agent.call("input.tap", **TAP, seen=seen)
         self.assertEqual(tapped["reason"], "stale")
+
+    async def test_an_action_waits_for_the_hold_of_another_adapter(self):
+        self.declare(holdIdle=30)
+        messenger, phone = await self.posted()
+        agent = await self.agent()
+        await agent.call("screen.read")
+        act = self.act(messenger)
+        await self.waits(act)
+        await agent.call("screen.done")
+        self.executed(phone, await self.sent(phone))
+        self.assertEqual(await act, {"outcome": "executed"})
+
+    async def test_an_action_passes_the_hold_of_its_own_adapter(self):
+        self.declare(holdIdle=30)
+        messenger, phone = await self.posted()
+        await messenger.call("screen.read")
+        act = self.act(messenger)
+        self.executed(phone, await self.sent(phone))
+        self.assertEqual(await act, {"outcome": "executed"})
 
     async def test_an_action_waits_for_the_lease_of_another_party(self):
         messenger, phone = await self.posted()

@@ -735,6 +735,43 @@ assert lib.assertMsg (fails (machine {
     requires.serverIdle = 10;
   };
 })) "an adapter's requires sets serverIdle";
+assert expect "how long an agent holds the screen"
+  {
+    plain = { inherit ((json plain).devices.phone1) holdIdle holdTimeout; };
+    short = {
+      inherit
+        ((json (machine {
+          devices.phone1.holdIdle = 0;
+          devices.phone1.holdTimeout = 60;
+        })).devices.phone1
+        )
+        holdIdle
+        holdTimeout
+        ;
+    };
+  }
+  {
+    plain = {
+      holdIdle = 30;
+      holdTimeout = 300;
+    };
+    short = {
+      holdIdle = 0;
+      holdTimeout = 60;
+    };
+  };
+assert lib.assertMsg (fails (machine {
+  adapters.agent = {
+    device = "phone1";
+    requires.holdIdle = 10;
+  };
+})) "an adapter's requires sets holdIdle";
+assert lib.assertMsg (fails (machine {
+  adapters.agent = {
+    device = "phone1";
+    requires.holdTimeout = 10;
+  };
+})) "an adapter's requires sets holdTimeout";
 assert expect "the bytes that an adapter puts on the phone"
   {
     plain = (json plain).devices.phone1.share;

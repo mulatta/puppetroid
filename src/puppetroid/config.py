@@ -51,6 +51,8 @@ APP_OP = re.compile(r"[A-Z][A-Z0-9_]*")
 APP_PATTERN = re.compile(r"[A-Za-z][A-Za-z0-9_]*(?:\.[A-Za-z][A-Za-z0-9_]*)*(?:\.\*)?")
 CLAIM = re.compile(rf"sms|calls|notifications/({PACKAGE.pattern})")
 CLI_LEASE_TIMEOUT = 600
+HOLD_IDLE = 30
+HOLD_TIMEOUT = 300
 MEBIBYTE = 1 << 20
 SHARE_BYTES = 100 * MEBIBYTE
 READS = ("notifications", "sms", "calls", "screen")
@@ -92,6 +94,8 @@ class Config:
     operators: tuple[str, ...] = ()
     popups: dict[str, tuple[Popup, ...]] = field(default_factory=dict)
     server_idle: dict[str, int] = field(default_factory=dict)
+    hold_idle: dict[str, int] = field(default_factory=dict)
+    hold_timeouts: dict[str, int] = field(default_factory=dict)
     audio_links: dict[str, str] = field(default_factory=dict)
     dials: dict[str, DialLimits] = field(default_factory=dict)
     content_days: int = CONTENT_DAYS
@@ -425,6 +429,8 @@ def parse_config(value: Any, environ: Mapping[str, str] = os.environ) -> Config:
     share_bytes: dict[str, int] = {}
     popups: dict[str, tuple[Popup, ...]] = {}
     server_idle: dict[str, int] = {}
+    hold_idle: dict[str, int] = {}
+    hold_timeouts: dict[str, int] = {}
     audio_links: dict[str, str] = {}
     dials: dict[str, DialLimits] = {}
     for name, device in _object(top.get("devices", {}), "devices").items():
@@ -444,6 +450,12 @@ def parse_config(value: Any, environ: Mapping[str, str] = os.environ) -> Config:
         )
         server_idle[name] = _seconds(
             fields.pop("serverIdle", 0), f"{where}.serverIdle", 0
+        )
+        hold_idle[name] = _seconds(
+            fields.pop("holdIdle", HOLD_IDLE), f"{where}.holdIdle", 0
+        )
+        hold_timeouts[name] = _seconds(
+            fields.pop("holdTimeout", HOLD_TIMEOUT), f"{where}.holdTimeout"
         )
         media[name] = _media(fields.pop("media", {}), f"{where}.media")
         share = _fields(fields.pop("share", {}), f"{where}.share", {"maxBytes"})
@@ -521,6 +533,8 @@ def parse_config(value: Any, environ: Mapping[str, str] = os.environ) -> Config:
         tuple(operators),
         popups,
         server_idle,
+        hold_idle,
+        hold_timeouts,
         audio_links,
         dials,
         _days(kept.get("contentDays", CONTENT_DAYS), "audit.contentDays"),

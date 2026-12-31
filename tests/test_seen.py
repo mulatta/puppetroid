@@ -19,7 +19,7 @@ SEEN = (
 )
 DECLARED = {
     "version": 1,
-    "devices": {"phone": {}},
+    "devices": {"phone": {"holdIdle": 0}},
     "adapters": {
         name: {"device": "phone", "user": name, "requires": {"screen": True}}
         for name in ("test", "agent")
@@ -110,7 +110,9 @@ class Count(Seen):
 
     async def test_a_restore_after_a_lease_adds_one(self):
         self.config.write_text(
-            json.dumps(DECLARED | {"devices": {"phone": {"idleScreen": "home"}}})
+            json.dumps(
+                DECLARED | {"devices": {"phone": {"holdIdle": 0, "idleScreen": "home"}}}
+            )
         )
         self.assertTrue(self.owner.load(), self.owner.config_error)
         agent = await self.agent()

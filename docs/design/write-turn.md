@@ -25,6 +25,14 @@ parties in the order in which they asked. An adapter that leases again at once
 therefore waits behind a reconcile run that was requested during its first
 lease. [A lease of the CLI](owner.md#a-lease-of-the-cli) waits in the same order.
 
+Beside the state, the owner keeps one value for who uses the screen: nobody, a lease, or
+[the hold of an agent](screen.md#the-hold-of-an-agent). A hold covers the time between
+two phone ops outside a lease, when the state is `idle`. During a hold only two kinds of
+parties get the turn, whoever asked before them: first a lease of the CLI, which ends
+the hold, and then the ops of the holder. When a hold ends, those of the holder that
+still wait go behind everyone else who waits. Otherwise an agent with several calls at
+once would begin its next hold before a run that waited for the last one.
+
 A command that the owner stops waiting for may still run on the phone. Closing
 a request to [the uiautomator server](screen.md#the-uiautomator-server) does not stop
 its tap or swipe. So after a timeout, a lost connection, or a restart of the
@@ -72,13 +80,15 @@ These failures have fixed exits:
 - **The owner restarts.** An owner that stops starts no new run, op, or
   return home, and leaves the phone to the first run of the next owner. A run
   that already writes may finish. systemd starts the next owner only after it
-  ended every process of the last one. Leases end with their connections.
+  ended every process of the last one. Leases and holds end with their
+  connections.
   The planned handoff stores a handoff, a drain toward one, and `returning`
   in the state directory with their deadlines, so the owner resumes them
   after a restart. An adapter then does not write while an operator works,
   and does not get a lease before the reconcile after a handoff. The relay
   socket opens again, and the operator's `view` reconnects.
-- **The phone is unplugged.** The state stays, and its timeouts keep running.
+- **The phone is unplugged.** The state and a hold stay, and their timeouts
+  keep running.
   A lease, or a planned handoff, whose timeout passes while the phone is away
   ends as usual. The reconcile of the planned `returning` waits for the phone
   and starts again each time the phone reconnects, until one run ends. A drain
@@ -86,7 +96,7 @@ These failures have fixed exits:
   anyone else gets the turn. A config without the device ends that wait, and
   so will the planned `handoff.take`. Nothing waits when the lease ran no op,
   no warm server ran when it opened, and the device has no `idleScreen`.
-- **An adapter dies.** Its connection closes and its lease ends. With the
+- **An adapter dies.** Its connection closes, and its lease or hold ends. With the
   planned handoff, a handoff that it requested continues, and the adapter,
   once restarted, reads the state and waits.
 
@@ -108,35 +118,39 @@ for every order of events:
   and an unplugged phone comes back and stays long enough for one return to
   `idleScreen`.
 - A party that waits gets the turn before every party that asked after it, or
-  gives up its place, provided that each party before it gives the turn back.
+  gives up its place, provided that each party before it gives the turn back. During a
+  hold, a lease of the CLI and the ops of the holder pass it.
+- During a hold nobody else writes the device.
+- Every hold ends, also when the ops of its adapter never stop. Whoever waited then gets
+  the turn before that adapter does.
 
-`spec/write_turn.qnt` models the write turn in Quint: reconcile runs, the
-scheduled ones and those `device.reconcile` asks for, adapters' leases and
-their ops, `device.shell`, `notifications.act`, a handoff, an operator who
-holds a lease as an adapter does, an agent that reads outside a lease and
-writes with `seen`, and the warm server. A write
-of a lease or with `seen` may first tap a [known popup](screen.md#known-popups). An
-action in the adapter's own lease is one of its ops there.
+`spec/write_turn.qnt` models the write turn in Quint: reconcile runs, the scheduled ones
+and those `device.reconcile` asks for, adapters' leases and their ops, `device.shell`,
+`notifications.act`, a handoff, an operator who holds a lease as an adapter does,
+adapters that read outside a lease and write with `seen`, their holds, leases that
+ask to be refused in place of a wait, and the warm server. A write of a lease or with `seen` may first tap a
+[known popup](screen.md#known-popups). An action in the adapter's own lease is one of
+its ops there.
 
-The model keeps the owner's count as whether the agent's version is still
-current, and apart from it whether any write started, or still ran on the
-phone, or the phone went away, since the agent's read. A read has a start and
+The model keeps the owner's count as whether the version of the last read is
+still current, and apart from it whether any write started, or still ran on
+the phone, or the phone went away, since that read. A read has a start and
 an end, so that something can happen in between. The invariant
 `seenOnItsVersion` says that no write with `seen` starts after such a write
 or unplug, and `warmOnlyWhenIdle` holds the property of the warm server.
 Which ops take the turn comes from `spec/owner.qnt`, and a unit test compares
 that set with the ops whose `turn` is `takes` in `contract/public/owner.json`.
 
-The flake check `spec` checks every property but the last two with TLC for
-two devices, two adapters, an operator and an agent per device, in 46189
-distinct states. It checks that every state reaches `idle` for one device,
-two adapters and an operator, because the check did not end within 10 minutes
-for two devices. It also fails when the simulator cannot reach a state that a
-`reached…` value of the model names, because an invariant holds for free over
-states that no step reaches.
+The flake check `spec` checks these properties with TLC for two devices, two adapters on
+one of them, and an operator, in 143395 distinct states. It checks that every state
+reaches `idle` and that every hold ends for one device, two adapters and an operator, in
+1205 states, because the check did not end within 10 minutes for two devices. It also
+fails when the simulator cannot reach a state that a `reached…` value of the model
+names, because an invariant holds for free over states that no step reaches.
 
-`spec/wait_queue.qnt` models the queue alone, with a run and four other
-parties in 1238 states, and holds the last property. The order of five
+`spec/wait_queue.qnt` models the queue alone, with a run, a lease of an
+adapter, a lease of the CLI and two ops of an agent, in 3088 states. It
+checks the order, and that everyone who waits gets the turn. The order of five
 waiting parties would multiply the states of the write turn by up to 326.
 
 `spec/shown_screen.qnt` models what lies between an agent and that count:
@@ -160,10 +174,13 @@ a read takes its version after it read the phone. With the count left out of
 the return to `idleScreen`, TLC finds a write with `seen` over the restored
 screen.
 
-The model leaves these out: an action that still runs on the phone after the
-owner stopped waiting for it, a version that a read inside a lease returned,
-the start of a server, the owner's check of `seen` after it, and every op
-that takes no turn, such as `notifications.reply` and the call ops.
+Neither model has a clock. A hold may end at any moment between two ops, and
+its longest time may pass at any moment.
+
+The model leaves these out: an action of the adapter that has the hold, an action that
+still runs on the phone after the owner stopped waiting for it, a version that a read
+inside a lease returned, the start of a server, the owner's check of `seen` after it,
+and every op that takes no turn, such as `notifications.reply` and the call ops.
 
 `spec/call.qnt` models [the calls of the phone](calls.md#whose-calls-these-are) and
 [their audio](calls.md#the-audio-of-a-call): a call that rings or goes out, with or

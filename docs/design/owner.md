@@ -22,7 +22,8 @@ and does these things:
   the panel every 10 seconds and runs reconcile when the panel is on,
   because the phone turns the panel on again whenever it wakes. A device
   whose last run left the panel on waits for the next scheduled run. A request
-  that arrives during a run or a lease of the same device adds one run after
+  that arrives during a run, a lease or
+  [a hold](screen.md#the-hold-of-an-agent) of the same device adds one run after
   it, however many arrive. A config that fails to parse
   on `SIGHUP` leaves the last one in use, and each `status.json` names the
   error until a config parses. A config that gives one serial two names fails
@@ -168,6 +169,7 @@ joins.
 | `call.recording` | Writes the hashes of a recording that the adapter keeps of a call into the audit. It reaches no phone. See [Recordings of a call](calls.md#recordings-of-a-call) |
 | `health.report` | Stores the adapter's findings about state inside its app. The owner writes them to `status.json` with the reason `UNHEALTHY` |
 | `lease.open`, `lease.close` | Takes and gives back the device's write turn, with a timeout, for the CLI and for an adapter whose `requires` sets `screen` or that has `grants` or a list of apps. See [The write turn](write-turn.md#the-write-turn) and [A lease of the CLI](#a-lease-of-the-cli) |
+| `screen.done` | Ends the hold that the adapter's phone ops outside a lease began. See [The hold of an agent](screen.md#the-hold-of-an-agent) |
 | `device.info` | Planned. Reads the OS state of the phone: battery level and temperature, whether the screen is on, and the app in front. It needs no lease |
 | `screen.capture` | Planned in [the control plan](../plan/screen.md#tasks). Returns an image of the screen with its `version`. Only an adapter whose `requires` sets `screen` calls it |
 | `handoff.request`, `handoff.take`, `handoff.return` | Planned. Moves the write turn between an adapter and an operator. See [Handoff](../plan/handoff.md#handoff) |
@@ -320,9 +322,10 @@ its result.
   keep it, and `audit find` and `audit verify` read them as any other line.
 - The command takes the device's [write turn](write-turn.md#the-write-turn), as
   `lease.open` does. It waits while a lease, a reconcile run, or the return
-  to `idleScreen` holds the turn, and a lease or a run asked for meanwhile
-  waits for the command. On a device whose uiautomator server may still run,
-  the owner stops the server first, as a reconcile run does. A command that
+  to `idleScreen` holds the turn, and during
+  [the hold of an agent](screen.md#the-hold-of-an-agent). A lease or a run asked
+  for meanwhile waits for the command. On a device whose uiautomator server may
+  still run, the owner stops the server first, as a reconcile run does. A command that
   waits gives up its place when its CLI disconnects, and gets an error when
   the owner stops.
 - The command takes the turn because it can write anything. Without the turn,
@@ -373,7 +376,8 @@ opens a lease and calls [the phone ops](screen.md#phone-ops) inside it.
   lease is on its own device, so an adapter that names one is refused.
 - The lease waits for the [write turn](write-turn.md#the-write-turn) in the same queue as
   an adapter's lease, a reconcile run, and a shell command, in the order in
-  which they asked. It has no priority.
+  which they asked. It passes them only during
+  [the hold of an agent](screen.md#the-hold-of-an-agent), which it ends.
 - It ends as an adapter's lease does: with `lease.close`, with its
   connection, or at its timeout. The owner then stops the server and restores
   `idleScreen`. A reload that drops the user from `operators` ends it too.
@@ -415,7 +419,7 @@ claim, its write turn, its arguments and its result.
   device's [write turn](write-turn.md#the-write-turn), and answers when that run ends.
   The turn grants one run at a time, so the requested run and a scheduled one
   never overlap. A request during a run gets the next run, which starts when
-  the current one ends. A request during a lease waits until the lease
+  the current one ends. A request during a lease or a hold waits until that
   ends. Requests that wait for the same run share it, and so does a
   scheduled request that waits beside them.
 - The run is recorded like any run: `run` records for its start and end, and

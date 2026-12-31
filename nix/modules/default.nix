@@ -142,6 +142,8 @@ let
           leaseTimeout
           cliLeaseTimeout
           serverIdle
+          holdIdle
+          holdTimeout
           media
           share
           keepApps

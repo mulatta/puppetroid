@@ -260,16 +260,16 @@ server by its own method names, and the clipboard. The planned
 
 ## A phone op outside a lease
 
-An agent thinks for seconds between two tool calls. A lease held across that
-time would hold every other writer of the device with it, such as a chat
-adapter that replies through the screen. So an adapter whose `requires` sets
-`screen` may run a phone op without a lease. The owner takes the write turn
-for that one op, in the same queue as a lease, starts the uiautomator server,
-runs the op, answers, and stops the server before the next party gets the
-turn. With the device option `serverIdle`, the owner leaves the server
-running for that many seconds instead, and the next op outside a lease, of
-any party, uses it and skips the start. See
-[the uiautomator server](#the-uiautomator-server).
+An agent thinks for seconds between two tool calls. A lease held across that time would
+hold every other writer of the device with it until its timeout, also when the agent had
+nothing more to do. So an adapter whose `requires` sets `screen` may run a phone op
+without a lease. The owner takes the write turn for that one op, in the same queue as a
+lease, starts the uiautomator server, runs the op, answers, and stops the server before
+the next party gets the turn. The op also begins [the hold of its
+adapter](#the-hold-of-an-agent), which keeps other parties out until the next op. With
+the device option `serverIdle`, the owner leaves the server running for that many
+seconds instead, and the next op outside a lease, of any party, uses it and skips the
+start. See [the uiautomator server](#the-uiautomator-server).
 
 Each device counts the writes that ran on it. The count moves by one for each
 write op of a lease (`app.start`, `screen.scroll` and the `input.*` ops), each reconcile run,
@@ -302,6 +302,51 @@ lease gets `an op inside a lease takes no seen`. A write with neither a lease
 nor `seen` gets `this op needs lease.open first`, as before. The record of
 the op keeps `seen` as given.
 
+## The hold of an agent
+
+An agent reads the screen, thinks, and then writes. When another party wrote in
+between, that write is `stale` and the agent has to look again. So a phone op outside a
+lease also keeps the screen for its adapter after the op. This is a hold. It belongs to
+the adapter on its device. The owner keeps it and not the adapter's process, so an
+adapter that hangs cannot keep the phone.
+
+A hold begins with an op, a read too, when the adapter has none. The next ops of the
+adapter belong to the same hold. It ends when the first of these happens:
+
+| What ends it | `why` in [the audit](audit.md#the-audit) |
+| --- | --- |
+| `holdIdle` seconds passed since the end of its last op, 30 unless the host sets another number. While an op runs, this time does not count | `idle` |
+| The adapter sent `screen.done` | `done` |
+| `holdTimeout` seconds passed since it began, 300 unless the host sets another number. An op that runs then goes on to its end | `timeout` |
+| A lease of the CLI or of the same adapter opened | `lease` |
+| The last connection of the adapter closed | `gone` |
+| A reload took the adapter from the device, or left it neither the whole screen nor a list of apps | `unregistered` |
+
+During a hold:
+
+- A reconcile run, a `device.shell`, and a lease, a phone op or a `notifications.act` of
+  another adapter wait for its end.
+- The ops, the actions and the leases of the holder pass those who wait.
+- A lease of the CLI does not wait for the hold, because a person asked for it. It waits
+  only for the op that runs. When it wrote, the agent's next write is `stale`.
+- What takes no turn waits for nothing, as without a hold: replies, SMS, calls and
+  the files that an adapter puts on the phone.
+- A warm server stops after `serverIdle` seconds, as without a hold.
+
+When a hold ends, whoever waited goes before the ops that the holder had asked for
+meanwhile. An op that comes later waits behind them as any party does, and begins a new
+hold when it gets the turn.
+
+The hold saves the agent a second look and is no protection. `seen` still decides
+whether a write runs.
+
+These limits remain:
+
+- **An agent that never rests.** Whoever waits goes first after `holdTimeout`. Then the
+  agent's next op begins the next hold.
+- **Several clients of one adapter.** They share its hold, and `screen.done` of one ends
+  it for all of them.
+
 ## An action in the write turn
 
 An action of a notification can open an app, so it writes the screen like a
@@ -311,12 +356,12 @@ before it sends the action. A write with `seen` that waited beside it is
 `stale`. Before the action the owner stops a server that may still run an
 abandoned call. A warm server runs no call, so it stays.
 
-- During another party's lease the action waits until that lease ends and the
-  parties that asked before it are done, which can take as long as the
-  longest lease of the device. An adapter that must handle events meanwhile
-  awaits the answer in a task of its own. The owner holds back nothing else:
-  the events, `notifications.ack` and `notifications.reply` go on, on the
-  same connection too.
+- During another party's lease or [hold](#the-hold-of-an-agent) the action waits until
+  that ends and the parties that asked before it are done, which can take as long as the
+  longest lease of the device, or its `holdTimeout`. An adapter that must handle events
+  meanwhile awaits the answer in a task of its own. The owner holds back nothing else:
+  the events, `notifications.ack` and `notifications.reply` go on, on the same
+  connection too.
 - An action of the adapter that holds the lease runs as one op of that lease,
   whichever of its connections asks. Otherwise an adapter that awaits the
   action before it closes its lease would wait for its own lease to time out.
@@ -412,6 +457,7 @@ no phone op outside a lease and sends no `seen`.
 | `files.put`, `files.fetched` | Always, also outside a lease |
 | `share.send` | `package` with the grant's app, when the adapter also holds the claim of that app. See [Who may share](share.md#who-may-share) |
 | `lease.close` | Always, unless a reload took the adapter's last grant. See below |
+| `screen.done` | Always, and it does nothing, because an adapter with grants has no [hold](#the-hold-of-an-agent) |
 
 Each write may carry `then` and `rest`, and the `screen` that it returns holds
 the nodes of the app only.
@@ -509,7 +555,7 @@ adapter may use them only when the list names their package.
 | `input.tap`, `input.text`, `input.swipe`, `screen.scroll` | By selector only, while a listed app is in front |
 | `screen.read`, `screen.wait`, `screen.info` | While a listed app is in front. A read shows the nodes of listed apps |
 | `screen.toast` | Never. See below |
-| `lease.open`, `lease.close`, `files.put`, `files.fetched` | Always |
+| `lease.open`, `lease.close`, `screen.done`, `files.put`, `files.fetched` | Always |
 | `share.send` | A listed `package`, when the adapter also holds the claim of that app. See [Who may share](share.md#who-may-share) |
 
 The two places that hold a macro to its grant hold such an adapter to its list,
@@ -693,8 +739,9 @@ Android version, or for a bug in a method that puppetroid calls.
   (`d.app_start`, `d(text=...).click()`) and translate. uiautomator2's client
   itself is not used, because it reaches the phone outside the owner.
 - **The owner knows no agent and no session.** It keeps what belongs to the
-  device: the turn, the `version`, and how long the server runs. The MCP adapter
-  keeps what belongs to an agent: its refs and the screens it showed.
+  device: the turn, the hold of an adapter, the `version`, and how long the
+  server runs. The MCP adapter keeps what belongs to an agent: its refs and the
+  screens it showed.
 - **The MCP tools take no point.** A popup that closes on its own does not move
   the `version`, so a tap at its old point lands on what lies under it. That
   happened on a real phone and opened a web page. Points wait for

@@ -50,7 +50,7 @@ SHARE = {
     "files": [{"file": "a.png", "name": "a.png", "mime": "image/png"}],
 }
 SCREEN_OPS = {op for op, entry in OWNER["ops"].items() if "screen" in entry["peers"]}
-APART = {"lease.open", "lease.close", "files.put", "files.fetched"}
+APART = {"lease.open", "lease.close", "screen.done", "files.put", "files.fetched"}
 AFTER = {"then": "read", "rest": 0}
 IN_LIST = {"within": {"res_id": LIST, "index": 1}}
 FOREIGN = {"text": "우유", "package": OTHER}
@@ -315,8 +315,8 @@ class Decide(unittest.TestCase):
                         decide(RULES, MACROS, op, args, state(None)), NO_LEASE
                     )
 
-    def test_a_file_goes_to_the_phone_outside_a_lease(self):
-        for op in ("files.put", "files.fetched"):
+    def test_a_file_goes_to_the_phone_outside_a_lease_and_done_says_nothing(self):
+        for op in ("files.put", "files.fetched", "screen.done"):
             with self.subTest(op=op):
                 self.assertEqual(decide(RULES, MACROS, op, {}, state(None)), Allowed())
 
