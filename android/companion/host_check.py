@@ -1807,9 +1807,7 @@ def dials() -> None:
         peer.write(message)
     placed = peer.until(call_line("dialing"))
     assert placed["number"] == example("owner", "dial")["number"], placed
-    peer.run("c0", type="end", call=placed["call"])
-    told_of(peer, placed["call"], "ended")
-    wait_for_call_state(IDLE)
+    end(peer, "c0", placed["call"])
     peer.run("c1", type="act", key="0|none", action=0)
 
     print("a line of the size in the contract arrives, and a longer one closes")

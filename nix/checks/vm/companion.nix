@@ -85,6 +85,6 @@ testers.runNixOSTest {
     machine.wait_until_succeeds("adb logcat -d -s puppetroid:I | grep -q 'listener connected'", timeout=60)
     print(machine.succeed("PYTHONPATH=${nodes.machine.puppetroid.package}/${python3.sitePackages} python3 ${../../../android/companion/host_check.py} ${../../../contract/internal/companion.json} ${
       if callApiLevel == null then part else apiLevel
-    } 2>&1"))
+    } 2>&1 || { adb logcat -d -s puppetroid Telecom AS.AudioService | tail -n 600; exit 1; }"))
   '';
 }
