@@ -111,6 +111,9 @@
           puppetroid.audioHelper.package =
             lib.mkDefault
               packages.${pkgs.stdenv.hostPlatform.system}.puppetroid-audio;
+          puppetroid.voice.package =
+            lib.mkDefault
+              packages.${pkgs.stdenv.hostPlatform.system}.puppetroid-voice;
           puppetroid.companion.apk = lib.mkDefault packages.x86_64-linux.companion;
           puppetroid.uiautomator.apk = lib.mkDefault packages.x86_64-linux.uiautomator;
         };

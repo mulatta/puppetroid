@@ -200,6 +200,7 @@ in
     ./adapters/chat.nix
     ./adapters/screen-mcp.nix
     ./adapters/sms.nix
+    ./voice.nix
   ];
 
   options.puppetroid = {

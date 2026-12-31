@@ -207,6 +207,29 @@ let
 
   answerer = answering.systemd.services.puppetroid-calls;
 
+  voice =
+    settings:
+    machine {
+      enable = lib.mkForce false;
+      voice = lib.mkMerge [
+        {
+          enable = true;
+          package = invented;
+          calls = "http://phone.example:7443";
+          tokenFile = "/run/secrets/voice-token";
+        }
+        settings
+      ];
+    };
+
+  talking = voice {
+    group = "agents";
+    openai.stt = "http://10.0.0.1:8000";
+    openai.tts = "http://10.0.0.1:8091";
+  };
+
+  talker = talking.systemd.services.puppetroid-voice.serviceConfig;
+
   renamed = machine {
     adapters.invented = {
       device = "phone1";
@@ -1259,6 +1282,81 @@ assert expect "the call service's user, its command and its device"
     command = true;
     socket = "/run/puppetroid-calls/cli.sock";
     failed = [ ];
+  };
+assert expect "the voice program's unit on a machine without the owner"
+  {
+    owner = talking.systemd.services ? puppetroid;
+    inherit (talking.users.users.puppetroid-voice) group;
+    declared = talking.users.groups ? agents;
+    directory = {
+      inherit (talking.systemd.tmpfiles.settings.puppetroid-voice."/run/puppetroid-voice".d)
+        user
+        group
+        mode
+        ;
+    };
+    inherit (talker)
+      ExecStart
+      LoadCredential
+      User
+      Group
+      UMask
+      ReadWritePaths
+      ProtectSystem
+      CapabilityBoundingSet
+      ;
+    calls = lib.last talker.SystemCallFilter;
+    failed = failed talking;
+    evaluates = lib.isString talking.system.build.toplevel.drvPath;
+  }
+  {
+    owner = false;
+    group = "agents";
+    declared = true;
+    directory = {
+      user = "puppetroid-voice";
+      group = "agents";
+      mode = "0750";
+    };
+    ExecStart =
+      lib.concatMapStringsSep " " (arg: ''"${arg}"'') [
+        "${invented}/bin/puppetroid-voice"
+        "--calls"
+        "http://phone.example:7443"
+        "--socket"
+        "/run/puppetroid-voice/agent.sock"
+        "--openai-stt"
+        "http://10.0.0.1:8000"
+        "--openai-tts"
+        "http://10.0.0.1:8091"
+      ]
+      + " --token-file %d/token";
+    LoadCredential = "token:/run/secrets/voice-token";
+    User = "puppetroid-voice";
+    Group = "agents";
+    UMask = "0007";
+    ReadWritePaths = "/run/puppetroid-voice";
+    ProtectSystem = "strict";
+    CapabilityBoundingSet = "";
+    calls = "mbind";
+    failed = [ ];
+    evaluates = true;
+  };
+assert expect
+  "the voice program without a server of the OpenAI API, and the address of a server with a path"
+  {
+    plain =
+      lib.hasInfix "--openai"
+        (voice { }).systemd.services.puppetroid-voice.serviceConfig.ExecStart;
+    path =
+      (builtins.tryEval
+        (voice { openai.stt = "http://10.0.0.1:8000/v1"; })
+        .systemd.services.puppetroid-voice.serviceConfig.ExecStart
+      ).success;
+  }
+  {
+    plain = false;
+    path = false;
   };
 assert expect "the call service's unit"
   {

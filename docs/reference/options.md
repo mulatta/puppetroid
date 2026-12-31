@@ -3827,3 +3827,214 @@ puppetroid.packages.x86_64-linux.uiautomator
  - [nix/modules/default\.nix](../../nix/modules/default.nix)
 
 
+
+## puppetroid\.voice\.enable
+
+
+
+Whether to enable the voice program as the service ` puppetroid-voice `\. It hears and speaks
+on the calls of a call service for an agent that writes the words\. The
+agent speaks [the API of the voice program](voice-api\.md) over the socket
+` /run/puppetroid-voice/agent.sock `, so the agent runs on this machine\. The call
+service and the phone can be on another one, and
+` puppetroid.enable ` is not needed here\. The directory of the
+socket stays while the service restarts, so a container can bind it
+\.
+
+
+
+*Type:*
+boolean
+
+
+
+*Default:*
+
+```nix
+false
+```
+
+
+
+*Example:*
+
+```nix
+true
+```
+
+*Declared by:*
+ - [nix/modules/voice\.nix](../../nix/modules/voice.nix)
+
+
+
+## puppetroid\.voice\.package
+
+
+
+The package of the voice program\. The flake’s module sets it\.
+
+
+
+*Type:*
+package
+
+*Declared by:*
+ - [nix/modules/voice\.nix](../../nix/modules/voice.nix)
+
+
+
+## puppetroid\.voice\.calls
+
+
+
+The address at which this machine reaches the call service, without a
+path\. The service listens on
+` puppetroid.adapters.<name>.calls.listen `\.
+
+
+
+*Type:*
+string matching the pattern https?://\[^/]+
+
+
+
+*Example:*
+
+```nix
+"http://10.0.0.1:7443"
+```
+
+*Declared by:*
+ - [nix/modules/voice\.nix](../../nix/modules/voice.nix)
+
+
+
+## puppetroid\.voice\.group
+
+
+
+The group whose members may open the socket, and with it place calls
+and hear them\. The module declares it\. In a container, the group of the
+agent needs the same GID as this one\.
+
+
+
+*Type:*
+string
+
+
+
+*Default:*
+
+```nix
+"puppetroid-voice"
+```
+
+
+
+*Example:*
+
+```nix
+"hermes"
+```
+
+*Declared by:*
+ - [nix/modules/voice\.nix](../../nix/modules/voice.nix)
+
+
+
+## puppetroid\.voice\.openai\.stt
+
+
+
+The address of a server that writes speech down through the API of OpenAI, such as
+vLLM with Qwen3-ASR, without a path\. With ` null `,
+the vendor ` openai ` does not hear, and the program refuses an agent
+that asks for it\.
+
+
+
+*Type:*
+null or string matching the pattern https?://\[^/]+
+
+
+
+*Default:*
+
+```nix
+null
+```
+
+
+
+*Example:*
+
+```nix
+"http://127.0.0.1:8000"
+```
+
+*Declared by:*
+ - [nix/modules/voice\.nix](../../nix/modules/voice.nix)
+
+
+
+## puppetroid\.voice\.openai\.tts
+
+
+
+The address of a server that speaks through the API of OpenAI, such as
+vLLM-Omni with Qwen3-TTS, without a path\. With ` null `,
+the vendor ` openai ` does not speak, and the program refuses an agent
+that asks for it\.
+
+
+
+*Type:*
+null or string matching the pattern https?://\[^/]+
+
+
+
+*Default:*
+
+```nix
+null
+```
+
+
+
+*Example:*
+
+```nix
+"http://127.0.0.1:8091"
+```
+
+*Declared by:*
+ - [nix/modules/voice\.nix](../../nix/modules/voice.nix)
+
+
+
+## puppetroid\.voice\.tokenFile
+
+
+
+A file outside the store that holds the token of the program’s client
+in ` puppetroid.adapters.<name>.calls.clients `\. That client needs
+` dial ` for an agent that places calls\.
+
+
+
+*Type:*
+absolute path not in the Nix store
+
+
+
+*Example:*
+
+```nix
+"/run/secrets/puppetroid-voice-token"
+```
+
+*Declared by:*
+ - [nix/modules/voice\.nix](../../nix/modules/voice.nix)
+
+
