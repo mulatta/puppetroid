@@ -211,7 +211,7 @@ hold for 2 seconds:
 - No other call is there, and no voice of an app plays.
 - The audio mode did not change. It does when the call of an app that hides begins
   to ring, and `Call.unhold()` ended such a call that was taken within the 2
-  seconds. With this rule the app's call went on, in the check `companion`.
+  seconds. With this rule the app's call went on, in the check `companion-calls`.
 
 A short app call can end before Android reports the change of mode. In an
 Android 14 VM the report arrived 263 milliseconds after the app call ended.

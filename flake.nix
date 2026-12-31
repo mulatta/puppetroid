@@ -89,6 +89,15 @@
         }
       );
 
+      breakages = eachSystem (
+        system:
+        import ./nix/checks/breakages.nix {
+          inherit lib;
+          pkgs = pkgsFor.${system};
+          packages = packages.${system};
+        }
+      );
+
       devShells = eachSystem (system: {
         default = import ./nix/devshell.nix {
           inherit (pkgsFor.${system}) pkgs;
@@ -98,6 +107,26 @@
     in
     {
       inherit packages devShells formatter;
+      legacyPackages = breakages;
+
+      herculesCI.onSchedule.breakages = {
+        when.hour = 18;
+        # nixbot builds the inputs of an mkDerivation effect on each pull request, and only evaluates a plain derivation.
+        outputs.effects = lib.mapAttrs (
+          name: breakage:
+          derivation {
+            inherit name breakage;
+            system = "x86_64-linux";
+            builder = pkgsFor.x86_64-linux.runtimeShell;
+            args = [
+              "-c"
+              "echo each breakage was noticed"
+            ];
+            outputs = [ "out" ];
+            isEffect = true;
+          }
+        ) breakages.x86_64-linux;
+      };
 
       nixosModules.default =
         { pkgs, ... }:

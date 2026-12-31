@@ -90,6 +90,24 @@ def shapes(messages: list[dict]) -> set[tuple[str, tuple[str, ...]]]:
     return found
 
 
+def told_by(path: str, names: tuple[str, ...]) -> str:
+    if "request" in names:
+        return "dials"
+    type = path.split(".")[0].removesuffix("[]")
+    in_calls = type in ("call", "calls", "stored", "shared", "fetched")
+    return "calls" if in_calls else "messages"
+
+
+def sends_what_the_contract_lists(part: str) -> None:
+    print("the companion sends what the contract lists")
+    sent, listed = shapes(SENT), shapes(CONTRACT["companion"])
+    missing = {shape for shape in listed if told_by(*shape) == part} - sent
+    assert sent <= listed and not missing, (
+        f"sent, not in the contract: {sorted(sent - listed)}; "
+        f"in the contract, never sent: {sorted(missing)}"
+    )
+
+
 def padded(message: dict, size: int) -> bytes:
     line = json.dumps(message).encode()
     return line[:-1] + b" " * (size - len(line)) + b"}\n"
@@ -508,6 +526,15 @@ def without_dialer_role(peer: Peer) -> None:
     wait_for_call_state(IDLE)
     # Telecom keeps the dialer of the last call bound for 2 s after the call.
     time.sleep(5)
+
+
+def with_the_dialer_role(host: "Host") -> "Peer":
+    shell(f"cmd role add-role-holder --user 0 {DIALER} {COMPANION}")
+    holders = shell(f"cmd role get-role-holders --user 0 {DIALER}").strip()
+    assert holders == COMPANION, holders
+    peer, _ = host.connect()
+    assert peer.until(lambda m: m["type"] == "calls")["calls"] == []
+    return peer
 
 
 def call_compatibility(api: int) -> None:
@@ -1128,7 +1155,7 @@ def wait_for_log(line: str) -> None:
         time.sleep(1)
 
 
-def main() -> None:
+def messages() -> None:
     host = Host()
 
     print("a broadcast connects the companion, which says hello with the token")
@@ -1648,14 +1675,41 @@ def main() -> None:
     peer, _ = host.connect()
     peer.new_row("sms", newest)
 
+    print("the companion answers the pings of the host")
+    peer, _ = host.connect()
+    peer.drain(3 * PERIOD)
+    assert peer.pongs >= 2, peer.pongs
+
+    print("a host that falls silent loses the link once the silence passes")
+    peer.silent = True
+    started = time.monotonic()
+    assert peer.ends(SILENCE + 10), "the companion kept a silent link"
+    took = time.monotonic() - started
+    print(f"the companion closed a silent link after {took:.1f} s")
+    assert SILENCE - PERIOD - 1 <= took <= SILENCE + 2, took
+
+    print("keys that do not fit one line arrive on several")
+    peer, _ = host.connect()
+    tags = [f"wide-{n}-" for n in range(3)]
+    for tag in tags:
+        # org.json writes each slash as two characters.
+        shell(f"cmd notification post -t wide {tag}{'/' * 45000} wide")
+        peer.until(lambda m, tag=tag: m["type"] == "posted" and tag in m["key"])
+    peer, _ = host.connect()
+    assert peer.key_lines == 2, peer.key_lines
+    stated = [key for key in peer.keys if any(tag in key for tag in tags)]
+    assert len(stated) == len(tags), len(stated)
+
+    sends_what_the_contract_lists("messages")
+
+
+def calls() -> None:
+    host = Host()
+    peer, _ = host.connect()
     without_dialer_role(peer)
 
     print("with the dialer role a call arrives as ringing with its number")
-    shell(f"cmd role add-role-holder --user 0 {DIALER} {COMPANION}")
-    holders = shell(f"cmd role get-role-holders --user 0 {DIALER}").strip()
-    assert holders == COMPANION, holders
-    peer, _ = host.connect()
-    assert peer.until(lambda m: m["type"] == "calls")["calls"] == []
+    peer = with_the_dialer_role(host)
     call = ring(peer)
     assert call_state() == RINGING, call_state()
 
@@ -1711,10 +1765,6 @@ def main() -> None:
 
     peer = calls_beside_an_answered_one(host, peer)
     a_call_beside_files(peer)
-    only_adb_starts_the_test_calls()
-    peer = a_dialed_call(host, peer)
-    ends_right_after_the_dial(peer)
-    the_first_call_after_a_dial(peer)
 
     print("a link that returns within the grace time keeps an answered call")
     call = ring(peer)
@@ -1739,16 +1789,25 @@ def main() -> None:
     assert (ended["call"], ended["cause"]) == (call, "link"), ended
     assert peer.until(lambda m: m["type"] == "calls")["calls"] == []
 
-    peer = shares(host, peer)
+    shares(host, peer)
+    sends_what_the_contract_lists("calls")
+
+
+def dials() -> None:
+    host = Host()
+    _, hello = host.connect()
+    peer = with_the_dialer_role(host)
+    only_adb_starts_the_test_calls()
+    peer = a_dialed_call(host, peer)
+    ends_right_after_the_dial(peer)
+    the_first_call_after_a_dial(peer)
 
     print("the companion takes every line the contract says the owner sends")
     for message in CONTRACT["owner"]:
         peer.write(message)
     placed = peer.until(call_line("dialing"))
     assert placed["number"] == example("owner", "dial")["number"], placed
-    peer.run("c0", type="end", call=placed["call"])
-    told_of(peer, placed["call"], "ended")
-    wait_for_call_state(IDLE)
+    end(peer, "c0", placed["call"])
     peer.run("c1", type="act", key="0|none", action=0)
 
     print("a line of the size in the contract arrives, and a longer one closes")
@@ -1757,42 +1816,14 @@ def main() -> None:
     peer.send(padded(example("owner", "ack"), MAX_LINE + 1))
     assert peer.ends(10), "a line over the limit did not close the link"
 
-    print("the companion answers the pings of the host")
-    peer, _ = host.connect()
-    peer.drain(3 * PERIOD)
-    assert peer.pongs >= 2, peer.pongs
+    sends_what_the_contract_lists("dials")
 
-    print("a host that falls silent loses the link once the silence passes")
-    peer.silent = True
-    started = time.monotonic()
-    assert peer.ends(SILENCE + 10), "the companion kept a silent link"
-    took = time.monotonic() - started
-    print(f"the companion closed a silent link after {took:.1f} s")
-    assert SILENCE - PERIOD - 1 <= took <= SILENCE + 2, took
-
-    print("keys that do not fit one line arrive on several")
-    peer, _ = host.connect()
-    tags = [f"wide-{n}-" for n in range(3)]
-    for tag in tags:
-        # org.json writes each slash as two characters.
-        shell(f"cmd notification post -t wide {tag}{'/' * 45000} wide")
-        peer.until(lambda m, tag=tag: m["type"] == "posted" and tag in m["key"])
-    peer, _ = host.connect()
-    assert peer.key_lines == 2, peer.key_lines
-    stated = [key for key in peer.keys if any(tag in key for tag in tags)]
-    assert len(stated) == len(tags), len(stated)
-
-    print("the companion sends what the contract lists")
-    sent, listed = shapes(SENT), shapes(CONTRACT["companion"])
-    assert sent == listed, (
-        f"sent, not in the contract: {sorted(sent - listed)}; "
-        f"in the contract, never sent: {sorted(listed - sent)}"
-    )
-
-    a_companion_that_started_again(host, session)
+    a_companion_that_started_again(host, hello["session"])
 
 
-if len(sys.argv) == 2:
-    main()
+PARTS = {"messages": messages, "calls": calls, "dials": dials}
+
+if sys.argv[2] in PARTS:
+    PARTS[sys.argv[2]]()
 else:
     call_compatibility(int(sys.argv[2]))

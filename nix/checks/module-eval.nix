@@ -1,5 +1,6 @@
 {
   lib,
+  path,
   nixosSystem,
   runCommand,
   module,
@@ -9,12 +10,17 @@ let
   machine = machineOn "x86_64-linux" [ ];
 
   machineOn =
-    system: modules: settings:
+    system: modules:
+    let
+      pkgs = import path { inherit system; };
+    in
+    settings:
     (nixosSystem {
-      inherit system;
+      system = null;
       modules = modules ++ [
         module
         {
+          nixpkgs = { inherit pkgs; };
           boot.loader.grub.enable = false;
           fileSystems."/" = {
             device = "none";

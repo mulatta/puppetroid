@@ -38,14 +38,6 @@ in
     name = "calls-unit";
     arguments = "-m unittest discover -s tests/adapter/call_service";
   };
-  calls-breakages = pkgs.callPackage ./calls-unit.nix {
-    name = "calls-breakages";
-    arguments = "tests/adapter/call_service/breakages.py";
-  };
-  calls-line-breakages = pkgs.callPackage ./calls-unit.nix {
-    name = "calls-line-breakages";
-    arguments = "tests/adapter/call_service/line_breakages.py";
-  };
   voice-bench = pkgs.callPackage ./voice-bench.nix { };
   calls-replay = pkgs.callPackage ./calls-replay.nix {
     inherit (packages) quint;
@@ -83,7 +75,8 @@ in
     inherit (lib) nixosSystem;
     module = nixosModules.default;
   };
-  module-eval = pkgs.callPackage ./module-eval.nix {
+  # nixbot evaluates the checks in the order of their names and stops handing them out while one takes gigabytes.
+  z-module-eval = pkgs.callPackage ./module-eval.nix {
     inherit (lib) nixosSystem;
     module = nixosModules.default;
     kakaotalkModule = nixosModules.kakaotalk;
@@ -100,7 +93,7 @@ in
     module = nixosModules.default;
   };
 }
-// lib.optionalAttrs pkgs.stdenv.hostPlatform.isLinux rec {
+// lib.optionalAttrs pkgs.stdenv.hostPlatform.isLinux {
   inherit (packages) pipecat-ai puppetroid-voice;
   voice-unit = packages.puppetroid-voice.overridePythonAttrs (old: {
     src = old.passthru.checkSrc;
@@ -114,14 +107,6 @@ in
     voice-bench = pkgs.callPackage ./voice-bench.nix { };
     name = "voice-session";
     arguments = "-m unittest";
-  };
-  voice-session-breakages = voice-session.override {
-    name = "voice-session-breakages";
-    arguments = "breakages.py";
-  };
-  voice-api-breakages = voice-session.override {
-    name = "voice-api-breakages";
-    arguments = "api_breakages.py";
   };
 }
 // lib.optionalAttrs (pkgs.stdenv.hostPlatform.system == "x86_64-linux") {
@@ -161,6 +146,16 @@ in
     module = nixosModules.default;
     inherit (packages) companion-test;
   };
+  companion-calls = androidPkgs.callPackage ./vm/companion.nix {
+    module = nixosModules.default;
+    inherit (packages) companion-test;
+    part = "calls";
+  };
+  companion-dials = androidPkgs.callPackage ./vm/companion.nix {
+    module = nixosModules.default;
+    inherit (packages) companion-test;
+    part = "dials";
+  };
   notifications = androidPkgs.callPackage ./vm/notifications.nix {
     module = nixosModules.default;
     inherit (packages) companion-test;
@@ -180,6 +175,14 @@ in
     callsModule = nixosModules.calls;
     inherit (packages) companion-test;
     puppetroid-adapter = adapterLibrary;
+    part = "owner";
+  };
+  calls-service = androidPkgs.callPackage ./vm/calls.nix {
+    module = nixosModules.default;
+    callsModule = nixosModules.calls;
+    inherit (packages) companion-test;
+    puppetroid-adapter = adapterLibrary;
+    part = "service";
   };
   lock = androidPkgs.callPackage ./vm/lock.nix {
     module = nixosModules.default;

@@ -7,6 +7,7 @@
   apksigner,
   module,
   companion-test,
+  part ? "messages",
   callApiLevel ? null,
 }:
 let
@@ -14,7 +15,7 @@ let
   emulator = callPackage ./emulator.nix { inherit apiLevel; };
 in
 testers.runNixOSTest {
-  name = "puppetroid-companion";
+  name = "puppetroid-companion-${part}";
 
   nodes.machine = {
     imports = [
@@ -82,6 +83,8 @@ testers.runNixOSTest {
     ''}
     machine.succeed("adb shell cmd notification allow_listener puppetroid.companion/puppetroid.companion.Listener")
     machine.wait_until_succeeds("adb logcat -d -s puppetroid:I | grep -q 'listener connected'", timeout=60)
-    print(machine.succeed("PYTHONPATH=${nodes.machine.puppetroid.package}/${python3.sitePackages} python3 ${../../../android/companion/host_check.py} ${../../../contract/internal/companion.json} ${toString callApiLevel} 2>&1"))
+    print(machine.succeed("PYTHONPATH=${nodes.machine.puppetroid.package}/${python3.sitePackages} python3 ${../../../android/companion/host_check.py} ${../../../contract/internal/companion.json} ${
+      if callApiLevel == null then part else apiLevel
+    } 2>&1 || { adb logcat -d -s puppetroid Telecom AS.AudioService | tail -n 600; exit 1; }"))
   '';
 }

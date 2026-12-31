@@ -10,6 +10,15 @@ let
     cp ${scrcpy}/share/scrcpy/scrcpy-server $out
   '';
 
+  forAdapters = lib.fileset.unions [
+    ../../src/puppetroid/adapter/calls.py
+    ../../src/puppetroid/adapter/notifications.py
+    ../../src/puppetroid/adapter/numbers.py
+    ../../src/puppetroid/adapter/sms.py
+    ../../src/puppetroid/adapter/state.py
+    ../../src/puppetroid/adapter/testing.py
+  ];
+
   runtime =
     lib.fileset.difference
       (lib.fileset.unions [
@@ -20,6 +29,7 @@ let
       ])
       (
         lib.fileset.unions [
+          forAdapters
           ../../src/puppetroid/adapter/chat
           ../../src/puppetroid/adapter/call_service
           ../../src/puppetroid/adapter/kakaotalk
@@ -44,6 +54,7 @@ python3Packages.buildPythonApplication {
     root = ../../.;
     fileset = lib.fileset.unions [
       runtime
+      forAdapters
       ../../contract/internal
       ../../contract/public/mcp.json
       ../../docs/guide/write-an-adapter.md

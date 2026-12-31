@@ -186,7 +186,7 @@ Android 14 emulator. It covers the bytes that the app shows, several files, each
 refusal, a phone that sleeps and one that is locked, an app that opens a file
 late, one that reads only its beginning, a lease that ends before its file, and
 the end of the files by a close, a killed adapter, a restart of the owner and one
-of the companion. The check `companion` covers the same link without an owner.
+of the companion. The check `companion-calls` covers the same link without an owner.
 
 On one Android 14 phone, a share to one conversation of a messenger opened the
 conversation and posted the picture. That trial ran before these ops existed.
