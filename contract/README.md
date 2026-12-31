@@ -665,7 +665,8 @@ The owner starts `main` with `app_process` and one argument, a name. The
 server listens on the socket of that name in the `socket` namespace, prints
 `ready` on a line of its own, and answers JSON-RPC 2.0 at `path`.
 
-`methods` lists each method of `service` that the owner calls, the kind of
+`services` names the interfaces that `path` serves, upstream's and one of this
+repository. `methods` lists each method of them that the owner calls, the kind of
 each param, and the kind of the result the owner reads. A `selector` param is
 an object with the fields in `selector`, each set through its setter on that
 class. An `object` result lists in `fields` the fields the owner reads and the
@@ -681,7 +682,7 @@ the listed kind, an `object` with its `fields`, and the test checks that the
 owner reads it.
 
 The server's check reads the APK the flake builds with `dexdump`. Each listed
-method needs an overload in `service` whose params and result have the listed
+method needs an overload in one of `services` whose params and result have the listed
 kinds, each selector field needs its setter, each field of a result needs a
 getter `get<Field>` of the listed kind on the class the method returns, `main`
 needs a `main(String...)` that uses `ready` and `path`, and a class beside it

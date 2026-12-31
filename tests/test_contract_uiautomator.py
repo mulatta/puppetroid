@@ -9,7 +9,9 @@ from pathlib import Path
 from typing import IO, Any
 from unittest import mock
 
-from puppetroid import phone, uiautomator
+from fakepicture import JPEG, front, shot
+
+from puppetroid import phone, picture, uiautomator
 from puppetroid.phone import Key, Point, Step
 from puppetroid.uiautomator import Uiautomator
 
@@ -89,6 +91,7 @@ class Server(socketserver.ThreadingUnixStreamServer):
     def __init__(self, path: str) -> None:
         self.requests: list[tuple[str, dict[str, Any]]] = []
         self.results = {m["method"]: answer(m) for m in CONTRACT["methods"]}
+        self.results |= {"front": front(package=APP), "capture": shot()}
         super().__init__(path, Handler)
 
 
@@ -168,6 +171,12 @@ class Owner(unittest.TestCase):
         assert self.device.forwarded is not None
         self.assertEqual(self.device.forwarded[1], f"{CONTRACT['socket']}:{words[-1]}")
 
+    def test_a_picture_and_its_window_have_the_fields_the_contract_lists(self):
+        listed = {m["method"]: m.get("fields") for m in CONTRACT["methods"]}
+        for method, example in (("front", front()), ("capture", shot())):
+            fields = {name: kind(value) for name, value in example.items()}
+            self.assertEqual(fields, listed[method])
+
     def test_the_owner_calls_what_the_contract_lists(self):
         call = self.uiautomator.call
         outcomes = [
@@ -187,6 +196,9 @@ class Owner(unittest.TestCase):
         self.assertEqual(phone.last_toast(call), SCREEN)
         self.assertFalse(phone.rest(call, phone.QUIET_MS / 1000))
         self.assertTrue(phone.wait(call, FIELD, phone.Until.PRESENT, 1).met)
+        captured = picture.capture(call, lambda package: package == APP)
+        assert isinstance(captured, picture.Captured), captured
+        self.assertEqual(captured.jpeg, JPEG)
         self.assertEqual({path for path, _ in self.server.requests}, {CONTRACT["path"]})
         self.assertEqual(
             {(r["jsonrpc"], r["id"]) for _, r in self.server.requests}, {("2.0", 1)}

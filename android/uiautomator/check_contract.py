@@ -13,6 +13,7 @@ KINDS = {
     "D": "number",
     "V": "null",
     "Ljava/lang/String;": "string",
+    "Ljava/util/List;": "array",
     "Lcom/github/uiautomator2/stub/Selector;": "selector",
 }
 SOCKETS = {
@@ -55,12 +56,16 @@ def internal(java: str) -> str:
 
 def problems(contract: dict, found: dict) -> list[str]:
     wrong = []
-    service, _ = found.get(internal(contract["service"]), ([], []))
+    service = [
+        method
+        for name in contract["services"]
+        for method in found.get(internal(name), ([], []))[0]
+    ]
     offered = {(name, signature(type)) for name, type in service}
     for method in contract["methods"]:
         wanted = (method["method"], (tuple(method["params"]), method["result"]))
         if wanted not in offered:
-            wrong.append(f"{contract['service']} has no {wanted}")
+            wrong.append(f"no service has {wanted}")
         returned = {
             type.rpartition(")")[2]
             for name, type in service
