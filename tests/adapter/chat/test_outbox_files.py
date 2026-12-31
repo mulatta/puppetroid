@@ -26,6 +26,11 @@ CLIENT = "first"
 LIFETIME_MS = 600_000
 
 
+async def reach(moment):
+    if (then := moment()) is not None:
+        await then
+
+
 class Phone:
     def __init__(self):
         self.before = None
@@ -38,7 +43,7 @@ class Phone:
 
     async def send_file(self, store, chat_id, name, body, ref, claim):
         self.uploads += 1
-        self.at_upload()
+        await reach(self.at_upload)
         await asyncio.sleep(self.takes)
         if isinstance(self.before, BaseException):
             raise self.before
@@ -48,13 +53,13 @@ class Phone:
         if not self.claims[-1]:
             return None
         self.shared.append((chat_id, name, body.read(), ref))
-        self.at_share()
+        await reach(self.at_share)
         await asyncio.sleep(self.takes)
         if isinstance(self.after, BaseException):
             raise self.after
         return self.after
 
-    def send(self, store, chat_id, text, ref):
+    async def send(self, store, chat_id, text, ref):
         self.shared.append((chat_id, text))
         return Executed()
 
@@ -93,9 +98,9 @@ class FilesCase(unittest.IsolatedAsyncioTestCase):
             sends_per_minute,
         )
 
-    def send_text(self, sends_per_minute):
+    async def send_text(self, sends_per_minute):
         sender = Sender(self.store, self.phone, sends_per_minute, turn=self.turn)
-        return sender.send_next(lambda: self.now_ms)
+        return await sender.send_next(lambda: self.now_ms)
 
     async def send(self, sends_per_minute=None):
         return await self.sender(sends_per_minute).send_next(lambda: self.now_ms)
@@ -160,7 +165,7 @@ class Claimed(FilesCase):
         self.assertIsNone(await self.send())
         self.assertEqual(self.file(), sent)
         self.assertEqual(self.phone.shared, [])
-        self.assertEqual(self.send_text(None).id, text.id)
+        self.assertEqual((await self.send_text(None)).id, text.id)
 
     async def test_file_that_ended_in_the_upload_keeps_its_reason(self):
         self.phone.before = Ends("invented")
@@ -245,9 +250,9 @@ class Claimed(FilesCase):
         self.assertEqual(self.shown(queued), (State.FAILED, "chat_not_allowed"))
 
     async def test_text_that_took_the_last_send_of_a_minute_holds_the_file_back(self):
-        def send_text():
+        async def send_text():
             self.queue(Text("invented"), "key-2", "2003")
-            Sender(self.store, self.phone, 1).send_next(lambda: self.now_ms)
+            await Sender(self.store, self.phone, 1).send_next(lambda: self.now_ms)
 
         self.phone.at_upload = send_text
         queued = self.file()
@@ -264,7 +269,7 @@ class Claimed(FilesCase):
         self.queue(Text("invented"), "key-1")
         queued = self.file("key-2")
         self.assertIsNone(await self.send())
-        Sender(self.store, self.phone).send_next(lambda: 0)
+        await Sender(self.store, self.phone).send_next(lambda: 0)
         await self.send()
         self.assertEqual(self.shown(queued), (State.EXECUTED, None))
 
@@ -337,14 +342,14 @@ class Limited(FilesCase):
             sent = await sender.send_next(lambda: self.now_ms)
             tried.append(None if sent is None else sent.id)
             self.queue(Text("invented"), f"text-{number}", "2004")
-            self.assertIsNotNone(self.send_text(1))
+            self.assertIsNotNone(await self.send_text(1))
             self.assertIsNone(await sender.send_next(lambda: self.now_ms))
             self.now_ms += outbox.WINDOW_MS
         self.assertEqual(tried, [files[0].id, files[1].id, None])
 
     async def test_later_text_leaves_the_last_send_to_a_file_on_its_way(self):
-        def send_texts():
-            passed.extend((self.send_text(2), self.send_text(2)))
+        async def send_texts():
+            passed.extend((await self.send_text(2), await self.send_text(2)))
 
         passed = []
         file = self.file()
@@ -360,19 +365,23 @@ class Limited(FilesCase):
         file = self.file()
         later = self.queue(Text("invented"), "text-1", "2004")
         sender = self.sender(1)
-        self.assertEqual(self.send_text(1).id, earlier.id)
+        self.assertEqual((await self.send_text(1)).id, earlier.id)
         self.assertIsNone(await sender.send_next(lambda: self.now_ms))
         self.now_ms = outbox.WINDOW_MS
-        self.assertIsNone(self.send_text(1))
+        self.assertIsNone(await self.send_text(1))
         self.assertEqual((await sender.send_next(lambda: self.now_ms)).id, file.id)
         self.now_ms *= 2
-        self.assertEqual(self.send_text(1).id, later.id)
+        self.assertEqual((await self.send_text(1)).id, later.id)
 
     async def test_file_does_not_hold_back_an_earlier_text(self):
         earlier = self.queue(Text("invented"), "text-0", "2003")
         self.file()
         passed = []
-        self.phone.at_upload = lambda: passed.append(self.send_text(1))
+
+        async def send_text():
+            passed.append(await self.send_text(1))
+
+        self.phone.at_upload = send_text
         await self.sender(1).send_next(lambda: self.now_ms)
         self.assertEqual(passed[0].id, earlier.id)
 
@@ -380,15 +389,19 @@ class Limited(FilesCase):
         self.file()
         text = self.queue(Text("invented"), "text-0", "2004")
         passed = []
-        self.phone.at_share = lambda: passed.append(self.send_text(2))
+
+        async def send_text():
+            passed.append(await self.send_text(2))
+
+        self.phone.at_share = send_text
         await self.sender(2).send_next(lambda: self.now_ms)
         self.assertEqual(passed[0].id, text.id)
 
     async def assert_text_goes_after(self, end, reason):
-        def end_and_send():
+        async def end_and_send():
             end()
             text = self.queue(Text("invented"), "text-0", "2004")
-            passed.append((self.send_text(1).id, text.id))
+            passed.append(((await self.send_text(1)).id, text.id))
 
         file = self.file()
         passed = []
@@ -413,7 +426,7 @@ class Limited(FilesCase):
         self.file()
         text = self.queue(Text("invented"), "text-0", "2004")
         await self.sender(1).send_next(lambda: self.now_ms)
-        self.assertEqual(self.send_text(1).id, text.id)
+        self.assertEqual((await self.send_text(1)).id, text.id)
 
 
 class Stopped(FilesCase):

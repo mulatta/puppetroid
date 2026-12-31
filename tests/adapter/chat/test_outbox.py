@@ -6,7 +6,7 @@ import time
 import unittest
 from pathlib import Path
 
-from invented import rights
+from invented import Sender, rights
 
 from puppetroid.adapter.chat import outbox
 from puppetroid.adapter.chat.channel import Executed, Failed, Retry, Unknown
@@ -19,7 +19,6 @@ from puppetroid.adapter.chat.model import (
     State,
 )
 from puppetroid.adapter.chat.notification import SCHEMA, record
-from puppetroid.adapter.chat.outbox import Sender
 from puppetroid.adapter.chat.payload import File, Text
 from puppetroid.adapter.chat.store import Store
 from puppetroid.adapter.notifications import Posted
@@ -77,7 +76,7 @@ class FakeChannel:
         self.answers = list(answers)
         self.calls = []
 
-    def send(self, store, chat_id, text, ref):
+    async def send(self, store, chat_id, text, ref):
         self.calls.append((chat_id, text))
         answer = self.answers.pop(0) if self.answers else EXECUTED
         if isinstance(answer, BaseException):
@@ -249,7 +248,7 @@ class Sending(OutboxCase):
         seen = []
 
         class Owner:
-            def send(_, store, chat_id, text, ref):
+            async def send(_, store, chat_id, text, ref):
                 other = Store(self.path, SCHEMA)
                 found = item(other, queued.id)
                 other.close()
@@ -885,7 +884,7 @@ class Unserved(OutboxCase):
         queued = enqueue(self.store, "2002", "invented answer", "key-1")
 
         class Owner:
-            def send(_, store, chat_id, text, ref):
+            async def send(_, store, chat_id, text, ref):
                 store.assign("2002", OTHER)
                 return EXECUTED
 
@@ -897,7 +896,7 @@ class Unserved(OutboxCase):
         queued = enqueue(self.store, "2002", "invented answer", "key-1")
 
         class Owner:
-            def send(_, store, chat_id, text, ref):
+            async def send(_, store, chat_id, text, ref):
                 store.assign("2002", OTHER)
                 return NOT_CONNECTED
 
@@ -1078,7 +1077,7 @@ class Pieces(OutboxCase):
         seen = []
 
         class Owner:
-            def send(_, store, chat_id, text, ref):
+            async def send(_, store, chat_id, text, ref):
                 other = Store(self.path, SCHEMA)
                 seen.append(item(other, queued[1].id, 2 * LIFETIME_MS - 2))
                 other.close()
@@ -1204,7 +1203,7 @@ class Pieces(OutboxCase):
         queued = pieces(self.store, "2002", [FIRST, SECOND, THIRD], "key-1")
 
         class Owner:
-            def send(_, store, chat_id, text, ref):
+            async def send(_, store, chat_id, text, ref):
                 store.assign("2002", OTHER)
                 return EXECUTED
 

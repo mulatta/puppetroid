@@ -69,7 +69,7 @@ def latencies_ms(directory, gap_s=0.0, clients=CLIENTS):
         APP,
         {client: hashlib.sha256(client.encode()).digest() for client in clients},
         feed,
-        threading.Event(),
+        threading.Event().set,
         Board(Status(Down(0))),
         Files(database.with_name("files")),
         Files(database.with_name("outgoing")),

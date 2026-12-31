@@ -45,7 +45,7 @@ from puppetroid.adapter.chat.outbox import (
     recover,
 )
 from puppetroid.adapter.chat.payload import File, Text
-from puppetroid.adapter.chat.service import Limits, Service
+from puppetroid.adapter.chat.service import Limits, Service, Wake
 from puppetroid.adapter.chat.status import Board, Down, Status
 from puppetroid.adapter.chat.store import Schema, Store
 from puppetroid.adapter.clients import (
@@ -771,7 +771,7 @@ def _serve(app: Adapter, args: argparse.Namespace) -> int:
         sent = bodies(args.state_dir)
         with contextlib.closing(Store(path, app.schema)) as store:
             recover(store, sent)
-        feed, wake = Feed(), threading.Event()
+        feed, wake = Feed(), Wake()
         board = Board(Status(Down(clock_ms())))
         kept = files(args.state_dir)
         served = api.Api(
@@ -779,7 +779,7 @@ def _serve(app: Adapter, args: argparse.Namespace) -> int:
             app,
             dict(args.clients),
             feed,
-            wake,
+            wake.set,
             board,
             kept,
             sent,

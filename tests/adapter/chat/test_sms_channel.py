@@ -9,7 +9,6 @@ import socket
 import sqlite3
 import sys
 import tempfile
-import threading
 import time
 import unittest
 from pathlib import Path
@@ -23,7 +22,7 @@ from puppetroid.adapter.chat.cli import database
 from puppetroid.adapter.chat.feed import Feed
 from puppetroid.adapter.chat.files import Files
 from puppetroid.adapter.chat.model import Kept, Missing, NotKept
-from puppetroid.adapter.chat.service import Limits, Service
+from puppetroid.adapter.chat.service import Limits, Service, Wake
 from puppetroid.adapter.chat.sms import NATIONAL, SCHEMA, App, chat_of, cursor
 from puppetroid.adapter.chat.status import Board, Down, Status
 from puppetroid.adapter.chat.store import VERSION, Store
@@ -363,7 +362,7 @@ class Attached(unittest.IsolatedAsyncioTestCase):
             App(None),
             Link(self.owner.path, "sms", retry_s=0.01),
             Feed(),
-            threading.Event(),
+            Wake(),
             Board(Status(Down(1))),
             Files(self.root / "files"),
             Files(self.root / "outgoing"),

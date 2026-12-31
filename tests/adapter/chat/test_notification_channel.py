@@ -1,12 +1,12 @@
 import asyncio
+import contextlib
 import sqlite3
 import tempfile
-import threading
 import unittest
 from dataclasses import replace
 from pathlib import Path
 
-from invented import APP, SCHEMA, ingest, posted, rights
+from invented import APP, SCHEMA, Sender, ingest, posted, rights
 
 from puppetroid.adapter import NotSent, Refused
 from puppetroid.adapter.chat.channel import Open
@@ -25,7 +25,7 @@ from puppetroid.adapter.chat.notification import (
     cursor,
     record,
 )
-from puppetroid.adapter.chat.outbox import Sender, enqueue, item
+from puppetroid.adapter.chat.outbox import enqueue, item
 from puppetroid.adapter.chat.payload import Text
 from puppetroid.adapter.chat.store import Store
 from puppetroid.adapter.notifications import (
@@ -238,26 +238,17 @@ class FakeSource:
 class Send(ChannelCase):
     def setUp(self):
         super().setUp()
-        loop = asyncio.new_event_loop()
-        thread = threading.Thread(target=loop.run_forever, daemon=True)
-        thread.start()
-        self.addCleanup(loop.close)
-        self.addCleanup(thread.join)
-        self.addCleanup(loop.call_soon_threadsafe, loop.stop)
-        self.loop = loop
         self.seq = 0
+
+    async def first(self, channel):
+        async with contextlib.aclosing(channel.receive(self.store)) as received:
+            return await anext(received)
 
     def sender(self, *answers):
         self.source = FakeSource(*answers)
         channel = NotificationChannel(APP, self.source)
-        received = channel.receive(self.store)
-        opened = asyncio.run_coroutine_threadsafe(anext(received), self.loop).result()
+        opened = asyncio.run(self.first(channel))
         assert isinstance(opened, Open)
-        self.addCleanup(
-            lambda: asyncio.run_coroutine_threadsafe(
-                received.aclose(), self.loop
-            ).result()
-        )
         self.lost = opened.lost
         return Sender(self.store, channel)
 

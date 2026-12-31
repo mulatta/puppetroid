@@ -1,11 +1,9 @@
 import asyncio
-import concurrent.futures
 import logging
 import os
 import re
 import sqlite3
 import sys
-import threading
 from collections.abc import AsyncGenerator, Callable, Sequence
 from dataclasses import dataclass
 from itertools import groupby
@@ -117,11 +115,9 @@ class SmsChannel:
         self._national = national
         self._link = link
         self._connection: Connection | None = None
-        self._loop: asyncio.AbstractEventLoop | None = None
-        self._lost = threading.Event()
+        self._lost = asyncio.Event()
 
     async def receive(self, store: Store) -> AsyncGenerator[News]:
-        self._loop = asyncio.get_running_loop()
         failure = None
         while True:
             try:
@@ -137,7 +133,7 @@ class SmsChannel:
                     await connection.call("device.wait_ready")
                     yield Ready()
                     await sms.subscribe(connection)
-                    self._lost = threading.Event()
+                    self._lost = asyncio.Event()
                     yield Open(self._lost)
                     while True:
                         after = cursor(store)
@@ -170,17 +166,16 @@ class SmsChannel:
         except (ConnectionError, Refused):
             await connection.close()
 
-    def send(self, store: Store, chat_id: str, text: str, ref: str) -> SendResult:
-        connection, loop = self._connection, self._loop
-        if connection is None or loop is None:
+    async def send(self, store: Store, chat_id: str, text: str, ref: str) -> SendResult:
+        connection = self._connection
+        if connection is None:
             return Retry(NOT_CONNECTED)
-        call = sms.send(connection, chat_id, text, ref)
         try:
-            outcome = asyncio.run_coroutine_threadsafe(call, loop).result()
+            outcome = await sms.send(connection, chat_id, text, ref)
         except NotSent:
             self._lost.set()
             return Retry(NOT_CONNECTED)
-        except (ConnectionError, concurrent.futures.CancelledError):
+        except ConnectionError:
             self._lost.set()
             return Unknown()
         except Refused:

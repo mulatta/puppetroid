@@ -1,9 +1,7 @@
 import asyncio
-import concurrent.futures
 import contextlib
 import mimetypes
 import sqlite3
-import threading
 import time
 from collections.abc import AsyncGenerator, Callable, Mapping, Sequence
 from dataclasses import dataclass
@@ -178,11 +176,9 @@ class NotificationChannel:
     def __init__(self, app: App, source: Source) -> None:
         self._app = app
         self._source = source
-        self._loop: asyncio.AbstractEventLoop | None = None
-        self._lost = threading.Event()
+        self._lost = asyncio.Event()
 
     async def receive(self, store: Store) -> AsyncGenerator[News]:
-        self._loop = asyncio.get_running_loop()
         async with contextlib.aclosing(self._source.events()) as events:
             async for event in events:
                 match event:
@@ -191,7 +187,7 @@ class NotificationChannel:
                     case notifications.Ready():
                         yield Ready()
                     case notifications.Subscribed():
-                        self._lost = threading.Event()
+                        self._lost = asyncio.Event()
                         yield Open(self._lost)
                     case notifications.Disconnected():
                         self._lost.set()
@@ -211,7 +207,7 @@ class NotificationChannel:
     async def report(self, findings: list[Finding]) -> None:
         await self._source.report(findings)
 
-    def send(self, store: Store, chat_id: str, text: str, ref: str) -> SendResult:
+    async def send(self, store: Store, chat_id: str, text: str, ref: str) -> SendResult:
         row = store.db.execute(
             "SELECT session, key, action, (SELECT seq FROM cursor) AS seq"
             " FROM notification_targets WHERE chat_id = ?",
@@ -219,16 +215,13 @@ class NotificationChannel:
         ).fetchone()
         if row is None:
             return Retry(NO_REPLY_TARGET)
-        if self._loop is None:
-            return Retry(NOT_CONNECTED)
         target = ReplyTarget(row["session"], row["key"], row["action"])
-        call = self._source.reply(target, text, ref)
         try:
-            outcome = asyncio.run_coroutine_threadsafe(call, self._loop).result()
+            outcome = await self._source.reply(target, text, ref)
         except NotSent:
             self._lost.set()
             return Retry(NOT_CONNECTED)
-        except (ConnectionError, concurrent.futures.CancelledError):
+        except ConnectionError:
             self._lost.set()
             return Unknown()
         except Refused:

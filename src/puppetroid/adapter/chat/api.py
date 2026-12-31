@@ -4,7 +4,6 @@ import re
 import secrets
 import shutil
 import socket
-import threading
 from collections.abc import Callable, Iterator, Mapping, Sequence
 from dataclasses import dataclass, replace
 from enum import Enum
@@ -71,7 +70,7 @@ class Api:
     app: Adapter
     clients: Mapping[str, bytes]
     feed: Feed
-    wake: threading.Event
+    wake: Callable[[], None]
     board: Board
     files: Files
     bodies: Files
@@ -105,7 +104,7 @@ class Api:
 
     def announce(self, queued: Item) -> None:
         self.feed.publish(queued.seq)
-        self.wake.set()
+        self.wake()
 
     def open_file(
         self, store: Store, client: str, file_id: int

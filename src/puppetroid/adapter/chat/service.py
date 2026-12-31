@@ -2,7 +2,6 @@ import asyncio
 import contextlib
 import hashlib
 import logging
-import threading
 from collections import Counter
 from collections.abc import AsyncGenerator, Callable
 from dataclasses import dataclass, field, replace
@@ -51,7 +50,7 @@ from puppetroid.adapter.chat.outbox import (
     remove_ended,
 )
 from puppetroid.adapter.chat.status import Board, Down, Finding, Status, Up
-from puppetroid.adapter.chat.store import Schema, Store
+from puppetroid.adapter.chat.store import Store
 
 log = logging.getLogger(__name__)
 
@@ -69,11 +68,24 @@ class Limits:
     read_s: float = 30.0
 
 
-@dataclass(frozen=True, slots=True)
-class Sending:
-    lost: threading.Event
-    texts: asyncio.Future[None]
-    files: asyncio.Task[None] | None
+class Wake:
+    def __init__(self) -> None:
+        self._woken = asyncio.Event()
+        self._loop: asyncio.AbstractEventLoop | None = None
+
+    def set(self) -> None:
+        if self._loop is not None:
+            with contextlib.suppress(RuntimeError):
+                self._loop.call_soon_threadsafe(self._woken.set)
+
+    def clear(self) -> None:
+        self._loop = asyncio.get_running_loop()
+        self._woken.clear()
+
+    async def wait(self, timeout: float) -> None:
+        with contextlib.suppress(TimeoutError):
+            async with asyncio.timeout(timeout):
+                await self._woken.wait()
 
 
 @dataclass(frozen=True, slots=True)
@@ -82,7 +94,7 @@ class Service:
     adapter: Adapter
     link: Link
     feed: Feed
-    wake: threading.Event
+    wake: Wake
     board: Board
     files: Files
     bodies: Files
@@ -116,7 +128,7 @@ class Service:
     async def _attend(
         self, store: Store, channel: Channel, received: AsyncGenerator[News]
     ) -> None:
-        sending = None
+        sending: list[asyncio.Task[None]] = []
         gap = False
         reported: list[Finding] = []
         try:
@@ -126,9 +138,9 @@ class Service:
                     news = await asyncio.shield(step)
                 except asyncio.CancelledError:
                     try:
-                        await self._stop(sending)
+                        await _stop(sending)
                     finally:
-                        sending = None
+                        sending = []
                         step.cancel()
                         with contextlib.suppress(asyncio.CancelledError):
                             await step
@@ -146,8 +158,8 @@ class Service:
                     case Open(lost=lost):
                         sending = self._start(channel, lost)
                     case Disconnected():
-                        await self._stop(sending)
-                        sending = None
+                        await _stop(sending)
+                        sending = []
                         self._post(owner=Down(clock_ms()))
                     case Batch() if gap:
                         pass
@@ -164,7 +176,7 @@ class Service:
                             await channel.report(findings)
                             reported = findings
         finally:
-            await self._stop(sending)
+            await _stop(sending)
 
     def _post(self, **changes: object) -> None:
         self.board.post(replace(self.board.read(), **changes))
@@ -256,40 +268,43 @@ class Service:
         await asyncio.to_thread(self.files.write, sha256, (data,))
         return Kept(sha256, mime, size)
 
-    def _start(self, channel: Channel, lost: threading.Event) -> Sending:
-        task = asyncio.current_task()
-        texts = asyncio.get_running_loop().run_in_executor(
-            None,
-            send_until_lost,
-            self.database,
-            self.adapter.schema,
-            channel,
-            lost,
-            self.wake,
-            self.feed,
-            self.link.retry_s,
-            self.sends_per_minute,
-            self.lifetime_ms,
-            self.turn,
-        )
-        texts.add_done_callback(_cancel_on_failure(task))
-        if not isinstance(channel, FileChannel):
-            return Sending(lost, texts, None)
-        files = asyncio.create_task(self._send_files(channel))
-        files.add_done_callback(_cancel_on_failure(task))
-        return Sending(lost, texts, files)
+    def _start(self, channel: Channel, lost: asyncio.Event) -> list[asyncio.Task[None]]:
+        sending = [asyncio.create_task(self._send_texts(channel, lost))]
+        if isinstance(channel, FileChannel):
+            sending.append(asyncio.create_task(self._send_files(channel)))
+        for task in sending:
+            task.add_done_callback(_cancel_on_failure(asyncio.current_task()))
+        return sending
+
+    def _changed(self, item: Item) -> None:
+        self.feed.publish(item.seq)
+        self.wake.set()
+
+    async def _send_texts(self, channel: Sends, lost: asyncio.Event) -> None:
+        with contextlib.closing(Store(self.database, self.adapter.schema)) as store:
+            sender = Sender(
+                store,
+                channel,
+                self.sends_per_minute,
+                self.lifetime_ms,
+                self.turn,
+                self._changed,
+            )
+            while not lost.is_set():
+                self.wake.clear()
+                sent = await sender.send_next(clock_ms)
+                if sent is None:
+                    await self.wake.wait(IDLE_S)
+                elif sent.state is State.QUEUED:
+                    await asyncio.sleep(self.link.retry_s)
 
     async def _send_files(self, channel: FileChannel) -> None:
-        def changed(item: Item) -> None:
-            self.feed.publish(item.seq)
-            self.wake.set()
-
         with contextlib.closing(Store(self.database, self.adapter.schema)) as store:
             sender = FileSender(
                 store,
                 channel,
                 self.bodies,
-                changed,
+                self._changed,
                 self.link.retry_s,
                 self.turn,
                 self.sends_per_minute,
@@ -299,15 +314,12 @@ class Service:
                 if sent is None or sent.state is State.QUEUED:
                     await asyncio.sleep(IDLE_S)
 
-    async def _stop(self, sending: Sending | None) -> None:
-        if sending is not None:
-            sending.lost.set()
-            self.wake.set()
-            if sending.files is None:
-                await _ended(sending.texts)
-            else:
-                sending.files.cancel()
-                await _ended(sending.texts, sending.files)
+
+async def _stop(sending: list[asyncio.Task[None]]) -> None:
+    for task in sending:
+        task.cancel()
+    if sending:
+        await _ended(*sending)
 
 
 def _cancel_on_failure(
@@ -335,31 +347,3 @@ def _declined(file: Offered, chat_allowed: bool, max_file: int) -> Missing | Non
     if file.size is not None and file.size > max_file:
         return Missing.TOO_LARGE
     return None
-
-
-def send_until_lost(
-    database: Path,
-    schema: Schema,
-    channel: Sends,
-    lost: threading.Event,
-    wake: threading.Event,
-    feed: Feed,
-    retry_s: float,
-    sends_per_minute: int | None,
-    lifetime_ms: int,
-    turn: Turn,
-) -> None:
-    store = Store(database, schema)
-    try:
-        sender = Sender(store, channel, sends_per_minute, lifetime_ms, turn)
-        while not lost.is_set():
-            wake.clear()
-            sent = sender.send_next(clock_ms)
-            if sent is None:
-                wake.wait(IDLE_S)
-                continue
-            feed.publish(sent.seq)
-            if sent.state is State.QUEUED:
-                lost.wait(retry_s)
-    finally:
-        store.close()

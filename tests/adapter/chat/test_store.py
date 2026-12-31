@@ -4,7 +4,7 @@ import tempfile
 import unittest
 from pathlib import Path
 
-from invented import rights
+from invented import Sender, rights
 
 from puppetroid.adapter.chat.channel import Executed
 from puppetroid.adapter.chat.model import (
@@ -28,7 +28,7 @@ from puppetroid.adapter.chat.model import (
     StoredFile,
 )
 from puppetroid.adapter.chat.notification import SCHEMA, Cursor, cursor
-from puppetroid.adapter.chat.outbox import Sender, enqueue, item
+from puppetroid.adapter.chat.outbox import enqueue, item
 from puppetroid.adapter.chat.payload import Text
 from puppetroid.adapter.chat.store import VERSION, FileCounts, Store, UnknownVersion
 
@@ -619,7 +619,7 @@ class OldLayout(StoreCase):
         calls = []
 
         class Channel:
-            def send(_, store, chat_id, text, ref):
+            async def send(_, store, chat_id, text, ref):
                 calls.append((chat_id, text))
                 return Executed()
 
@@ -967,7 +967,7 @@ class ThirteenthLayout(StoreCase):
         calls = []
 
         class Channel:
-            def send(_, store, chat_id, text, ref):
+            async def send(_, store, chat_id, text, ref):
                 calls.append(text)
                 return Executed()
 
@@ -1031,7 +1031,7 @@ class FourteenthLayout(StoreCase):
         calls = []
 
         class Channel:
-            def send(_, store, chat_id, text, ref):
+            async def send(_, store, chat_id, text, ref):
                 calls.append(text)
                 return Executed()
 

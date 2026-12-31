@@ -19,6 +19,7 @@ from invented import (
     CUT_AT,
     PICTURE,
     TEXTS_ONLY,
+    Sender,
     ingest,
     parse,
     picture,
@@ -39,7 +40,7 @@ from puppetroid.adapter.chat.model import (
     Stored,
 )
 from puppetroid.adapter.chat.notification import SCHEMA, record
-from puppetroid.adapter.chat.outbox import Sender, enqueue
+from puppetroid.adapter.chat.outbox import enqueue
 from puppetroid.adapter.chat.payload import Text
 from puppetroid.adapter.chat.status import Board, Down, Status, Up
 from puppetroid.adapter.chat.store import Store
@@ -63,7 +64,7 @@ class Owner:
     def __init__(self):
         self.texts = []
 
-    def send(self, store, chat_id, text, ref):
+    async def send(self, store, chat_id, text, ref):
         self.texts.append(text)
         return Executed()
 
@@ -93,7 +94,7 @@ class ApiCase(unittest.TestCase):
                 OTHER: read_token_hash(OTHER_HASH),
             },
             self.feed,
-            self.wake,
+            self.wake.set,
             self.board,
             self.files,
             self.bodies,
@@ -1184,7 +1185,7 @@ class FailingAt:
         self.place = place
         self.texts = []
 
-    def send(self, store, chat_id, text, ref):
+    async def send(self, store, chat_id, text, ref):
         self.texts.append(text)
         return Failed("rejected") if len(self.texts) == self.place else Executed()
 
@@ -2015,7 +2016,7 @@ class ItemEvents(ApiCase):
 
 
 class FailingOwner:
-    def send(self, store, chat_id, text, ref):
+    async def send(self, store, chat_id, text, ref):
         return Failed("rejected")
 
 

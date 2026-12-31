@@ -1,4 +1,4 @@
-import threading
+import asyncio
 from collections.abc import AsyncGenerator, Awaitable, Callable
 from dataclasses import dataclass
 from pathlib import Path
@@ -31,7 +31,7 @@ class Ready:
 
 @dataclass(frozen=True, slots=True)
 class Open:
-    lost: threading.Event
+    lost: asyncio.Event
 
 
 @dataclass(frozen=True, slots=True)
@@ -91,7 +91,9 @@ type Unclaimed = Waits | Ends
 
 
 class Sends(Protocol):
-    def send(self, store: Store, chat_id: str, text: str, ref: str) -> SendResult: ...
+    async def send(
+        self, store: Store, chat_id: str, text: str, ref: str
+    ) -> SendResult: ...
 
 
 class Channel(Sends, Protocol):

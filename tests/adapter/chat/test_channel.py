@@ -2,7 +2,6 @@ import asyncio
 import contextlib
 import hashlib
 import tempfile
-import threading
 import unittest
 from dataclasses import dataclass, field
 from pathlib import Path
@@ -35,7 +34,7 @@ from puppetroid.adapter.chat.model import (
 )
 from puppetroid.adapter.chat.outbox import clock_ms, enqueue, item
 from puppetroid.adapter.chat.payload import Text
-from puppetroid.adapter.chat.service import Limits, Service
+from puppetroid.adapter.chat.service import Limits, Service, Wake
 from puppetroid.adapter.chat.status import Board, Down, Status, Up
 from puppetroid.adapter.chat.store import Schema, Store
 
@@ -117,7 +116,7 @@ class FakeChannel:
     async def report(self, findings):
         self.reports.append(findings)
 
-    def send(self, store, chat_id, text, ref):
+    async def send(self, store, chat_id, text, ref):
         address = store.db.execute(
             "SELECT address FROM routes WHERE chat_id = ?", (chat_id,)
         ).fetchone()["address"]
@@ -151,7 +150,7 @@ class ChannelCase(unittest.IsolatedAsyncioTestCase):
         self.store.declare(rights(CLIENT))
         self.addCleanup(self.store.close)
         self.board = Board(Status(Down(1)))
-        self.wake = threading.Event()
+        self.wake = Wake()
         self.adapter = FakeAdapter()
         service = Service(
             self.database,
@@ -181,7 +180,8 @@ class ChannelCase(unittest.IsolatedAsyncioTestCase):
                 await asyncio.sleep(0.002)
 
     async def open(self):
-        for news in (Connected(), Ready(), Open(threading.Event())):
+        self.lost = asyncio.Event()
+        for news in (Connected(), Ready(), Open(self.lost)):
             self.channel.news.put_nowait(news)
         await self.eventually(lambda: self.channel.reports)
 
@@ -354,6 +354,17 @@ class Send(ChannelCase):
         self.assertEqual(self.shown(sent), (State.QUEUED, None))
         await self.open()
         await self.eventually(lambda: self.shown(sent)[0] is State.EXECUTED)
+
+    async def test_nothing_is_sent_between_a_lost_link_and_the_next(self):
+        await self.open()
+        self.lost.set()
+        waiting = self.answer("invented answer", "key-1")
+        await asyncio.sleep(0.05)
+        self.assertEqual(self.shown(waiting), (State.QUEUED, None))
+        self.assertEqual(self.channel.sent, [])
+        self.channel.news.put_nowait(Disconnected())
+        await self.open()
+        await self.eventually(lambda: self.shown(waiting)[0] is State.EXECUTED)
 
 
 if __name__ == "__main__":

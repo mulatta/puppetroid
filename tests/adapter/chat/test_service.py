@@ -45,7 +45,7 @@ from puppetroid.adapter.chat.model import (
 from puppetroid.adapter.chat.notification import SCHEMA
 from puppetroid.adapter.chat.outbox import Sender, clock_ms, enqueue, item
 from puppetroid.adapter.chat.payload import File, Text
-from puppetroid.adapter.chat.service import Limits, Service
+from puppetroid.adapter.chat.service import Limits, Service, Wake
 from puppetroid.adapter.chat.status import Board, Down, Status, Up
 from puppetroid.adapter.chat.store import Store
 from puppetroid.adapter.request import PIECE
@@ -73,7 +73,7 @@ class ServiceCase(unittest.IsolatedAsyncioTestCase):
         await self.owner.start()
         self.addAsyncCleanup(self.owner.stop)
         self.feed = Feed()
-        self.wake = threading.Event()
+        self.wake = Wake()
         self.board = Board(Status(Down(STARTED_MS)))
         quiet = logging.NullHandler()
         logging.getLogger("puppetroid.adapter").addHandler(quiet)
@@ -595,6 +595,31 @@ class Sending(ServiceCase):
             [reply["text"] for reply in self.owner.replies], ["invented answer"] * 3
         )
 
+    async def test_reply_that_a_request_queued_leaves_at_once(self):
+        with mock.patch.object(service, "IDLE_S", 10 * WAIT):
+            self.serve()
+            await self.live()
+            await asyncio.sleep(0.05)
+            queued = enqueue(
+                *(self.store, "first", "2002", Text("invented answer"), "key-1"),
+                *(clock_ms(), 60_000),
+            )
+            await asyncio.to_thread(self.wake.set)
+            await self.eventually(lambda: self.shown(queued)[0] is State.EXECUTED)
+
+    async def test_new_reply_does_not_shorten_the_wait_of_one_that_was_not_sent(self):
+        self.serve(retry_s=10 * WAIT)
+        await self.live()
+        await self.live(2, 3002, "2003")
+        self.owner.answers = [NOT_CONNECTED]
+        waiting = self.answer("invented first", "key-1")
+        held = (State.QUEUED, "not_connected")
+        await self.eventually(lambda: self.shown(waiting) == held)
+        behind = self.answer("invented second", "key-2", "2003")
+        await asyncio.sleep(0.05)
+        self.assertEqual(self.shown(behind), (State.QUEUED, None))
+        self.assertEqual(len(self.owner.replies), 1)
+
     async def test_reply_to_an_ended_session_waits_for_the_next_notification(self):
         self.serve()
         await self.live()
@@ -685,9 +710,11 @@ class Stop(ServiceCase):
     async def test_service_that_stops_waits_for_the_reply_on_its_way(self):
         serving = self.serve()
         await self.live()
+        await self.live(2, 3002, "2003")
         answered = asyncio.Event()
         self.owner.answers = [answered]
         on_its_way = self.answer("invented answer", "key-1")
+        behind = self.answer("invented second", "key-2", "2003")
         await self.eventually(lambda: len(self.owner.replies) == 1)
         serving.cancel()
         await asyncio.sleep(0.05)
@@ -697,6 +724,21 @@ class Stop(ServiceCase):
         with self.assertRaises(asyncio.CancelledError):
             await serving
         self.assertEqual(self.shown(on_its_way)[0], State.EXECUTED)
+        self.assertEqual(self.shown(behind), (State.QUEUED, None))
+        told = item(self.store, "first", on_its_way.id, clock_ms())
+        assert told is not None
+        self.assertEqual(self.feed.latest(), told.seq)
+
+
+class Late(unittest.TestCase):
+    def test_request_that_ends_after_the_service_wakes_nobody(self):
+        wake = Wake()
+
+        async def serve():
+            wake.clear()
+
+        asyncio.run(serve())
+        wake.set()
 
 
 class Health(ServiceCase):
@@ -861,7 +903,7 @@ class Healthz(ServiceCase):
             APP,
             {},
             self.feed,
-            self.wake,
+            self.wake.set,
             self.board,
             self.files,
             self.bodies,

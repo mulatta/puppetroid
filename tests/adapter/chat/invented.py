@@ -1,11 +1,14 @@
+import asyncio
 import hashlib
-from collections.abc import Iterable, Mapping
+from collections.abc import Callable, Iterable, Mapping
 from pathlib import Path
 from typing import Any
 
+from puppetroid.adapter.chat import outbox
 from puppetroid.adapter.chat.model import (
     AccountMismatch,
     FailureReason,
+    Item,
     Parsed,
     ParseFailure,
     Rights,
@@ -29,6 +32,14 @@ JPEG = b"\xff\xd8\xff\xe0"
 ID = "invented.id"
 PICTURE = "[invented picture]"
 CUT_AT = 100
+
+
+class Sender:
+    def __init__(self, *given: Any, **named: Any) -> None:
+        self._sender = outbox.Sender(*given, **named)
+
+    def send_next(self, clock: Callable[[], int]) -> Item | None:
+        return asyncio.run(self._sender.send_next(clock))
 
 
 def parse(event: Mapping[str, object]) -> Parsed | ParseFailure:

@@ -281,14 +281,16 @@ class Sender:
         sends_per_minute: int | None = None,
         lifetime_ms: int = LIFETIME_S * 1000,
         turn: Turn | None = None,
+        changed: Callable[[Item], None] = lambda item: None,
     ) -> None:
         self._store = store
         self._channel = channel
         self._sends_per_minute = sends_per_minute
         self._lifetime_ms = lifetime_ms
         self._turn = turn or Turn()
+        self._changed = changed
 
-    def send_next(self, clock: Callable[[], int]) -> Item | None:
+    async def send_next(self, clock: Callable[[], int]) -> Item | None:
         with self._store.transaction() as db:
             now_ms = clock()
             row = _claim(
@@ -300,7 +302,16 @@ class Sender:
             )
         if row is None:
             return None
-        result = self._channel.send(
+        sending = asyncio.create_task(self._send(row, now_ms))
+        try:
+            return await asyncio.shield(sending)
+        except asyncio.CancelledError:
+            await asyncio.wait([sending])
+            sending.result()
+            raise
+
+    async def _send(self, row: sqlite3.Row, now_ms: int) -> Item:
+        result = await self._channel.send(
             self._store, row["chat_id"], row["text"], f"outbox:{row['id']}"
         )
         with self._store.transaction() as db:
@@ -310,9 +321,9 @@ class Sender:
                     (now_ms + self._lifetime_ms, row["id"]),
                 )
             fail_unserved(db)
-        sent = held(self._store, row["id"], now_ms)
-        assert sent is not None
-        return sent[1]
+        sent = _found(self._store, row["id"], now_ms)
+        self._changed(sent)
+        return sent
 
 
 @dataclass(slots=True)
@@ -371,7 +382,7 @@ class FileSender:
             self._turn.ready_at[row["id"]] = time.monotonic() + self._retry_s
             if carrying.done() and not carrying.cancelled():
                 self._end(row["id"], claim, _outcome(carrying, claim.made))
-        return self._found(row["id"], clock())
+        return _found(self._store, row["id"], clock())
 
     def _next(self, now_ms: int) -> sqlite3.Row | None:
         waiting = {row["id"] for row in _leaving(self._store.db, "file", now_ms, None)}
@@ -413,12 +424,13 @@ class FileSender:
                 _put_off(db, item_id, result.reason)
             elif isinstance(result, Ends) and _is_queued(db, item_id):
                 _move(db, item_id, State.QUEUED, State.FAILED, reason=result.reason)
-        self._changed(self._found(item_id, claim.clock()))
+        self._changed(_found(self._store, item_id, claim.clock()))
 
-    def _found(self, item_id: int, now_ms: int) -> Item:
-        found = held(self._store, item_id, now_ms)
-        assert found is not None
-        return found[1]
+
+def _found(store: Store, item_id: int, now_ms: int) -> Item:
+    found = held(store, item_id, now_ms)
+    assert found is not None
+    return found[1]
 
 
 def _outcome(

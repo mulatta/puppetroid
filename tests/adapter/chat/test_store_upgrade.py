@@ -3,7 +3,7 @@ import tempfile
 import unittest
 from pathlib import Path
 
-from invented import SCHEMA, rights
+from invented import SCHEMA, Sender, rights
 from test_store import CLIENT, OLD_LAYOUT, OTHER, arrived, kept, targets
 
 from puppetroid.adapter.chat.channel import Executed
@@ -18,7 +18,7 @@ from puppetroid.adapter.chat.model import (
     StoredFile,
 )
 from puppetroid.adapter.chat.notification import Cursor, cursor
-from puppetroid.adapter.chat.outbox import Sender, enqueue, item
+from puppetroid.adapter.chat.outbox import enqueue, item
 from puppetroid.adapter.chat.payload import Text
 from puppetroid.adapter.chat.store import Store
 
@@ -329,7 +329,7 @@ PRAGMA user_version = 19;
         sent = []
 
         class Phone:
-            def send(self, store, chat_id, text, ref):
+            async def send(self, store, chat_id, text, ref):
                 sent.append((text, ref))
                 return Executed()
 

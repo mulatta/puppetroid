@@ -141,9 +141,9 @@ show for an older file, when there is one.
 ## The service
 
 `puppetroid-<name> serve` runs three things in one process. The service
-reads what its channel receives and stores it. A thread sends the texts of the
-outbox through the channel, and a task sends the files, so a file on its way holds
-up no text of another chat. The API serves the clients. With `chat.notification`,
+reads what its channel receives and stores it. Two tasks send what the outbox
+holds through the channel, one the texts and one the files, so a file on its way
+holds up no text of another chat. The API serves the clients. With `chat.notification`,
 the channel connects to the owner, waits for the device, subscribes to
 notifications, and sends through the owner's `notifications.reply`.
 
@@ -182,7 +182,9 @@ class Channel(Protocol):
     def receive(self, store: Store) -> AsyncGenerator[News]: ...
     async def committed(self, store: Store) -> None: ...
     async def report(self, findings: list[Finding]) -> None: ...
-    def send(self, store: Store, chat_id: str, text: str, ref: str) -> SendResult: ...
+    async def send(
+        self, store: Store, chat_id: str, text: str, ref: str
+    ) -> SendResult: ...
 ```
 
 `receive` yields what the channel heard, one value at a time:
@@ -191,10 +193,10 @@ class Channel(Protocol):
 | --- | --- |
 | `Connected` | Marks the owner link up |
 | `Ready` | Marks the device ready and reports its findings with `report`, before the channel subscribes |
-| `Open(lost)` | Starts the thread that sends texts, until the channel sets `lost`, and the task that sends files, for a channel that carries them |
+| `Open(lost)` | Starts the task that sends texts, until the channel sets `lost`, and the one that sends files, for a channel that carries them |
 | `Batch(parsed, write, read)` | Reads the offered files through `read`, then stores `parsed` and runs `write`, the channel's own rows such as its cursor, in one transaction. A message of another account writes neither. When `read` raises `ConnectionError`, the core stores neither this batch nor a later one until the next `Connected` |
 | `Lost(count)` | Counts messages that the channel's source lost |
-| `Disconnected` | Stops the thread and the task that send, and marks the owner link down |
+| `Disconnected` | Stops the tasks that send, waits for the outcome of an item that is `sending`, and marks the owner link down |
 
 After it stored a `Batch` or `Lost`, the core calls `committed`,
 and `chat.notification` acknowledges its cursor to the owner there.

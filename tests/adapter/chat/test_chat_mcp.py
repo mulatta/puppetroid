@@ -4,7 +4,7 @@ import threading
 from datetime import datetime, timedelta
 from unittest import mock
 
-from invented import PICTURE, rights
+from invented import PICTURE, Sender, rights
 from test_api import (
     CLIENT,
     LIFETIME_MS,
@@ -26,7 +26,7 @@ from puppetroid.adapter.chat.model import (
     Parsed,
 )
 from puppetroid.adapter.chat.notification import SCHEMA
-from puppetroid.adapter.chat.outbox import Sender, enqueue
+from puppetroid.adapter.chat.outbox import enqueue
 from puppetroid.adapter.chat.payload import Text
 from puppetroid.adapter.chat.store import Store
 
@@ -590,10 +590,10 @@ class Send(McpCase):
         phone = self
 
         class Storing(Owner):
-            def send(self, store, chat_id, text, ref):
+            async def send(self, store, chat_id, text, ref):
                 phone.left_the_phone(text)
                 phone.use("send", **phone.asked | {"text": "invented second"})
-                return super().send(store, chat_id, text, ref)
+                return await super().send(store, chat_id, text, ref)
 
         self.use("send", **self.asked)
         self.deliver(Storing())

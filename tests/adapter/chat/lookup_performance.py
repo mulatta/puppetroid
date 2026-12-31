@@ -111,7 +111,7 @@ def serve(database):
         APP,
         {client: hashlib.sha256(client.encode()).digest() for client in CLIENTS},
         Feed(),
-        threading.Event(),
+        threading.Event().set,
         Board(Status(Down(0))),
         Files(database.with_name("files")),
         Files(database.with_name("outgoing")),
