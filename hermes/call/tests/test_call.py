@@ -12,6 +12,7 @@ class Talk(CallCase):
     async def test_the_model_talks_hangs_up_and_the_chat_gets_the_record(self):
         await self.voice.picks_up()
         [session] = self.gateway.sessions
+        self.assertEqual(self.gateway.home, "/invented/home")
         self.assertEqual(session["toolsets"], [self.chat.toolsets["call_end"][0]])
         prompt = session["client_env"]["HERMES_EPHEMERAL_SYSTEM_PROMPT"]
         for told in (NUMBER, PURPOSE, FIRST):
@@ -126,6 +127,18 @@ class Talk(CallCase):
         await soon(self.voice.hung_up.wait())
         _, result = await self.result()
         self.assertIn(": lost ", result)
+
+
+class OtherProfile(CallCase):
+    profile = "phone"
+
+    async def test_the_session_of_the_call_is_one_of_the_profile(self):
+        self.assertEqual(await self.place(), {"status": "dialing"})
+        self.assertEqual(self.gateway.home, "/invented/profiles/phone")
+        await self.voice.picks_up()
+        await self.voice.ended("hung_up")
+        chat, _ = await self.result()
+        self.assertEqual(chat, "chat-1")
 
 
 class NoCall(CallCase):

@@ -20,12 +20,18 @@ def _provides(module, **names):
 
 def _hermes_command(args):
     assert args == ["gateway", "attach", "--json"]
-    return [sys.executable, "-c", f"print({json.dumps(ATTACH)!r})"]
+    code = (
+        "import os, sys; print(sys.argv[1].replace('HOME', os.environ['HERMES_HOME']))"
+    )
+    return [sys.executable, "-c", code, json.dumps(ATTACH)]
 
 
 _provides("agent.secret_scope", get_secret=ENVIRONMENT.get)
 _provides("gateway.session_context", get_session_env=SESSION.get)
 _provides("hermes_cli.chat_launch", hermes_command=_hermes_command)
+_provides(
+    "hermes_cli.profiles", get_profile_dir=lambda name: f"/invented/profiles/{name}"
+)
 _provides("hermes_constants", get_hermes_home=lambda: "/invented/home")
 
 
@@ -97,7 +103,7 @@ class Gateway:
     def __init__(self):
         self.sessions, self.running = [], (0, None)
         self.turns = asyncio.Queue()
-        self.socket = None
+        self.socket = self.home = None
         self._count = 0
 
     async def start(self, cleanup):
@@ -110,7 +116,7 @@ class Gateway:
         await site.start()
         ATTACH.clear()
         port = runner.addresses[0][1]
-        ATTACH["url"] = f"ws://127.0.0.1:{port}/api/ws"
+        ATTACH["url"] = f"ws://127.0.0.1:{port}/api/ws?home=HOME"
         ATTACH["protocols"] = ["invented-protocol", "invented-ticket"]
 
     async def tells(self, event):
@@ -118,6 +124,7 @@ class Gateway:
         await self.socket.send_json(frame)
 
     async def _serves(self, request):
+        self.home = request.query["home"]
         self.socket = web.WebSocketResponse(protocols=["invented-protocol"])
         await self.socket.prepare(request)
         async for message in self.socket:

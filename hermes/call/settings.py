@@ -22,6 +22,7 @@ class Settings:
     speech: Mapping[str, Any]
     keys: Mapping[str, str]
     toolsets: tuple[str, ...]
+    profile: str | None
     confirm: str
     goodbye: str
     texts: Mapping[str, str]
@@ -42,7 +43,7 @@ def read(setting: Callable[[str], Any]) -> Settings:
     socket, speech, keys = setting("socket"), setting("speech"), setting("keys")
     toolsets, texts = setting("toolsets") or [], setting("texts") or {}
     confirm, goodbye = setting("confirm"), setting("goodbye")
-    opening = setting("opening") or {}
+    opening, profile = setting("opening") or {}, setting("profile")
     after = opening.get("after", AFTER) if isinstance(opening, Mapping) else None
     first_ms = _milliseconds(after)
     fits = {
@@ -52,6 +53,7 @@ def read(setting: Callable[[str], Any]) -> Settings:
         "toolsets": isinstance(toolsets, list) and all(map(_is_text, toolsets)),
         "confirm": _takes(confirm, CONFIRM),
         "goodbye": _is_text(goodbye),
+        "profile": profile is None or _is_text(profile),
         "opening.after": first_ms is not None,
         "texts": isinstance(texts, Mapping),
     }
@@ -65,7 +67,15 @@ def read(setting: Callable[[str], Any]) -> Settings:
         raise Unset(", ".join(wrong))
     texts = {name: text.default for name, text in TEXTS.items()} | dict(texts)
     return Settings(
-        socket, speech, keys, tuple(toolsets), confirm, goodbye, texts, first_ms
+        socket=socket,
+        speech=speech,
+        keys=keys,
+        toolsets=tuple(toolsets),
+        profile=profile,
+        confirm=confirm,
+        goodbye=goodbye,
+        texts=texts,
+        first_ms=first_ms,
     )
 
 

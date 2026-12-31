@@ -15,6 +15,7 @@ HERMES = {
     "agent.secret_scope": {"get_secret"},
     "gateway.session_context": {"get_session_env"},
     "hermes_cli.chat_launch": {"hermes_command"},
+    "hermes_cli.profiles": {"get_profile_dir"},
     "hermes_constants": {"get_hermes_home"},
 }
 
@@ -46,14 +47,14 @@ class Plugin(unittest.IsolatedAsyncioTestCase):
 
     async def test_a_setting_that_is_missing_or_wrong_is_named(self):
         texts = {"heard": "{herd}", "herd": "Heard."}
-        settings = SETTINGS | {"goodbye": " ", "texts": texts}
+        settings = SETTINGS | {"goodbye": " ", "profile": 1, "texts": texts}
         del settings["confirm"]
         with self.assertLogs("call", "ERROR") as logs:
             chat = self.registered(settings)
         self.assertEqual(chat.tools, {})
         [line] = logs.output
         self.assertTrue(
-            line.endswith(": confirm, goodbye, texts.heard, texts.herd"), line
+            line.endswith(": confirm, goodbye, profile, texts.heard, texts.herd"), line
         )
 
     async def test_a_text_of_the_settings_replaces_the_one_of_the_plugin(self):

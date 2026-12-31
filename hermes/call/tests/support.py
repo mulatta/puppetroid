@@ -29,6 +29,8 @@ FIRST = "Good evening, a table please."
 
 
 class CallCase(unittest.IsolatedAsyncioTestCase):
+    profile = None
+
     async def asyncSetUp(self):
         folder = tempfile.TemporaryDirectory()
         self.addCleanup(folder.cleanup)
@@ -39,7 +41,9 @@ class CallCase(unittest.IsolatedAsyncioTestCase):
         self.voice, self.gateway = Voice(), Gateway()
         await self.voice.start(str(self.socket), self.addAsyncCleanup)
         await self.gateway.start(self.addAsyncCleanup)
-        self.chat = Context({**SETTINGS, "socket": str(self.socket)})
+        self.chat = Context(
+            {**SETTINGS, "profile": self.profile, "socket": str(self.socket)}
+        )
         register(self.chat)
         self.is_told = False
 

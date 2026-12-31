@@ -176,7 +176,7 @@ async def hold(
     texts = settings.texts
     async with (
         connected(settings.socket) as voice,
-        attached() as hermes,
+        attached(settings.profile) as hermes,
         asyncio.TaskGroup() as group,
     ):
         reading = group.create_task(hermes.read())

@@ -8,6 +8,7 @@ from typing import Any
 
 import aiohttp
 from hermes_cli.chat_launch import hermes_command
+from hermes_cli.profiles import get_profile_dir
 from hermes_constants import get_hermes_home
 
 ANSWER_S = 30
@@ -42,10 +43,11 @@ class Hermes:
 
 
 @asynccontextmanager
-async def attached() -> AsyncGenerator[Hermes]:
+async def attached(profile: str | None) -> AsyncGenerator[Hermes]:
+    home = get_profile_dir(profile) if profile else get_hermes_home()
     child = await asyncio.create_subprocess_exec(
         *hermes_command(["gateway", "attach", "--json"]),
-        env=os.environ | {"HERMES_HOME": str(get_hermes_home())},
+        env=os.environ | {"HERMES_HOME": str(home)},
         stdout=asyncio.subprocess.PIPE,
     )
     async with asyncio.timeout(ANSWER_S):

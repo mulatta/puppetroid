@@ -56,6 +56,7 @@ cannot be used, the plugin registers no tool and names the setting in the log.
 | `speech` | yes | Who hears and who speaks, as [the shape `cascade`](../../docs/reference/voice-api.md#shape-cascade) of the API |
 | `keys` | yes | For each vendor in `speech`, the name of the variable in the profile's `.env` that holds its key |
 | `toolsets` | no | The toolsets of Hermes that the session of a call has beside `call_end`. The default is none. The voice program hangs up when a tool takes longer than 15 seconds |
+| `profile` | no | [The profile](#a-profile-for-calls) that the session of a call belongs to. The default is the chat's own |
 | `confirm` | yes | What the person reads before the call. Takes `{number}`, `{first}` and `{purpose}` |
 | `goodbye` | yes | What the voice program says before it hangs up |
 | `opening.after` | no | How long the other person may be silent before the first words are said, such as `800ms` or `1.5s`. The default is `1s` |
@@ -111,6 +112,20 @@ plugins:
         confirm: "Call {number}. First words: {first} Purpose: {purpose}"
         goodbye: "Thank you. Goodbye."
 ```
+
+### A profile for calls
+
+The session of a call takes its model, its memory and its `SOUL.md` from its profile. In the
+chat's profile, that costs time on the phone: Hermes looks into the memory before the first
+answer, and the model has to ask for the description of `call_end` before it can hang up.
+A profile of its own for calls, named in `profile`, does neither with this `config.yaml`:
+
+- no `memory.provider`
+- `tools.tool_search.enabled: "off"`
+- `puppetroid-call` with the same settings, because `call_end` exists only in a profile that
+  has the plugin
+
+The gateway has to serve both profiles, which is `gateway.multiplex_profiles`.
 
 A platform with `allow_admin_from` lets a person confirm only when
 `user_allowed_commands` holds `approve` and `deny`. For a group, the settings are
