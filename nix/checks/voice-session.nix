@@ -38,13 +38,23 @@ runCommand name
       python
       ty
     ];
-    passthru.build = writeShellApplication {
-      name = "voice-cascade";
-      runtimeInputs = [ python ];
-      text = ''
-        export PYTHONPATH=${src}/src:${tests}/voice/session
-        exec python3 ${tests}/voice/session/cascade.py "$@"
-      '';
+    passthru = {
+      build = writeShellApplication {
+        name = "voice-cascade";
+        runtimeInputs = [ python ];
+        text = ''
+          export PYTHONPATH=${src}/src:${tests}/voice/session
+          exec python3 ${tests}/voice/session/cascade.py "$@"
+        '';
+      };
+      listen = writeShellApplication {
+        name = "voice-listen";
+        runtimeInputs = [ python ];
+        text = ''
+          export PYTHONPATH=${src}/src
+          exec python3 ${tests}/voice/bench/listen.py "$@"
+        '';
+      };
     };
     env.VOICE_BENCH_LINES = voice-bench.lines;
     __darwinAllowLocalNetworking = true;

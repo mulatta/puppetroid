@@ -12,6 +12,7 @@ from voice_scene import BRIEF, VoiceScene, changed
 
 from puppetroid.call_client.line import Line
 from puppetroid_voice import desk
+from puppetroid_voice.brain import Vendors
 from puppetroid_voice.cli import serve
 from puppetroid_voice.phone import Stuck
 
@@ -79,7 +80,9 @@ class Talks(VoiceScene):
             raise ValueError("Quokkas are taped.")
 
         await self.begin()
-        self.keep(serve(self.front.url, TOKENS["first"], self.socket_path))
+        self.keep(
+            serve(self.front.url, TOKENS["first"], self.socket_path, Vendors({}, {}))
+        )
         await self.until(self.socket_path.exists)
         failed = asyncio.create_task(fails())
         await asyncio.wait({failed})
@@ -210,6 +213,17 @@ class Interrupted(VoiceScene):
         self.caller_hangs_up()
         ended = await self.ended("hung_up")
         self.assertEqual(ended["record"][1], {"who": "agent", "text": text})
+
+    async def test_a_sentence_that_comes_twice_is_told_as_far_as_it_was_heard(self):
+        call = await self.takes_a_call()
+        await self.stt.hears("A table for four.")
+        await self.small.turn(1)
+        await self.small.says(call, 1, 0, "Seven is free. Seven is free.")
+        await asyncio.sleep(1.1)
+        await self.stt.begins()
+        text, whole = await self.small.heard(1)
+        self.assertFalse(whole)
+        self.assertRegex(text, r"^Seven is free\.( Seven( is)?)?$")
 
     async def test_what_the_phone_played_is_what_the_agent_is_told(self):
         await self.says_it(0)

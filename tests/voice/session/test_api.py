@@ -14,8 +14,8 @@ from puppetroid.call_client import facts
 from puppetroid_voice import agent, conversation, desk, feed
 from puppetroid_voice.aside import aside
 from puppetroid_voice.brief import End, Waits, parse
-from puppetroid_voice.cli import VENDORS
 from puppetroid_voice.feed import Feed
+from puppetroid_voice.vendors import known
 
 HELLO = {"version": 1, "keys": KEYS, "incoming": BRIEF}
 
@@ -284,11 +284,15 @@ class Places(VoiceScene):
         self.assertAlmostEqual(self.now() - begun, 15, delta=0.1)
 
 
-class Vendorless(unittest.TestCase):
-    def test_the_program_as_it_ships_says_that_it_knows_no_vendor(self):
+class Shipped(unittest.TestCase):
+    def test_the_program_as_it_ships_names_the_vendors_that_it_knows(self):
         keys = {"writer": agent.Credential("a"), "reader": agent.Credential("b")}
-        with self.assertRaisesRegex(agent.Refused, "it knows none"):
-            VENDORS.cascade(parse(BRIEF, keys), "")
+        with self.assertRaisesRegex(agent.Refused, "it knows elevenlabs$"):
+            known().cascade(parse(BRIEF, keys), "")
+
+    def test_the_program_knows_qwen_only_with_the_address_of_a_server(self):
+        self.assertNotIn("qwen", known().tts)
+        self.assertIn("qwen", known("http://127.0.0.1:8091").tts)
 
 
 if __name__ == "__main__":

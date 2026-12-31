@@ -12,8 +12,7 @@ from puppetroid_voice.brain import Vendors
 from puppetroid_voice.desk import Desk
 from puppetroid_voice.phone import keeps_no_word, place, tells_no_word
 from puppetroid_voice.trace import Stage
-
-VENDORS = Vendors({}, {})
+from puppetroid_voice.vendors import known
 
 log = logging.getLogger(__name__)
 
@@ -44,6 +43,12 @@ def parser() -> argparse.ArgumentParser:
         help="the Unix socket on which the agent speaks to this program. Whoever may"
         " open it can place calls and hear them",
     )
+    root.add_argument(
+        "--qwen",
+        metavar="URL",
+        help="the address of a vLLM-Omni server that runs Qwen3-TTS, such as"
+        " http://127.0.0.1:8091. Without it the program does not know the vendor qwen",
+    )
     return root
 
 
@@ -51,7 +56,7 @@ async def serve(
     url: str,
     token: str,
     socket: Path,
-    vendors: Vendors = VENDORS,
+    vendors: Vendors,
     took: Callable[[dict[Stage, float]], None] | None = None,
 ) -> None:
     loop, task = asyncio.get_running_loop(), asyncio.current_task()
@@ -68,7 +73,7 @@ async def serve(
 
 def main(
     argv: Sequence[str] | None = None,
-    vendors: Vendors = VENDORS,
+    vendors: Vendors | None = None,
     took: Callable[[dict[Stage, float]], None] | None = None,
 ) -> int:
     asked = parser().parse_args(argv)
@@ -80,6 +85,7 @@ def main(
     except OSError as no:
         print(f"{asked.token_file}: {no.strerror}", file=sys.stderr)
         return 1
+    vendors = vendors or known(asked.qwen)
     try:
         asyncio.run(serve(asked.calls, token, asked.socket, vendors, took))
     except (asyncio.CancelledError, KeyboardInterrupt):

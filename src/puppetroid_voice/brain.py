@@ -18,6 +18,7 @@ from pipecat.frames.frames import (
     StartFrame,
     TranscriptionFrame,
     TTSSpeakFrame,
+    TTSTextFrame,
 )
 from pipecat.processors.aggregators.llm_context import LLMContext
 from pipecat.processors.aggregators.llm_response_universal import (
@@ -203,7 +204,9 @@ class Scribe(FrameProcessor):
                 if frame.over:
                     self._call.passed(frame.speech)
                 return
-            case AggregatedTextFrame(context_id=str(name)) if self._speech:
+            case AggregatedTextFrame(context_id=str(name)) if (
+                self._speech and not isinstance(frame, TTSTextFrame)
+            ):
                 self._call.reads(self._speech, name, frame.text)
         await self.push_frame(frame, direction)
 
