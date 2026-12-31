@@ -34,6 +34,7 @@ class SharePhone(FakePhone):
         super().__init__()
         self.handler = f"priority=0 isDefault=true\n{MSG}/.Shared\n"
         self.broken: str | None = None
+        self.shortcuts = SHORTCUTS
 
     def shell(self, *args: str) -> str:
         self.reads.append(args)
@@ -41,7 +42,7 @@ class SharePhone(FakePhone):
             case ("cmd", "package", "resolve-activity"):
                 return self.handler
             case ("cmd", "shortcut", "get-shortcuts"):
-                return SHORTCUTS if args[-1] == MSG else "Success\n"
+                return self.shortcuts if args[-1] == MSG else "Success\n"
         raise AssertionError(args)
 
     def shell_stdin(self, *args: str) -> str:
@@ -122,6 +123,17 @@ class OpenShare(unittest.TestCase):
                 )
         self.assertEqual(self.phone.stdin_writes, [])
         self.assertEqual(self.opened("image/png", shortcut="friend 9"), Done())
+
+    def test_a_phone_that_hides_the_ids_shares_while_the_app_has_a_shortcut(self):
+        self.phone.shortcuts = f"""\
+ShortcutInfo {{id=***, flags=0x6089 [DynIc-fStrLiv]
+  packageName={MSG}
+  shortLabel=***, resId=0[null]}}
+Success
+"""
+        self.assertEqual(self.opened("image/png"), Done())
+        self.phone.shortcuts = "Success\n"
+        self.assertEqual(self.opened("image/png"), Failed(Failure.UNKNOWN_SHORTCUT))
 
     def test_a_start_that_the_shell_refuses_failed_with_its_text(self):
         self.phone.broken = "Permission Denial"
