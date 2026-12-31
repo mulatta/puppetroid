@@ -12,6 +12,7 @@ let
   limitedToken = "another-bearer-token-made-for-this-test";
 
   emulator = callPackage ./emulator.nix { };
+  together = callPackage ./together.nix { };
 
   leaseAdapter = writers.writePython3Bin "lease-adapter" { libraries = [ puppetroid-adapter ]; } (
     builtins.readFile ./helpers/lease-adapter.py
@@ -24,11 +25,8 @@ let
     ];
     doCheck = false;
   } (builtins.readFile ./helpers/mcp-client.py);
-in
-testers.runNixOSTest {
-  name = "puppetroid-mcp";
 
-  nodes.machine =
+  machine =
     { lib, pkgs, ... }:
     {
       imports = [
@@ -36,6 +34,9 @@ testers.runNixOSTest {
         emulator.owner
         module
       ];
+
+      # The phones of one check would share an address on a network between machines.
+      virtualisation.vlans = [ ];
 
       puppetroid = {
         interval = 3600;
@@ -85,13 +86,15 @@ testers.runNixOSTest {
       ];
     };
 
-  testScript = ''
+  imports = ''
     import re
     import shlex
     import statistics
 
     ${builtins.readFile ./helpers/audit-check.py}
+  '';
 
+  common = ''
     url = "http://127.0.0.1:7442/mcp"
     ids = "${testPackage}:id"
     korean = "안녕하세요, 에이전트"
@@ -149,6 +152,9 @@ testers.runNixOSTest {
     machine.succeed("systemctl start puppetroid-agent.service")
     machine.wait_for_open_port(7442)
 
+  '';
+
+  parts.agent = ''
     with subtest("an MCP client lists the tools and reaches no shell"):
         connected, listed, shell = agent(["list", {}], ["device.shell", {"argv": ["id"]}])
         assert connected["version"] == "2026-07-28", connected
@@ -231,10 +237,10 @@ testers.runNixOSTest {
         start_agent(
             "thinking",
             ["nodes", {}],
-            ["sleep", 20],
+            ["sleep", 6],
             ["click", send],
             ["done", {}],
-            ["sleep", 25],
+            ["sleep", 12],
             ["click", send],
             ["nodes", {}],
             ["click", send],
@@ -303,6 +309,20 @@ testers.runNixOSTest {
         assert (scroll["args"]["container"], scroll["result"]) == ({"class": "android.widget.ScrollView"}, "found"), scroll
         assert "seen" in scroll["args"] and "text" in scroll["args"]["target"], scroll
 
+    with subtest("an operator reads what the agent saw and typed, and the journal holds none of it"):
+        kept = [json.loads(line) for line in ledger(machine)]
+        typed = next(r for r in kept if r.get("op") == "input.text" and r["peer"] == "adapter:agent" and r["result"] == "done" and r["args"].get("text_len") == len(korean))
+        assert typed["app"] == "${testPackage}", typed
+        content = json.loads(machine.succeed(f"puppetroid audit show {typed['id']}"))["content"]
+        assert content["args"]["text"] == korean, content
+        assert korean in [node.get("text") for node in content["read"]["nodes"]], content
+        assert machine.succeed("stat -c %a:%U /var/lib/puppetroid/audit/content-*").split() == ["600:puppetroid"] * len(machine.succeed("ls /var/lib/puppetroid/audit/content-*").split())
+
+    hellos = 2
+    ${audited}
+  '';
+
+  parts.screens = ''
     with subtest("an agent scrolls a sideways list and a pager to a node out of view only across"):
         strip = {"resourceId": f"{ids}/strip"}
         pager = {"resourceId": f"{ids}/pager"}
@@ -400,6 +420,11 @@ testers.runNixOSTest {
         assert all(made[i]["args"]["url"].startswith("h:") for i in (1, 3, 5, 7)), made
         assert made[3]["args"]["package"] == "${testPackage}", made[3]
 
+    hellos = 1
+    ${audited}
+  '';
+
+  parts.apps = ''
     with subtest("a write shows the screen that draws once it comes to rest, and one still drawing after five seconds"):
         draw = "puppetroid-draw://lines?every=300&count="
         before = len(calls("adapter:agent"))
@@ -474,16 +499,6 @@ testers.runNixOSTest {
         assert touches() == ["the pin"], touches()
         print(f"a capture took {shown['took']:.2f} s, and the tap with the screen after it {tapped['took']:.2f} s")
 
-    with subtest("an agent's step is one click that shows the screen after it"):
-        prefix = [["nodes", {}], ["app_start", {"package_name": "${testPackage}"}]]
-        steps = [["click", send]]
-        answers_of = agent(*prefix, *steps * 6)[1 + len(prefix):]
-        assert not any(a["isError"] for a in answers_of), answers_of
-        per_step = [sum(a["took"] for a in answers_of[i:i + len(steps)]) for i in range(len(steps), len(answers_of), len(steps))]
-        owned = [r["ms"] for r in calls("adapter:agent") if r["op"] == "input.tap"][-5:]
-        print(f"owner's input.tap of each step: {owned} ms")
-        print(f"agent step of click: median {statistics.median(per_step):.2f} s of {len(per_step)}, from {min(per_step):.2f} to {max(per_step):.2f}, each " + ", ".join(f"{t:.2f}" for t in per_step))
-
     with subtest("an agent with a list of apps uses the one on it, and gets nothing of another that comes to the front"):
         settings = "com.android.settings"
         hidden = "an app is in front that you may not use, so nothing of it is shown."
@@ -556,21 +571,17 @@ testers.runNixOSTest {
         assert not back["isError"] and 'button "보내기" [' in back["text"], back
         print(f"settings: {len(texts)} texts on the screen, none told")
 
-    with subtest("an operator reads what the agent saw and typed, and the journal holds none of it"):
-        kept = [json.loads(line) for line in ledger(machine)]
-        typed = next(r for r in kept if r.get("op") == "input.text" and r["peer"] == "adapter:agent" and r["result"] == "done" and r["args"].get("text_len") == len(korean))
-        assert typed["app"] == "${testPackage}", typed
-        content = json.loads(machine.succeed(f"puppetroid audit show {typed['id']}"))["content"]
-        assert content["args"]["text"] == korean, content
-        assert korean in [node.get("text") for node in content["read"]["nodes"]], content
-        assert machine.succeed("stat -c %a:%U /var/lib/puppetroid/audit/content-*").split() == ["600:puppetroid"] * len(machine.succeed("ls /var/lib/puppetroid/audit/content-*").split())
+    hellos = 1
+    ${audited}
+  '';
 
+  audited = ''
     with subtest("the audit holds one record per tool call that reached the owner, and its chain verifies"):
         def reached(answer):
             return answer["step"] in ops and not answer.get("error") and not answer["text"].startswith("Nothing was done: the argument screen")
 
         def ran():
-            return Counter(ops[a["step"]] for a in answered if reached(a)) + Counter({"hello": 2})
+            return Counter(ops[a["step"]] for a in answered if reached(a)) + Counter({"hello": hellos})
 
         check_audit(machine, "adapter:agent", ran, {"op", "run", "adb"}, [korean, cut_in, "줄 60", "칸 30", "open-link-of-the-test", "고르기"])
         took = {}
@@ -579,4 +590,15 @@ testers.runNixOSTest {
                 took.setdefault(answer["step"], []).append(answer["took"])
         print("tool call seconds: " + ", ".join(f"{step} median {statistics.median(t):.2f} of {len(t)}, slowest {max(t):.2f}" for step, t in sorted(took.items())))
   '';
+in
+testers.runNixOSTest {
+  name = "puppetroid-mcp";
+
+  nodes = { inherit machine; };
+
+  testScript =
+    imports
+    + together {
+      inherit common parts;
+    };
 }

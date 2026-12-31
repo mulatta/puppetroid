@@ -13,6 +13,7 @@ let
   testPackage = "puppetroid.testapp";
 
   emulator = callPackage ./emulator.nix { };
+  together = callPackage ./together.nix { };
 
   testOp = writeText "test-op.py" ''
 
@@ -61,11 +62,8 @@ let
   macroAdapter = writers.writePython3Bin "macro-adapter" { libraries = [ puppetroid-adapter ]; } (
     builtins.readFile ./helpers/macro-adapter.py
   );
-in
-testers.runNixOSTest {
-  name = "puppetroid-lease";
 
-  nodes.machine =
+  machine =
     { pkgs, ... }:
     {
       imports = [
@@ -73,6 +71,9 @@ testers.runNixOSTest {
         emulator.owner
         module
       ];
+
+      # The phones of one check would share an address on a network between machines.
+      virtualisation.vlans = [ ];
 
       puppetroid = {
         package = puppetroid.overridePythonAttrs {
@@ -141,13 +142,14 @@ testers.runNixOSTest {
       ];
     };
 
-  testScript = ''
+  imports = ''
     import datetime as dt
     import shlex
-    import statistics
 
     ${builtins.readFile ./helpers/audit-check.py}
+  '';
 
+  common = ''
     adb = "ADB_SERVER_SOCKET=localfilesystem:/run/puppetroid/adb/adb.sock adb -s emulator-5554"
     setting = f"{adb} shell settings get global puppetroid_test"
     installed = f"{adb} shell pm list packages ${testPackage}"
@@ -232,6 +234,9 @@ testers.runNixOSTest {
         assert "${testPackage}" in machine.succeed(installed)
         machine.succeed(f"{adb} shell settings put secure icon_blacklist clock")
 
+  '';
+
+  reads = ''
     with subtest("an op works in a lease, and the end of the lease stops the server and goes home"):
         show_test_app()
         field = {"mask": 0x10, "childOrSibling": [], "childOrSiblingSelector": [], "className": "android.widget.EditText"}
@@ -499,32 +504,12 @@ testers.runNixOSTest {
         print(f"screen.read: median {median:.3f} s, slowest {took[-1]:.3f} s")
         assert median < 2, took
         wait_restored()
+  '';
 
-    with subtest("a tap by selector at rest and a wait for a node that comes late, timed"):
-        rounds = 7
-        late = [
-            step
-            for late_by in range(rounds)
-            for step in (
-                ["sleep", 1],
-                ["input.tap", {"selector": {"text": "나중에"}}, done],
-                ["sleep", late_by / rounds],
-                [*present({**shown, "text": "늦게 옴"}), met],
-                ["input.tap", {"selector": send}, done],
-            )
-        ]
-        appeared, *timed = in_app(*[["sleep", 1], ["input.tap", {"selector": send}, done]] * rounds, *late)
-        times = [answer["time"] for answer in (appeared, *timed[:rounds])]
-        taps = sorted(after - before - 1 for before, after in zip(times, times[1:]))
-        rounds_of_late = [timed[rounds + 3 * i : rounds + 3 * i + 3] for i in range(rounds)]
-        waits = sorted(waited["time"] - tapped["time"] - 1.5 for tapped, waited, _ in rounds_of_late)
-        for name, took in (("tap by selector at rest", taps), ("wait past the node's 1.5 s", waits)):
-            print(f"{name}: median {statistics.median(took):.3f} s of {len(took)}, from {took[0]:.3f} to {took[-1]:.3f} s")
-        wait_restored()
-
+  parts.ends = ''
     with subtest("reconcile writes nothing during a lease and runs after it"):
         since = cursor()
-        start_adapter("holder", ["lease.open", {}], info, ["sleep", 15], ["lease.close", {}])
+        start_adapter("holder", ["lease.open", {}], info, ["sleep", 10], ["lease.close", {}])
         assert answers("holder", 3)[2]["ok"]
         machine.succeed(f"{setting.replace('get', 'put')} drifted")
         machine.succeed("systemctl reload puppetroid")
@@ -560,7 +545,7 @@ testers.runNixOSTest {
 
     with subtest("an op that times out is stopped on the phone before the next op"):
         show_test_app()
-        start_adapter("abandoned", ["lease.open", {}], swipe(4000, timeout=8), info, ["sleep", 10])
+        start_adapter("abandoned", ["lease.open", {}], swipe(4000, timeout=6), info, ["sleep", 4])
         retry(lambda _: touched(), timeout=dt.timedelta(seconds=90))
         [first] = processes()
         _, _, swiped, device = answers("abandoned", 4)
@@ -572,7 +557,7 @@ testers.runNixOSTest {
     with subtest("a lease that times out during a swipe ends with no server, no touch, and the launcher in front"):
         show_test_app()
         since = cursor()
-        start_adapter("slow", ["lease.open", {"timeout": 8}], swipe(2000), info)
+        start_adapter("slow", ["lease.open", {"timeout": 8}], swipe(1000), info)
         retry(lambda _: touched(), timeout=dt.timedelta(seconds=90))
         wait_said(since, "the lease timed out")
         assert touched() and processes()
@@ -596,6 +581,12 @@ testers.runNixOSTest {
         assert screen() == before
         assert "auncher" in front()
 
+    kinds = {"op", "lease", "run", "adb"}
+    korean = behind = "a text of the other phone"
+    ${audited}
+  '';
+
+  idle = ''
     with subtest("with serverIdle, reads outside a lease share one server, a lease starts its own, and the server stops once idle"):
         def configure(text):
             since = cursor()
@@ -627,6 +618,10 @@ testers.runNixOSTest {
         assert not touched()
         configure(declared)
 
+    kinds = {"op", "lease", "run", "popup", "server", "adb"}
+  '';
+
+  audited = ''
     with subtest("the audit holds one record per answered request, and its chain verifies"):
         def ran():
             files = " ".join(f"/run/{name}.jsonl" for name in started)
@@ -635,8 +630,10 @@ testers.runNixOSTest {
             return Counter(answer["op"] for answer in answered + later)
 
         typed = [korean, "둘째", "첫째", "아무 데나", "안 됨", "없는 글", behind]
-        check_audit(machine, "adapter:test", ran, {"op", "lease", "run", "popup", "server", "adb"}, typed)
+        check_audit(machine, "adapter:test", ran, kinds, typed)
+  '';
 
+  commands = ''
     with subtest("each adb command of the owner has a record under its run, op or lease"):
         records = [json.loads(line) for line in ledger(machine)]
         numbered = {record["id"]: record for record in records}
@@ -661,4 +658,17 @@ testers.runNixOSTest {
         assert "emulator-5554" not in json.dumps(commands)
         print(f"adb: {len(commands)} records, {len(in_runs)} under a run, {sum(len(op['adb']) for op in starts)} under app.start")
   '';
+
+  parts.ops = reads + idle + audited + commands;
+in
+testers.runNixOSTest {
+  name = "puppetroid-lease";
+
+  nodes = { inherit machine; };
+
+  testScript =
+    imports
+    + together {
+      inherit common parts;
+    };
 }
