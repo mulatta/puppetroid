@@ -24,12 +24,14 @@ final class Shelf {
     static final class Whole {
         final File file;
         final long size;
+        final Fetched fetched;
         volatile String name;
         volatile String mime;
 
         Whole(File file, long size) {
             this.file = file;
             this.size = size;
+            fetched = new Fetched(size);
         }
     }
 

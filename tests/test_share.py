@@ -467,6 +467,63 @@ class Send(Files):
         self.assertEqual(self.started, [])
 
 
+class Fetched(Files):
+    async def fetched(
+        self, adapter: Adapter, timeout: int = 5, file: str = "a.png"
+    ) -> dict[str, Any]:
+        return await adapter.request("files.fetched", file=file, timeout=timeout)
+
+    async def test_it_waits_until_the_app_has_read_the_file_to_its_end(self):
+        adapter = await self.leased()
+        await self.put(adapter)
+        await self.put(adapter, "b.png")
+        await self.share(adapter)
+        first, second = self.stored
+        waiting = asyncio.create_task(self.fetched(adapter))
+        self.phone.send(type="fetched", stream=second)
+        self.assertEqual(
+            (await self.fetched(adapter, 0, "b.png"))["result"], {"fetched": True}
+        )
+        self.assertFalse(waiting.done())
+        self.phone.send(type="fetched", stream=first)
+        self.assertEqual((await waiting)["result"], {"fetched": True})
+
+    async def test_a_file_that_no_app_fetched_in_time_is_not_fetched(self):
+        adapter = await self.adapter("messenger")
+        await self.put(adapter)
+        self.assertEqual((await self.fetched(adapter, 0))["result"], {"fetched": False})
+        self.phone.send(type="fetched", stream="nobody put this")
+        self.assertEqual((await self.fetched(adapter, 1))["result"], {"fetched": False})
+
+    async def test_any_connection_of_the_adapter_asks_and_no_other_adapter(self):
+        first, second = [await self.adapter("messenger") for _ in range(2)]
+        await self.put(first)
+        [stream] = self.stored
+        self.phone.send(type="fetched", stream=stream)
+        self.assertEqual((await self.fetched(second))["result"], {"fetched": True})
+        self.refused(await self.fetched(await self.adapter("sms")), "unknown_file")
+        await self.piece(first, file="half.png")
+        self.refused(await self.fetched(second, file="half.png"), "incomplete")
+
+    async def test_a_file_that_goes_while_the_adapter_waits_is_lost(self):
+        async def closes(holder: Adapter) -> None:
+            await holder.close()
+
+        async def breaks(holder: Adapter) -> None:
+            self.phone.close()
+
+        for goes in (closes, breaks):
+            with self.subTest(goes=goes.__name__):
+                holder, asker = [await self.adapter("messenger") for _ in range(2)]
+                await self.put(holder)
+                waiting = asyncio.create_task(self.fetched(asker))
+                await asyncio.sleep(0.05)
+                self.assertFalse(waiting.done())
+                await goes(holder)
+                async with asyncio.timeout(2):
+                    self.refused(await waiting, "lost")
+
+
 class Audited(Files):
     async def test_the_audit_names_no_file_no_conversation_and_no_bytes(self):
         recorded = Recorded()

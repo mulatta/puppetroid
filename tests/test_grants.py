@@ -50,7 +50,7 @@ SHARE = {
     "files": [{"file": "a.png", "name": "a.png", "mime": "image/png"}],
 }
 SCREEN_OPS = {op for op, entry in OWNER["ops"].items() if "screen" in entry["peers"]}
-APART = {"lease.open", "lease.close", "files.put"}
+APART = {"lease.open", "lease.close", "files.put", "files.fetched"}
 AFTER = {"then": "read", "rest": 0}
 IN_LIST = {"within": {"res_id": LIST, "index": 1}}
 FOREIGN = {"text": "우유", "package": OTHER}
@@ -316,7 +316,9 @@ class Decide(unittest.TestCase):
                     )
 
     def test_a_file_goes_to_the_phone_outside_a_lease(self):
-        self.assertEqual(decide(RULES, MACROS, "files.put", {}, state(None)), Allowed())
+        for op in ("files.put", "files.fetched"):
+            with self.subTest(op=op):
+                self.assertEqual(decide(RULES, MACROS, op, {}, state(None)), Allowed())
 
     def test_a_grant_that_is_no_longer_the_one_of_the_config_opens_nothing(self):
         for macro in (Macro("send", WATCH), Macro("gone", GRANT)):

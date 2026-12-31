@@ -73,7 +73,7 @@
       "type": "hello",
       "token": "token",
       "session": "s1",
-      "version": 13,
+      "version": 14,
       "dropped": 0
     },
     {
@@ -250,6 +250,7 @@
       "reason": "rejected",
       "detail": "ActivityNotFoundException"
     },
+    { "type": "fetched", "stream": "0123456789abcdef0123456789abcdef" },
     {
       "type": "calls",
       "calls": [

@@ -64,7 +64,7 @@ stdenvNoCC.mkDerivation {
   checkPhase = ''
     runHook preCheck
     mkdir test-classes
-    javac -encoding UTF-8 -d test-classes $(find test -name '*.java') src/puppetroid/companion/{Calls,LineReader}.java
+    javac -encoding UTF-8 -d test-classes $(find test -name '*.java') src/puppetroid/companion/{Calls,Fetched,LineReader}.java
     java -cp test-classes puppetroid.companion.Tests
     runHook postCheck
   '';

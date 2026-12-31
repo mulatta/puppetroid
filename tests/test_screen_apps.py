@@ -44,6 +44,7 @@ ALLOWED: dict[str, list[dict[str, Any]]] = {
     "lease.open": [{}, {"timeout": 5, "wait": 0}, {"grant": None}],
     "lease.close": [{}],
     "files.put": [{"file": "a.png", "data": "", "last": True}],
+    "files.fetched": [{"file": "a.png", "timeout": 0}],
     "share.send": [{"package": PACKAGE} | SHARE],
     "app.start": [
         {"package": PACKAGE},
@@ -70,6 +71,7 @@ REFUSED: dict[str, list[dict[str, Any]]] = {
     "lease.open": [{"device": "phone"}, {"script": "d.press('home')"}],
     "lease.close": [{"why": "done"}],
     "files.put": [{"file": "a.png", "data": "", "path": "/sdcard/a.png"}],
+    "files.fetched": [{"file": "a.png", "timeout": 0, "path": "/sdcard/a.png"}],
     "share.send": [SHARE, {"package": OTHER} | SHARE],
     "app.start": [
         {},

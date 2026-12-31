@@ -176,6 +176,10 @@ class Connection:
         finally:
             await connection.close()
 
+    async def fetched(self, file: SharedFile, timeout: int) -> bool:
+        answer = await self.call("files.fetched", file=file["file"], timeout=timeout)
+        return answer["fetched"]
+
     @contextlib.asynccontextmanager
     async def screen(
         self, macro: str, timeout: int | None = None, wait: int | None = None

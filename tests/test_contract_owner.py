@@ -132,7 +132,10 @@ CLAIMED: dict[str, str] = {
 }
 WHOLE_SCREEN = {"screen", "sharer"}
 PUT = {"file": "a.png", "data": "iVBORw==", "last": True}
-BEFORE: dict[str, tuple[str, dict[str, Any]]] = {"share.send": ("files.put", PUT)}
+BEFORE: dict[str, tuple[str, dict[str, Any]]] = {
+    "files.fetched": ("files.put", PUT),
+    "share.send": ("files.put", PUT),
+}
 ROW = {"text": "우유"}
 LIST = {"class": "android.widget.FrameLayout"}
 EXAMPLES: dict[str, list[dict[str, Any]]] = {
@@ -184,6 +187,7 @@ EXAMPLES: dict[str, list[dict[str, Any]]] = {
     ],
     "lease.close": [{}],
     "files.put": [{"file": "a.png", "data": "iVBORw=="}, PUT],
+    "files.fetched": [{"file": "a.png", "timeout": 0}],
     "share.send": [
         {
             "package": CLUB,
@@ -496,13 +500,19 @@ class Owned(unittest.IsolatedAsyncioTestCase):
         self.addAsyncCleanup(connection.close)
         return connection
 
+    async def prepare(
+        self, connection: Adapter, op: str, peer: str, args: dict[str, Any]
+    ) -> None:
+        if op in BEFORE and peer in WHOLE_SCREEN:
+            before, given = BEFORE[op]
+            same = {name: args[name] for name in given.keys() & args.keys()}
+            await connection.request(before, **given | same)
+
     async def ask(self, op: str, peer: str, args: dict[str, Any]) -> dict[str, Any]:
         connection = await self.connect(peer)
         if leases(op, peer, args):
             await connection.call("lease.open")
-            if op in BEFORE and peer in WHOLE_SCREEN:
-                before, given = BEFORE[op]
-                await connection.request(before, **given)
+        await self.prepare(connection, op, peer, args)
         response = await asyncio.wait_for(connection.request(op, **args), 5)
         await connection.close()
         await self.owner.settle()
@@ -700,6 +710,7 @@ class Contract(Owned):
                     else permitted(op, example)
                 )
                 connection = await self.connect(peer)
+                await self.prepare(connection, op, peer, example)
                 asked = asyncio.create_task(connection.request(op, **example))
                 self.addCleanup(asked.cancel)
                 if entry["turn"] == "none":

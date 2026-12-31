@@ -5,14 +5,20 @@ import android.content.ContentValues;
 import android.database.Cursor;
 import android.database.MatrixCursor;
 import android.net.Uri;
+import android.os.Handler;
+import android.os.HandlerThread;
 import android.os.ParcelFileDescriptor;
+import android.os.storage.StorageManager;
 import android.provider.OpenableColumns;
 import java.io.File;
 import java.io.FileNotFoundException;
+import java.io.IOException;
 import java.util.List;
 
 public final class Files extends ContentProvider {
     private static final String[] COLUMNS = {OpenableColumns.DISPLAY_NAME, OpenableColumns.SIZE};
+
+    private Handler reads;
 
     static Uri uri(String stream, String name) {
         return new Uri.Builder()
@@ -30,6 +36,9 @@ public final class Files extends ContentProvider {
 
     @Override
     public boolean onCreate() {
+        HandlerThread thread = new HandlerThread("files");
+        thread.start();
+        reads = new Handler(thread.getLooper());
         File[] stale = Shelf.directory(getContext()).listFiles();
         for (int i = 0; stale != null && i < stale.length; i++) {
             stale[i].delete();
@@ -43,7 +52,15 @@ public final class Files extends ContentProvider {
         if (file == null) {
             throw new FileNotFoundException("the file is gone");
         }
-        return ParcelFileDescriptor.open(file.file, ParcelFileDescriptor.MODE_READ_ONLY);
+        Reading reading = new Reading(uri.getPathSegments().get(0), file);
+        try {
+            return getContext()
+                    .getSystemService(StorageManager.class)
+                    .openProxyFileDescriptor(ParcelFileDescriptor.MODE_READ_ONLY, reading, reads);
+        } catch (IOException e) {
+            reading.close();
+            throw new FileNotFoundException("Android serves no file of an app: " + e);
+        }
     }
 
     @Override

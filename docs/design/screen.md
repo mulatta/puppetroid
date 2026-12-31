@@ -409,7 +409,7 @@ no phone op outside a lease and sends no `seen`.
 | `input.swipe`, `screen.scroll` | By selector only, while the app is in front |
 | `screen.read`, `screen.wait` | The nodes of the app, whichever app is in front. A wait until `idle` hears every window and names none |
 | `screen.info`, `screen.toast` | While the app is in front |
-| `files.put` | Always, also outside a lease |
+| `files.put`, `files.fetched` | Always, also outside a lease |
 | `share.send` | `package` with the grant's app, when the adapter also holds the claim of that app. See [Who may share](share.md#who-may-share) |
 | `lease.close` | Always, unless a reload took the adapter's last grant. See below |
 
@@ -509,7 +509,7 @@ adapter may use them only when the list names their package.
 | `input.tap`, `input.text`, `input.swipe`, `screen.scroll` | By selector only, while a listed app is in front |
 | `screen.read`, `screen.wait`, `screen.info` | While a listed app is in front. A read shows the nodes of listed apps |
 | `screen.toast` | Never. See below |
-| `lease.open`, `lease.close`, `files.put` | Always |
+| `lease.open`, `lease.close`, `files.put`, `files.fetched` | Always |
 | `share.send` | A listed `package`, when the adapter also holds the claim of that app. See [Who may share](share.md#who-may-share) |
 
 The two places that hold a macro to its grant hold such an adapter to its list,

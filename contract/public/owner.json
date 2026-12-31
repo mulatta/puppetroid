@@ -754,6 +754,50 @@
         }
       ]
     },
+    "files.fetched": {
+      "description": "Waits until the app that got a file through [`share.send`](#sharesend) has read it to its end, for at most `timeout`. It says nothing of what the app does with the file, which a person may still have to confirm. It needs no lease. Any connection of the adapter may have put the file. See [Files and shares](../design/share.md#when-the-app-has-the-file).",
+      "peers": [
+        "screen"
+      ],
+      "turn": "none",
+      "args": {
+        "file": {
+          "kind": "string",
+          "audit": "private",
+          "required": true,
+          "minLength": 1,
+          "description": "The ID that the adapter gave the file with [`files.put`](#filesput)."
+        },
+        "timeout": {
+          "kind": "integer",
+          "audit": "plain",
+          "required": true,
+          "minimum": 0,
+          "description": "The whole seconds to wait. With 0 the op answers at once."
+        }
+      },
+      "result": {
+        "fetched": {
+          "kind": "boolean",
+          "required": true,
+          "description": "Whether the app has read every byte of the file. False when it has not within `timeout`, so it may have opened the file, read a part of it, or do so later."
+        }
+      },
+      "refusals": [
+        {
+          "reason": "unknown_file",
+          "description": "The adapter put no file of this ID, or the connection that put it closed. A file of another adapter counts as none."
+        },
+        {
+          "reason": "incomplete",
+          "description": "The file has no `last` piece yet."
+        },
+        {
+          "reason": "lost",
+          "description": "The phone does not hold the file any more, as [`files.put`](#filesput) says, or it went while the op waited."
+        }
+      ]
+    },
     "share.send": {
       "description": "Shares files of the adapter to one conversation of an app through Android's share, which brings the app to the front. Any connection of the adapter may have put the files, and it stays open until the app has read them. See [Files and shares](../design/share.md).",
       "peers": [

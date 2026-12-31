@@ -847,6 +847,15 @@ async def files_put(connection: Connection, args: dict[str, Any]) -> Message:
     return {}
 
 
+async def files_fetched(connection: Connection, args: dict[str, Any]) -> Message:
+    name, timeout = _named(args, "file"), _arg(args, "timeout", int)
+    if timeout < 0:
+        raise RequestError("timeout is below 0")
+    adapter = connection.bound()
+    device = connection.owner.adapters[adapter].device
+    return {"fetched": await connection.owner.fetched(adapter, device, name, timeout)}
+
+
 async def share_send(connection: Connection, args: dict[str, Any]) -> Message:
     package, shortcut = _named(args, "package"), _named(args, "shortcut")
     files: list[tuple[str, str, str]] = []
@@ -1102,6 +1111,7 @@ OPS: dict[object, Op] = {
     "lease.open": lease_open,
     "lease.close": lease_close,
     "files.put": files_put,
+    "files.fetched": files_fetched,
     "share.send": share_send,
     "app.start": app_start,
     "screen.read": screen_read,

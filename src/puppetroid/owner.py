@@ -589,6 +589,11 @@ class Owner:
         most = self.share_bytes[files.device]
         await companion.put(self.shelf, files, id, data, last, most)
 
+    async def fetched(self, adapter: str, device: str, id: str, timeout: int) -> bool:
+        companion = self._companion(device)
+        file = self.shelf.ready(adapter, companion.link, id)
+        return await companion.fetched(file, timeout)
+
     def drop_files(self, files: Files) -> None:
         self.shelf.kept.discard(files)
         if files.device in self.companions:

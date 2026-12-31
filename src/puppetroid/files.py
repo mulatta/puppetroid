@@ -39,7 +39,7 @@ class Lost:
 type File = Arriving | Ready | Lost
 
 
-def _lost() -> RequestError:
+def lost() -> RequestError:
     return RequestError("the file did not reach the phone whole", "lost")
 
 
@@ -78,7 +78,7 @@ class Files:
             case Ready():
                 raise RequestError("the file ended with its last piece", "ended")
             case Lost():
-                raise _lost()
+                raise lost()
         file.size += len(data)
         file.digest.update(data)
         self.held[id] = file
@@ -86,13 +86,13 @@ class Files:
 
     def end(self, id: str, file: Arriving) -> None:
         if self.held.get(id) is not file:
-            raise _lost()
+            raise lost()
         self.held[id] = Ready(file.link, file.stream, file.size)
 
     def lose(self, id: str, file: Arriving) -> RequestError:
         if self.held.get(id) is file:
             self.held[id] = Lost(file.link, file.stream, file.size)
-        return _lost()
+        return lost()
 
     def lose_all(self) -> None:
         self.held = {
@@ -127,7 +127,7 @@ class Shelf:
                 case Arriving():
                     raise RequestError("the file has no last piece yet", "incomplete")
                 case Lost():
-                    raise _lost()
+                    raise lost()
                 case Ready() as file:
                     return file
         raise RequestError("the adapter put no file of this ID", "unknown_file")

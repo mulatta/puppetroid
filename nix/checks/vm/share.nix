@@ -109,6 +109,9 @@ testers.runNixOSTest {
     def piece(file, last):
         return ["files.put", {"file": file, "data": "aGkh", "last": last}]
 
+    def fetched(file, timeout, whole=True):
+        return ["files.fetched", {"file": file, "timeout": timeout}, {"fetched": whole}]
+
     def text_of(answer):
         [node] = answer["result"]["nodes"]
         return node["text"]
@@ -146,9 +149,9 @@ testers.runNixOSTest {
     friend("friend-7")
 
     with subtest("1 MiB is on the phone within 10 seconds, and the app shows the same bytes"):
-        _, sent, _, _, answer = adapter(
-            "sharer", opened, put("사진 1.png"), [*share("friend-7", "사진 1.png"), executed],
-            look(20), look(20),
+        _, sent, *_, answer = adapter(
+            "sharer", opened, put("사진 1.png"), fetched("사진 1.png", 0, False),
+            [*share("friend-7", "사진 1.png"), executed], fetched("사진 1.png", 20), look(20),
         )
         print(f"1 MiB took {sent['seconds']:.3f} s to the phone")
         assert sent["seconds"] <= 10, sent
@@ -200,12 +203,17 @@ testers.runNixOSTest {
 
     with subtest("an app that opens the file late gets it only while the adapter keeps it"):
         friend("opens-after-5")
-        late = [opened, put("late.png"), [*share("opens-after-5", "late.png"), executed]]
+        late = [opened, put("late.png"), [*share("opens-after-5", "late.png"), executed], fetched("late.png", 0, False)]
         adapter("sharer", *late, ["sleep", 1])
         machine.wait_until_succeeds(f"{adb} logcat -d -s PuppetroidTestApp:I | grep -q 'shared: opens-after-5 FileNotFoundException'", timeout=30)
-        [_, sent, *_] = adapter("sharer", *late, ["sleep", 8])
+        [_, sent, *_] = adapter("sharer", *late, fetched("late.png", 20))
         machine.wait_until_succeeds(f"{adb} logcat -d -s PuppetroidTestApp:I | grep -q 'shared: opens-after-5 late.png {size} image/png {sent['sha256']}'", timeout=30)
         gone()
+
+    with subtest("a file is not fetched by an app that reads its beginning, and is by one that sends nothing"):
+        for behaviour, whole in (("only-peeks", False), ("never-sends", True)):
+            friend(behaviour)
+            adapter("sharer", opened, put("a.png"), [*share(behaviour, "a.png"), executed], fetched("a.png", 5, whole))
 
     with subtest("a file goes with its connection and not with a lease, whatever ends either"):
         def holding(unit, *steps):
@@ -235,7 +243,7 @@ testers.runNixOSTest {
         records = [json.loads(line) for line in ledger(machine)]
         ops = [r for r in records if r.get("op") == "share.send"]
         done = [r for r in ops if r["result"] == "executed"]
-        assert len(done) == 4 and all(r["args"]["package"] == "${testPackage}" and r["claim"] == "notifications/${testPackage}" for r in done), ops
+        assert len(done) == 6 and all(r["args"]["package"] == "${testPackage}" and r["claim"] == "notifications/${testPackage}" for r in done), ops
         kept = json.dumps(records, ensure_ascii=False)
         for value in ("사진 1.png", "a.png", "late.png", "friend-7", "aGkh"):
             assert value not in kept, value

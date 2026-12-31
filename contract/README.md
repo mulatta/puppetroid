@@ -607,6 +607,11 @@ came with link version 12 and versionCode 19. Since version 13 and versionCode 2
 `clear` names the `streams` that go, because the files of several connections are on
 the phone at once.
 
+`fetched` came with link version 14 and versionCode 21. The companion sends it once
+for each file, when Android has asked it for every byte of the file on behalf of the
+app that got the share. The owner reads over a `fetched` whose `stream` is already
+cleared, because the app can finish a file that it opened before.
+
 A `dial` has the `number` and the `request`, 32 hex digits. The companion answers
 with one `result`. `executed` says that Android took the request and not that a
 call exists, so the owner waits for a `call` line with the `request`. A `failed`

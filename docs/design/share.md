@@ -7,9 +7,11 @@ and sends the share. The share needs a lease, because the app comes to the front
 and may open the conversation. A file needs none. It goes to the phone while
 another party has the screen, and a large one keeps nobody from it.
 
-[The reference of the owner's ops](../reference/owner.md#filesput) lists both
-ops: who may call each, its claim, its arguments, its result and the refusals
-of its own.
+`files.fetched` says [when the app has a file](#when-the-app-has-the-file).
+
+[The reference of the owner's ops](../reference/owner.md#filesput) lists the
+three ops: who may call each, its claim, its arguments, its result and the
+refusals of its own.
 
 An adapter does not cut a file itself. `put_file` of its connection does, and
 [`screen`](adapters.md#a-macro) then has the lease for the share alone:
@@ -37,12 +39,12 @@ tells its files apart by an ID, and the name that the app shows comes with the s
 name that was also the ID let a second try go to the end of a first one that was
 cut short, and the hash fitted what the phone then held.
 
-| State | How the file gets there | What `files.put` does | What `share.send` does |
+| State | How the file gets there | What `files.put` does | What `share.send` and `files.fetched` do |
 | --- | --- | --- | --- |
-| Arriving | The first piece | Appends the piece | Refuses with `incomplete` |
-| Ready | The piece with `last`, when the phone holds the same size and SHA-256 | Refuses with `ended` | Shares it |
-| Lost | The link broke, the phone did not answer, it stored something else, or a reload took the adapter from the device | Refuses with `lost` | Refuses with `lost` |
-| Gone | The connection closed | Starts a new file | Refuses with `unknown_file` |
+| Arriving | The first piece | Appends the piece | Refuse with `incomplete` |
+| Ready | The piece with `last`, when the phone holds the same size and SHA-256 | Refuses with `ended` | Share it, and answer for it |
+| Lost | The link broke, the phone did not answer, it stored something else, or a reload took the adapter from the device | Refuses with `lost` | Refuse with `lost` |
+| Gone | The connection closed | Starts a new file | Refuse with `unknown_file` |
 
 - A piece goes over [the companion's link](companion.md) as one `piece` line.
   The companion answers the last one with the size and the SHA-256 of what it
@@ -98,6 +100,36 @@ lease's grant. A grant with neither `tap` nor `text` is enough. Such an adapter 
 a file without a lease too, because the file reaches no app before a share. The CLI has
 neither op, because it has no notification and so no shortcut to name.
 
+### When the app has the file
+
+`executed` says that Android took the share, and nothing of the file.
+`files.fetched` waits until the app has read every byte of the file, for at most
+its `timeout`. `fetched` of the connection calls it, inside the block of `put_file`:
+
+```python
+taken = await phone.fetched(receipt, timeout=30)
+```
+
+The companion answers each read of the app itself, through Android's
+`StorageManager.openProxyFileDescriptor`, so it knows which bytes the app got. It
+sends one `fetched` line when none is missing. On the Android 14 emulator, readers of
+different kinds gave this:
+
+| What the app does | `fetched` |
+| --- | --- |
+| Copies the file, decodes the whole picture, or maps the file into memory | True |
+| Asks for the size and the name, or never opens the file | False |
+| Reads the beginning, such as the size of a picture | False, unless little is left. Android reads ahead of the app, and more after a longer read. A read of 10,000 bytes counted for a file of 20,000, and one of 65,536 bytes for a file of 130,000 |
+| Reads the whole file, and then asks a person or sends nothing | True |
+
+So `fetched` proves that the app can send the file, and not that it did. The adapter
+looks at the screen for the rest.
+
+The simpler way is to give the app the file and to look at the place that its reads
+reached. That place stayed at 0 for a file that was mapped into memory and for Android's
+decoder of pictures, and it stood at the end after the app had asked only for the length
+of a video.
+
 ### Outcomes
 
 | `outcome` | Meaning |
@@ -126,8 +158,8 @@ too, and nobody could see what the app did with it.
   it likes, which can be after a confirmation that it asks for. An app that
   opened the file reads it to its end, also after the file was deleted. One that
   opens it after that gets a `FileNotFoundException`, and the picture is lost. The
-  caller therefore reads the screen until the app shows that it took the file,
-  and ends the block of `put_file` then. The owner does not know when that is.
+  caller therefore waits for [`files.fetched`](#when-the-app-has-the-file), and ends
+  the block of `put_file` after that.
 - **`executed` is not a sent file.** An app may show a confirmation before it
   sends, and the file goes out only after a tap. The adapter handles that
   screen in its lease, and a grant for it lists the button in `tap`.
@@ -149,13 +181,13 @@ too, and nobody could see what the app did with it.
 The check `share` runs an owner, an adapter with a grant and the test app on the
 Android 14 emulator. It covers the bytes that the app shows, several files, each
 refusal, a phone that sleeps and one that is locked, an app that opens a file
-late, a lease that ends before its file, and the end of the files by a close, a
-killed adapter, a restart of the owner and one of the companion. The check `companion` covers the same
-link without an owner.
+late, one that reads only its beginning, a lease that ends before its file, and
+the end of the files by a close, a killed adapter, a restart of the owner and one
+of the companion. The check `companion` covers the same link without an owner.
 
 On one Android 14 phone, a share to one conversation of a messenger opened the
 conversation and posted the picture. That trial ran before these ops existed.
-Neither op has run on a real phone. A content URI of the media store that the
+None of the three ops has run on a real phone. A content URI of the media store that the
 shell passed, with read access granted by the shell, failed there, because the
 app could not read it. That is why the companion offers the file.
 

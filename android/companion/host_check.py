@@ -26,6 +26,7 @@ LATE_REPLY = "지워진 뒤의 답장"
 SHORTCUT = "friend-7"
 LATE_OPENS = "opens-after-3"
 LATE_READS = "reads-for-3"
+PEEKS = "only-peeks"
 SHARED_NAME = "사진 1.png"
 TEST_TAG = "PuppetroidTestApp"
 PICTURES = "content://puppetroid.testapp.pictures"
@@ -407,6 +408,10 @@ def shown_by_the_app(count: int) -> str:
         time.sleep(0.2)
 
 
+def fetched(stream: str) -> int:
+    return SENT.count({"type": "fetched", "stream": stream})
+
+
 def shares(host: "Host", peer: "Peer") -> "Peer":
     picture = jpeg(1 << 20)
     digests = [hashlib.sha256(data).hexdigest() for data in (picture, b"hi!")]
@@ -432,6 +437,16 @@ def shares(host: "Host", peer: "Peer") -> "Peer":
             described[0] if stream == "large" else described[1] for stream in streams
         )
         assert shown_by_the_app(n) == f"{SHORTCUT} {files}", shown_by_the_app(n)
+    peer.drain(1)
+    assert (fetched("large"), fetched("small")) == (1, 1), SENT
+
+    print("a file that the app only begins to read is not fetched")
+    put(peer, "f12", "peeked", picture)
+    assert share(peer, "h8", PEEKS, "peeked") == executed | {"id": "h8"}
+    assert shown_by_the_app(4) == PEEKS, shown_by_the_app(4)
+    peer.drain(1)
+    assert fetched("peeked") == 0, SENT
+    peer.write({"type": "clear", "streams": ["peeked"]})
 
     print("a share that cannot start names its reason")
     shared = share(peer, "h4", SHORTCUT, "half")
@@ -457,7 +472,7 @@ def shares(host: "Host", peer: "Peer") -> "Peer":
 
     print("an app that opens a file after clear finds none, and an open one reads on")
     for n, (kind, shown) in enumerate(
-        ((LATE_OPENS, "FileNotFoundException"), (LATE_READS, digests[0])), 4
+        ((LATE_OPENS, "FileNotFoundException"), (LATE_READS, digests[0])), 5
     ):
         put(peer, f"g{n}", f"late{n}", picture)
         assert share(peer, f"i{n}", kind, f"late{n}")["outcome"] == "executed"

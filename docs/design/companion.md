@@ -42,6 +42,7 @@ newline. A peer closes the link on a longer line:
 | Phone to host | `row` | `table`, `id`: the newest row of a table of the SMS store, when it is newer than the last that the companion sent on this link, or when an MMS that a read left out can be read |
 | Phone to host | `sent` | `id`, `outcome`, and when it failed `reason` and maybe `detail` |
 | Phone to host | `stored` | `id`, and `size` and `sha256`, those of the file that the companion holds, or `reason`, the class of the exception |
+| Phone to host | `fetched` | `stream`: an app has read each byte of this file of an adapter. See [When the app has the file](share.md#when-the-app-has-the-file) |
 | Phone to host | `shared` | `id`, the one that the owner gave to the screen `.Share`, `outcome`, and when it failed `reason` and maybe `detail`. See [A share](share.md#a-share) |
 | Phone to host | `call` | `call`, `state` (`ringing`, `dialing`, `active`, `held`, or `ended`), `number` or null, `dialed`, `app`, `request` on the first call that goes out after a `dial`, on `held` `explained`, and on `ended` `cause` (`host`, `remote`, `link`, or `other`) and `ms`, the time since the call became active or null. See [What the companion reports](calls.md#what-the-companion-reports) |
 | Phone to host | `calls` | `calls`: each call that is on, with the fields of a `call` line and `answered`, which is true when the companion took an `answer` for it. Sent once on each link, after the ends that no owner has read yet |
@@ -156,7 +157,7 @@ the device's apps declares `notifications`, or the device declares `sms` or
    for adb and removes the reverse then. The connection that adbd already
    passed on stays open, so while the link is up no socket of that name exists
    on the phone.
-4. The first line must be `hello` with that token and `version` 13 within
+4. The first line must be `hello` with that token and `version` 14 within
    another 15 seconds. The token is good for that one connection. A companion
    of another version fails here, and the owner logs the version. Where the
    owner holds the APK, the next reconcile run installs the companion that

@@ -192,6 +192,7 @@ LISTED: Table[Apps] = {
     "lease.open": {"timeout": _any, "wait": _any},
     "lease.close": {},
     "files.put": {"file": _any, "data": _any, "last": _any},
+    "files.fetched": {"file": _any, "timeout": _any},
     "share.send": {"package": _listed, "shortcut": _any, "files": _any},
     "app.start": {"package": _listed, "url": _any, **WRITE},
     "screen.read": {"within": _in_listed_or_none, "all": _any},
@@ -307,7 +308,7 @@ def _granted(
                 kept=f"adapter {name!r} has no grant of this name",
             )
         return Allowed()
-    if op in ("lease.close", "files.put"):
+    if op in ("lease.close", "files.put", "files.fetched"):
         return Allowed()
     if macro is None:
         return Refused(NO_LEASE)

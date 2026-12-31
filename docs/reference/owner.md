@@ -100,6 +100,7 @@ The audit rule of an argument says what the op's record keeps of it.
 | [`lease.open`](#leaseopen) | `screen`, `cli` |  | `takes` |
 | [`lease.close`](#leaseclose) | `screen`, `cli` |  | `lease` |
 | [`files.put`](#filesput) | `screen` |  | `none` |
+| [`files.fetched`](#filesfetched) | `screen` |  | `none` |
 | [`share.send`](#sharesend) | `screen` | `notifications` | `lease` |
 | [`app.start`](#appstart) | `screen`, `cli` |  | `lease or seen` |
 | [`screen.read`](#screenread) | `screen`, `cli` |  | `lease or alone` |
@@ -538,6 +539,33 @@ The owner refuses the request with an error in these cases of its own:
 | `too_large` | The files of all connections of the adapter would be larger together than the device's `share.maxBytes`. The file stays as it was before the piece. |
 | `lost` | The phone does not hold what the adapter put, because the link broke, a reload took the adapter from the device, the phone did not answer within 30 seconds, or what it stored differs in its size or its SHA-256. The ID takes no other piece, so the adapter puts the whole file again under another ID. |
 | `not_connected` | The companion link is down, and nothing was put. |
+
+### `files.fetched`
+
+Waits until the app that got a file through [`share.send`](#sharesend) has read it to its end, for at most `timeout`. It says nothing of what the app does with the file, which a person may still have to confirm. It needs no lease. Any connection of the adapter may have put the file. See [Files and shares](../design/share.md#when-the-app-has-the-file).
+
+- Peers: `screen`
+- Claim: none
+- Turn: `none`
+
+| Argument | Kind | Required | Limits | Audit | Description |
+| --- | --- | --- | --- | --- | --- |
+| `file` | `string` | yes | at least 1 character | `private` | The ID that the adapter gave the file with [`files.put`](#filesput). |
+| `timeout` | `integer` | yes | at least 0 | `plain` | The whole seconds to wait. With 0 the op answers at once. |
+
+The result is a JSON object of these fields:
+
+| Field | Kind | Always | Limits | Description |
+| --- | --- | --- | --- | --- |
+| `fetched` | `boolean` | yes |  | Whether the app has read every byte of the file. False when it has not within `timeout`, so it may have opened the file, read a part of it, or do so later. |
+
+The owner refuses the request with an error in these cases of its own:
+
+| `reason` | When |
+| --- | --- |
+| `unknown_file` | The adapter put no file of this ID, or the connection that put it closed. A file of another adapter counts as none. |
+| `incomplete` | The file has no `last` piece yet. |
+| `lost` | The phone does not hold the file any more, as [`files.put`](#filesput) says, or it went while the op waited. |
 
 ### `share.send`
 

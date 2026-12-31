@@ -96,7 +96,7 @@ GROUPS = {
         "input.key",
         "input.swipe",
     ),
-    "files": ("files.put",),
+    "files": ("files.put", "files.fetched"),
     "share": ("share.send",),
     "cli": (
         "device.observe",

@@ -19,7 +19,7 @@ from .adb import Adb, connect
 from .audio import UNATTENDED, CallAudio, Cause, Line, State, Talk, Turn
 from .audit import Audit, CallEvent, CallRecord, LinkRecord
 from .config import DialLimits, MediaLimits
-from .files import Files, Shelf
+from .files import Files, Ready, Shelf, lost
 from .model import COMPANION, Finding
 from .peer import AdapterUser, label
 from .phone import Done, Failed, Unknown
@@ -32,7 +32,7 @@ if TYPE_CHECKING:
     from .helper import AudioLink
 
 NAME = "puppetroid-"
-VERSION = 13
+VERSION = 14
 MAX_LINE = 262144
 PERIOD = 2
 SILENCE = 6
@@ -128,6 +128,7 @@ class Up:
     writer: asyncio.StreamWriter
     replies: dict[str, asyncio.Future[Message | None]] = field(default_factory=dict)
     streams: dict[str, Stream] = field(default_factory=dict)
+    fetches: dict[str, asyncio.Future[bool]] = field(default_factory=dict)
     listed: asyncio.Event = field(default_factory=asyncio.Event)
 
     def send(self, message: Message) -> None:
@@ -554,6 +555,8 @@ class Companion:
                 for future in mine.replies.values():
                     if not future.done():
                         future.set_result(None)
+                for fetch in mine.fetches.values():
+                    _settle(fetch, False)
                 if self.placing is not None:
                     self.placing.settle(None)
             if writer is not None:
@@ -635,6 +638,8 @@ class Companion:
                     if reason not in SHARE_REASONS:
                         raise LinkError(f"shared: unknown reason {reason!r}")
                 self._answer(up, message)
+            case "fetched":
+                _settle(up.fetches.get(_field(message, "stream", str)), True)
             case "rows":
                 if "error" in message:
                     _field(message, "error", str)
@@ -1306,11 +1311,22 @@ class Companion:
                 self.log(f"{self.name}: a file was not stored: {answer['reason']}")
             raise files.lose(id, file)
         files.end(id, file)
+        link.fetches[file.stream] = asyncio.get_running_loop().create_future()
 
     def clear(self, files: Files) -> None:
         streams = [file.stream for file in files.all_on(self.link)]
         if isinstance(self.link, Up) and streams:
             self.link.send({"type": "clear", "streams": streams})
+            for stream in streams:
+                _settle(self.link.fetches.pop(stream, None), False)
+
+    async def fetched(self, file: Ready, timeout: float) -> bool:
+        assert isinstance(self.link, Up)
+        fetch = self.link.fetches[file.stream]
+        await asyncio.wait({fetch}, timeout=timeout)
+        if fetch.done() and not fetch.result():
+            raise lost()
+        return fetch.done()
 
     async def share(
         self, link: Up, start: Callable[[str], Awaitable[Started]]
@@ -1397,6 +1413,11 @@ def _reasoned(answer: Message | None) -> Outcome:
     if answer is None:
         return UNKNOWN
     return {k: answer[k] for k in ("outcome", "reason", "detail") if k in answer}
+
+
+def _settle(fetch: asyncio.Future[bool] | None, fetched: bool) -> None:
+    if fetch is not None and not fetch.done():
+        fetch.set_result(fetched)
 
 
 def _awaited(link: Up) -> str:

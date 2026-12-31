@@ -66,7 +66,7 @@ text = ["note"]
 EMPTY = Screen(APP, View("note", clickable=True), View("save", "Save"))
 GONE = {"selector": {"text": "비밀 설정"}, "timeout": 0}
 UNLIKE = {"screen.info": ("width", "height", "rotation"), "input.text": ("screen",)}
-NOT_COMPARED = {"files.put", "share.send"}
+NOT_COMPARED = {"files.put", "files.fetched", "share.send"}
 SAVED = Screen(APP, View("list", children=(View(text="milk"),)))
 
 
@@ -402,6 +402,22 @@ class Share(unittest.IsolatedAsyncioTestCase):
             )
             self.assertFalse(await d(resourceId="list").exists)
 
+    async def test_a_shared_file_is_fetched_once_the_app_fetches(self):
+        self.owner.app_fetches.clear()
+        async with (
+            self.phone.put_file("a.png", "image/png", io.BytesIO(b"a")) as file,
+            self.phone.screen("share") as d,
+        ):
+            self.owner.app_fetches.set()
+            self.assertFalse(await self.phone.fetched(file, 0))
+            self.owner.app_fetches.clear()
+            await d.share("friend-7", [file])
+            self.assertFalse(await self.phone.fetched(file, 0))
+            waiting = asyncio.create_task(self.phone.fetched(file, 5))
+            await asyncio.sleep(0.02)
+            self.owner.app_fetches.set()
+            self.assertTrue(await waiting)
+
     async def test_a_file_that_the_phone_lacks_is_refused_with_the_owners_reason(self):
         async with self.phone.screen("share") as d:
             gone = {"file": "gone", "name": "a.png", "mime": "image/png"}
@@ -412,6 +428,10 @@ class Share(unittest.IsolatedAsyncioTestCase):
             with self.assertRaises(Refused) as refused:
                 await d.share("friend-7", [gone | {"file": "half"}])
             self.assertEqual(refused.exception.reason, "incomplete")
+        for file, reason in (("gone", "unknown_file"), ("half", "incomplete")):
+            with self.subTest(file=file), self.assertRaises(Refused) as refused:
+                await self.phone.fetched(gone | {"file": file}, 0)
+            self.assertEqual(refused.exception.reason, reason)
 
 
 class File(unittest.TestCase):

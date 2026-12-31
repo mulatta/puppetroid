@@ -3,7 +3,7 @@ import base64
 import json
 import tempfile
 from collections.abc import Callable, Mapping, Sequence
-from dataclasses import KW_ONLY, dataclass, replace
+from dataclasses import KW_ONLY, dataclass, field, replace
 from pathlib import Path
 from typing import Self
 
@@ -128,6 +128,7 @@ class _Lease:
 class _File:
     data: bytes = b""
     whole: bool = False
+    shared: asyncio.Event = field(default_factory=asyncio.Event)
 
 
 class _Peer:
@@ -204,6 +205,8 @@ class FakeOwner:
         self.on_put: Callable[[bytes, bool], None] = lambda data, last: None
         self.shares: list[Message] = []
         self.share_answers: list[Message | None] = []
+        self.app_fetches = asyncio.Event()
+        self.app_fetches.set()
         self._server: asyncio.Server | None = None
         self._turn = asyncio.Lock()
         self._packages: dict[str, dict[str, str]] = {}
@@ -347,6 +350,8 @@ class FakeOwner:
             return await self._on_screen(peer.held(), op, args)
         if op == "files.put":
             return self._put(peer, args)
+        if op == "files.fetched":
+            return await self._fetched(args)
         if op == "share.send":
             return self._share(peer.held(), args, request.get("ref"))
         return await self._on_channel(peer, op, args, request.get("ref"))
@@ -362,15 +367,30 @@ class FakeOwner:
         file.whole = last
         return {}
 
-    def _share(self, lease: _Lease, args: Message, ref: str | None) -> Message | None:
+    def _held(self, id: str) -> _File:
         held = {id: file for peer in self._peers for id, file in peer.files.items()}
-        files = []
+        file = held.get(id)
+        if file is None:
+            raise RequestError("the adapter put no file of this ID", "unknown_file")
+        if not file.whole:
+            raise RequestError("the file has no last piece yet", "incomplete")
+        return file
+
+    async def _fetched(self, args: Message) -> Message:
+        file, timeout = self._held(named(args, "file")), arg(args, "timeout", int)
+        try:
+            async with asyncio.timeout(timeout or POLL):
+                await file.shared.wait()
+                await self.app_fetches.wait()
+        except TimeoutError:
+            return {"fetched": False}
+        return {"fetched": True}
+
+    def _share(self, lease: _Lease, args: Message, ref: str | None) -> Message | None:
+        held, files = [], []
         for given in arg(args, "files", list):
-            file = held.get(named(given, "file"))
-            if file is None:
-                raise RequestError("the adapter put no file of this ID", "unknown_file")
-            if not file.whole:
-                raise RequestError("the file has no last piece yet", "incomplete")
+            file = self._held(named(given, "file"))
+            held.append(file)
             files.append(
                 {
                     "name": named(given, "name"),
@@ -389,6 +409,8 @@ class FakeOwner:
         )
         answer = self.share_answers.pop(0) if self.share_answers else EXECUTED
         if answer is None or answer["outcome"] != "failed":
+            for file in held:
+                file.shared.set()
             self._did("share.send", app)
         return answer
 

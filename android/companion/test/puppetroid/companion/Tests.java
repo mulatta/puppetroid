@@ -779,6 +779,31 @@ public final class Tests {
             }
         });
 
+        test("a file is fetched once with the read that brings its last byte, in any order", () -> {
+            long[][][] orders = {
+                {{0, 10}},
+                {{0, 4}, {4, 10}},
+                {{8, 10}, {0, 4}, {2, 8}},
+                {{6, 8}, {2, 4}, {8, 10}, {4, 6}, {0, 2}},
+                {{0, 6}, {0, 6}, {5, 12}},
+            };
+            for (long[][] order : orders) {
+                Fetched file = new Fetched(10);
+                for (int i = 0; i < order.length; i++) {
+                    same(i == order.length - 1, file.completes(order[i][0], order[i][1]));
+                }
+                check(!file.completes(0, 10));
+            }
+        });
+
+        test("a file that lacks a byte is not fetched", () -> {
+            Fetched file = new Fetched(10);
+            check(!file.completes(0, 9));
+            check(!file.completes(1, 10 - 1));
+            check(!new Fetched(10).completes(1, 10));
+            check(!new Fetched(10).completes(10, 10));
+        });
+
         test("a companion that is no dialer goes on and dials nothing", () -> {
             Telecom.isDialer = false;
             link();

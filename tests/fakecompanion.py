@@ -79,7 +79,7 @@ class Phone:
         session: str = "s1",
         token: str | None = None,
         dropped: int = 0,
-        version: int = 13,
+        version: int = 14,
         keys: dict[str, str] | None = None,
     ) -> None:
         self.send(
