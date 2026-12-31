@@ -211,6 +211,17 @@ class Interrupted(VoiceScene):
         ended = await self.ended("hung_up")
         self.assertEqual(ended["record"][1], {"who": "agent", "text": text})
 
+    async def test_a_sentence_that_comes_twice_is_told_as_far_as_it_was_heard(self):
+        call = await self.takes_a_call()
+        await self.stt.hears("A table for four.")
+        await self.small.turn(1)
+        await self.small.says(call, 1, 0, "Seven is free. Seven is free.")
+        await asyncio.sleep(1.1)
+        await self.stt.begins()
+        text, whole = await self.small.heard(1)
+        self.assertFalse(whole)
+        self.assertRegex(text, r"^Seven is free\.( Seven( is)?)?$")
+
     async def test_what_the_phone_played_is_what_the_agent_is_told(self):
         await self.says_it(0)
         for seconds in (0.4, 0.3, 0.9):
