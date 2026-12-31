@@ -3067,8 +3067,9 @@ screen after its last
 so that no other party writes to the phone between two of its ops\.
 [The hold of an agent](\.\./design/screen\.md\#the-hold-of-an-agent)
 says who waits meanwhile\. A file that a chat adapter would share then
-fails with ` screen_in_use `\. 0 ends the hold with each op\. It belongs to
-the device, because it holds off reconcile and every other adapter,
+fails with ` screen_in_use `\. With 0 the hold ends with an
+op when no other op of the adapter waits, so ops that overlap still
+keep it, up to ` holdTimeout `\. It belongs to the device, because it holds off reconcile and every other adapter,
 so an adapter that sets it in ` requires ` fails evaluation and
 parsing\.
 

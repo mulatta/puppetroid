@@ -674,7 +674,7 @@
         "unless_in_use": {
           "kind": "boolean",
           "audit": "plain",
-          "description": "True refuses the lease with `screen_in_use` in place of a wait while another party uses the screen, at the request or before the lease opens. Another party uses it with an open lease or with [a hold](../design/screen.md#the-hold-of-an-agent). A reconcile run, the end of a lease, `device.shell`, `notifications.act` and the stop of a warm server are no use, and the lease waits for them, because each of them ends by itself within a short time.",
+          "description": "True refuses the lease with `screen_in_use` in place of a wait while another party uses the screen, at the request or before the lease opens. Another party uses it with an open lease or with [a hold](../design/screen.md#the-hold-of-an-agent). A reconcile run, the end of a lease, `device.shell`, `notifications.act` and the stop of a warm server are no use, and the lease waits for them, because no other party keeps the screen for its own work with them. On a phone that is away, the end of a lease waits until the phone is back.",
           "default": false
         }
       },

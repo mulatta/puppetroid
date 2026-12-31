@@ -337,6 +337,11 @@ When a hold ends, whoever waited goes before the ops that the holder had asked f
 meanwhile. An op that comes later waits behind them as any party does, and begins a new
 hold when it gets the turn.
 
+The outcome of an op does not matter. A write that ends as `stale` and a read of a phone
+that is away begin a hold too, and so does an op whose connection broke or whose adapter
+lost the screen in a reload while the op waited. Without another op, such a hold
+ends `holdIdle` seconds after that one.
+
 The hold saves the agent a second look and is no protection. `seen` still decides
 whether a write runs.
 
@@ -361,9 +366,10 @@ The lease waits for these, as one without the argument does:
 - one `device.shell`, one `notifications.act`, or the stop of a warm server
 - an open lease of the same adapter
 
-Each of them ends soon and by itself. Were they a use too, an adapter that shares two
-files in a row would have the second one refused while the phone returns to `idleScreen`
-after the first.
+None of them is another party that keeps the screen for its own work. Most end within
+seconds. The end of a lease on a phone that is away waits until the phone is back. Were
+they a use too, an adapter that shares two files in a row would have the second one
+refused while the phone returns to `idleScreen` after the first.
 
 These limits remain:
 
