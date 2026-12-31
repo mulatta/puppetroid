@@ -6,6 +6,7 @@ from pathlib import Path
 from typing import Any
 from unittest import mock
 
+from fakepicture import front, shot
 from fakescreen import DUMP, INFO, PACKAGE, SHOP
 from test_mcp import LINES, UNCHECKED, WRITES, Served, envelope
 from test_seen import DECLARED
@@ -91,7 +92,12 @@ class Form:
 class Answers(Served):
     async def asyncSetUp(self):
         await super().asyncSetUp()
+        capturing = json.loads(json.dumps(DECLARED))
+        capturing["adapters"]["agent"]["capture"] = [PACKAGE]
+        self.config.write_text(json.dumps(capturing))
+        self.assertTrue(self.owner.load(), self.owner.config_error)
         self.phone.answers |= {"scrollTo": True, "swipe": True, "deviceInfo": INFO}
+        self.phone.answers |= {"front": front(), "capture": shot()}
         self.forms = {
             tool: Form(answer["text"]) for tool, answer in CONTRACT["answers"].items()
         }
@@ -101,8 +107,12 @@ class Answers(Served):
     async def answer(self, tool: str, **arguments: Any) -> dict[str, str]:
         if tool in WRITES:
             arguments = {"screen": self.screen, **arguments}
-        error, said = await self.raw(tool, **arguments)
-        self.assertFalse(error, said)
+        called = await self.rpc("tools/call", name=tool, arguments=arguments)
+        first, *more = called["result"]["content"]
+        said = first["text"]
+        self.assertFalse(called["result"]["isError"], said)
+        pictured = [content["mimeType"] for content in more]
+        self.assertEqual(pictured, ["image/jpeg"] if tool == "capture" else [])
         read = self.forms[tool].read(said)
         assert read is not None, said
         for part, value in read:
@@ -136,6 +146,8 @@ class Answers(Served):
         await self.answer("wait", text="없는 줄", timeout=0)
         await self.answer("wait_idle", timeout=1)
         await self.answer("info")
+        await self.answer("capture")
+        await self.answer("click_at", x=1, y=2)
         await self.answer("done")
 
         self.phone.answers[DUMP] = SHOP

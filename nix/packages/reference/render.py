@@ -701,7 +701,8 @@ def part_kind(kind: Kind, parts: dict[str, Any]) -> str:
 def part_blocks(parts: dict[str, Any]) -> Iterator[str]:
     yield "## Answers"
     yield (
-        "The result of a call that worked holds one text. A name in braces in"
+        "The result of a call that worked holds one text, and what the tool"
+        " says it holds after it. A name in braces in"
         " that text stands for a part of it. A call that failed sets `isError`,"
         " and its text says why."
     )
