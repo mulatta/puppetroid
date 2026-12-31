@@ -218,6 +218,26 @@ class Parity(Beside):
             said = await self.same(adapters, op)
             self.assertEqual(said["error"], "the lease was closed")
 
+    async def test_a_lease_is_refused_while_another_party_uses_the_screen(self):
+        self.users.connect_as("test")
+        holder = await self.leased()
+        self.users.connect_as("macros")
+        adapters = await self.both()
+        args = {"grant": "send", "unless_in_use": True}
+        async with self.fake.using():
+            refused = await self.same(adapters, "lease.open", **args)
+            self.assertEqual(refused["reason"], "screen_in_use")
+            after = await self.same(adapters, "screen.read")
+            self.assertNotIn("reason", after)
+            waits = await self.same(adapters, "lease.open", grant="send", wait=0)
+            self.assertNotIn("reason", waits)
+        await holder.call("lease.close")
+        self.assertTrue((await self.same(adapters, "lease.open", **args))["ok"])
+
+    async def test_an_adapter_with_macros_may_say_that_it_is_done(self):
+        said = await self.same(await self.both(), "screen.done")
+        self.assertEqual(said["result"], {})
+
     async def test_another_app_in_front_or_beside_is_out_of_reach_the_same_way(self):
         adapters = await self.both()
         await self.same(adapters, "lease.open", grant="send")
@@ -355,6 +375,33 @@ class Notes(unittest.IsolatedAsyncioTestCase):
                 await d.nodes()
         async with phone.screen("read", wait=0):
             pass
+
+    async def test_a_lease_that_waits_is_refused_when_the_screen_comes_into_use(self):
+        phone = await self.phone(shown=EMPTY)
+        async with phone.screen("read"):
+            waits = asyncio.create_task(self.opens(phone))
+            await self.asked("lease.open", 2)
+            uses = asyncio.create_task(self.uses())
+            await asyncio.sleep(0.05)
+            self.assertFalse(waits.done())
+        with self.assertRaises(Refused) as refused:
+            await asyncio.wait_for(waits, WAIT)
+        self.assertEqual(refused.exception.reason, "screen_in_use")
+        await uses
+        await self.opens(phone)
+
+    async def opens(self, phone: Connection) -> None:
+        async with phone.screen("read", unless_in_use=True):
+            pass
+
+    async def uses(self) -> None:
+        async with self.owner.using():
+            await asyncio.sleep(0.05)
+
+    async def asked(self, op: str, times: int) -> None:
+        async with asyncio.timeout(WAIT):
+            while self.owner.ops.count(op) < times:
+                await asyncio.sleep(0.01)
 
 
 class Share(unittest.IsolatedAsyncioTestCase):

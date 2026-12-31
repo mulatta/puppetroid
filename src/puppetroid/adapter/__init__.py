@@ -182,13 +182,19 @@ class Connection:
 
     @contextlib.asynccontextmanager
     async def screen(
-        self, macro: str, timeout: int | None = None, wait: int | None = None
+        self,
+        macro: str,
+        timeout: int | None = None,
+        wait: int | None = None,
+        unless_in_use: bool = False,
     ) -> AsyncGenerator[Device]:
         given: dict[str, Any] = {"timeout": timeout, "wait": wait}
         given = {name: value for name, value in given.items() if value is not None}
         connection = await self.another()
         try:
-            opened = await connection.call("lease.open", grant=macro, **given)
+            opened = await connection.call(
+                "lease.open", grant=macro, unless_in_use=unless_in_use, **given
+            )
             try:
                 yield Device(connection.call, opened["app"])
             finally:

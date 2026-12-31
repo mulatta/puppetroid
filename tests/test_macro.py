@@ -99,6 +99,17 @@ class Macro(Granted):
         await self.owner.settle()
         self.assertEqual(self.owner.turns["phone"].leases(), [])
 
+    async def test_a_macro_may_ask_not_to_wait_for_another_party(self):
+        holder = await self.leased()
+        phone = await self.phone_of()
+        with self.assertRaises(Refused) as refused:
+            async with phone.screen("send", unless_in_use=True):
+                self.fail("the lease opened beside another")
+        self.assertEqual(refused.exception.reason, "screen_in_use")
+        await holder.call("lease.close")
+        async with phone.screen("send", unless_in_use=True):
+            pass
+
     async def test_macros_of_one_adapter_take_turns(self):
         phone = await self.phone_of()
         order: list[str] = []

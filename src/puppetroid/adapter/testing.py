@@ -1,8 +1,9 @@
 import asyncio
 import base64
+import contextlib
 import json
 import tempfile
-from collections.abc import Callable, Mapping, Sequence
+from collections.abc import AsyncGenerator, Callable, Mapping, Sequence
 from dataclasses import KW_ONLY, dataclass, field, replace
 from pathlib import Path
 from typing import Self
@@ -28,11 +29,13 @@ from .nodes import (
 )
 from .request import (
     CLOSED,
+    IN_USE,
     LEASE_TIMEOUT,
     NO_LEASE,
     PIECE,
     PROTOCOL,
     QUIET_MS,
+    SCREEN_IN_USE,
     SECOND_LEASE,
     TIMED_OUT,
     Message,
@@ -209,6 +212,7 @@ class FakeOwner:
         self.app_fetches.set()
         self._server: asyncio.Server | None = None
         self._turn = asyncio.Lock()
+        self._in_use = False
         self._packages: dict[str, dict[str, str]] = {}
         self._peers: set[_Peer] = set()
         self._subscribers: set[_Peer] = set()
@@ -254,6 +258,15 @@ class FakeOwner:
 
     def show(self, screen: Screen) -> None:
         self.shown = screen
+
+    @contextlib.asynccontextmanager
+    async def using(self) -> AsyncGenerator[None]:
+        async with self._turn:
+            self._in_use = True
+            try:
+                yield
+            finally:
+                self._in_use = False
 
     def post(self, event: Message) -> None:
         self.unacknowledged.append(event)
@@ -346,6 +359,8 @@ class FakeOwner:
         if op == "lease.close":
             self._end(peer.held(), CLOSED)
             return {}
+        if op == "screen.done":
+            return {}
         if op.startswith(("app.", "screen.", "input.")):
             return await self._on_screen(peer.held(), op, args)
         if op == "files.put":
@@ -421,17 +436,31 @@ class FakeOwner:
         assert isinstance(self.rights.screen, Grants)
         name = args["grant"]
         macro = Macro(name, self.rights.screen.macros[name])
+        unless_in_use = flag(args, "unless_in_use")
         lease = peer.lease = _Lease(macro, timeout)
         try:
             async with asyncio.timeout(wait):
-                await self._turn.acquire()
+                await self._take(unless_in_use)
         except TimeoutError:
             lease.ended = not_free(wait)
             raise RequestError(lease.ended) from None
+        except RequestError as e:
+            lease.ended = str(e)
+            raise
         lease.timer = asyncio.get_running_loop().call_later(
             timeout, self._end, lease, TIMED_OUT
         )
         return {"timeout": timeout, "app": macro.grant.app}
+
+    async def _take(self, unless_in_use: bool) -> None:
+        while unless_in_use:
+            if self._in_use:
+                raise RequestError(IN_USE, SCREEN_IN_USE)
+            with contextlib.suppress(TimeoutError):
+                async with asyncio.timeout(POLL):
+                    await self._turn.acquire()
+                    return
+        await self._turn.acquire()
 
     def _end(self, lease: _Lease, why: str) -> None:
         if lease.ended is not None:

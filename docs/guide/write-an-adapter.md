@@ -228,6 +228,7 @@ on. Without a path it makes a socket of its own, and `owner.path` names it.
 | `share_answers` | The results of the next shares, such as `{"outcome": "failed", "reason": "locked"}`. `None` answers nothing. Without an entry, a share is `executed` |
 | `app_fetches` | An `asyncio.Event`. While it is set, as it is at first, the app reads each shared file whole, and `fetched` of the connection is true. A test that clears it has an app that opens no file |
 | `on_put` | A function that the fake calls with each piece of a file and whether it is the last |
+| `using()` | A block in which another party uses the screen, as in `async with owner.using():`. A lease with `unless_in_use` is refused with the reason `screen_in_use` meanwhile, and one without it waits |
 | `refuse` | A dictionary from an op to the error that the owner answers it with, such as `{"input.tap": "the lease timed out"}` |
 
 `done` and `after` write an act as a tuple. A node is named by its short

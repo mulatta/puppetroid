@@ -226,12 +226,13 @@ names an ID as the adapter's file does. An ID with its package, such as
 `d` also has `share`, which `puppetroid run` has not. It
 [shares a file](share.md) that `put_file` of the connection put on the phone.
 
-`screen` takes `timeout` and `wait` of `lease.open`. It connects to the owner
-again for each block, so the lease ends with the block in every case: after an
-error, after a cancellation, and when the adapter dies. A task that is
-cancelled while it waits for the turn gives up its place. Two blocks of one
-adapter wait for each other, and the adapter's own connection keeps its
-events.
+`screen` takes `timeout`, `wait` and
+[`unless_in_use`](screen.md#a-lease-that-does-not-wait) of `lease.open`. It
+connects to the owner again for each block, so the lease ends with the block in
+every case: after an error, after a cancellation, and when the adapter dies. A
+task that is cancelled while it waits for the turn gives up its place. Two
+blocks of one adapter wait for each other, and the adapter's own connection
+keeps its events.
 
 An op that the grant does not cover raises `puppetroid.adapter.Refused` with
 the owner's error. A write whose outcome is not `done`, and a read that ended
@@ -255,7 +256,8 @@ reads the adapter's `puppetroid.toml`, and it shares these parts with the owner:
 | The rules for a package, a resource ID and a grant | `rights.py` |
 
 The rest is the fake's own: the turn, the timeout of a lease, the rule for the
-app in front, and the screens, which a test writes. `tests/test_adapter_testing.py`
+app in front, whether another party uses the screen, and the screens, which a test
+writes. `tests/test_adapter_testing.py`
 sends the requests of the grant's tests to the fake and to an owner over a fake
 phone, and compares the answers.
 
