@@ -5,7 +5,10 @@ conversation needs no tap to pick it. An adapter puts files on the phone with
 `files.put` and shares them with `share.send`. The companion holds the files
 and sends the share. The share needs a lease, because the app comes to the front
 and may open the conversation. A file needs none. It goes to the phone while
-another party has the screen, and a large one keeps nobody from it.
+another party has the screen, and a large one keeps nobody from it. An adapter that
+wants an answer at once in place of a wait asks for the lease with
+[`unless_in_use`](screen.md#a-lease-that-does-not-wait), as
+[the chat service does](chat.md#a-file-that-finds-the-screen-in-use).
 
 `files.fetched` says [when the app has a file](#when-the-app-has-the-file).
 
