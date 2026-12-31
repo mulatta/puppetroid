@@ -1096,6 +1096,56 @@ assert expect "an MCP adapter's list of apps, which the phone has to have instal
     whole = false;
     failed = [ ];
   };
+assert expect "the apps that an MCP adapter may capture, none by default"
+  (map (config: (json config).adapters.agent.capture or null) [
+    shopper
+    driven
+    (screened {
+      screenMcp.apps = [
+        "com.example.shop"
+        "com.example.map"
+      ];
+      screenMcp.capture = [ "com.example.map" ];
+    })
+    (mcp {
+      capture = [
+        "com.example.shop"
+        "com.example.map"
+        "com.example.shop"
+      ];
+    })
+    (mcp { capture = "all"; })
+    (screened {
+      screenMcp.apps = [ "com.example.shop" ];
+      screenMcp.capture = "all";
+    })
+  ])
+  [
+    null
+    null
+    [ "com.example.map" ]
+    [
+      "com.example.map"
+      "com.example.shop"
+    ]
+    "all"
+    "all"
+  ];
+assert expect "an MCP adapter that may capture an app it may not use"
+  (failed (screened {
+    screenMcp.apps = [ "com.example.shop" ];
+    screenMcp.capture = [
+      "com.example.shop"
+      "com.example.map"
+    ];
+  }))
+  [
+    "puppetroid.adapters.agent.screenMcp.capture: com.example.map is not in screenMcp.apps, so the agent may not use it. Add it there, or remove it here."
+  ];
+assert expect "an MCP adapter that names no list of packages to capture" (map fails [
+  (mcp { capture = "every"; })
+  (mcp { capture = [ "com.example.*" ]; })
+]) (lib.replicate 2 true);
 assert expect "an MCP adapter without its apps, with none, or with a second right"
   (map failed [
     (screened { })

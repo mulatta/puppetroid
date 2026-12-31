@@ -1645,6 +1645,49 @@ none, and evaluation fails until it is set
 
 
 
+## puppetroid\.adapters\.\<name>\.screenMcp\.capture
+
+
+
+The packages of the apps that the agent may take a picture of
+and tap by a point of that picture, for an app that draws its
+content without nodes, such as a map\. ` "all" ` is every app
+that ` screenMcp.apps ` lets the agent use\. None by
+default, whatever ` screenMcp.apps ` holds,
+because a picture shows more than the nodes and goes to the
+provider of the agent’s model\. A notification that covers the
+app is in the picture too\. An app that
+` screenMcp.apps ` lacks fails evaluation\. See
+[A picture of the screen](\.\./design/screen\.md\#a-picture-of-the-screen)\.
+
+
+
+*Type:*
+value “all” (singular enum) or list of string matching the pattern \[A-Za-z]\[A-Za-z0-9_]\*(\\\.\[A-Za-z]\[A-Za-z0-9_]\*)\*
+
+
+
+*Default:*
+
+```nix
+[ ]
+```
+
+
+
+*Example:*
+
+```nix
+[
+  "com.example.map"
+]
+```
+
+*Declared by:*
+ - [nix/modules/adapters/screen-mcp\.nix](../../nix/modules/adapters/screen-mcp.nix)
+
+
+
 ## puppetroid\.adapters\.\<name>\.screenMcp\.clients
 
 
@@ -3186,8 +3229,6 @@ integer between 1 and 86400 (both inclusive)
 
 ## puppetroid\.devices\.\<name>\.media\.maxFileBytes
 
-
-
 The largest file in bytes that the companion reads from a
 notification’s message or from an MMS\. It also bounds a part that
 [` sms.media `](\.\./design/messages\.md\#sms-ops) reads\. A larger one is
@@ -3218,6 +3259,8 @@ unsigned integer, meaning >=0
 
 
 ## puppetroid\.devices\.\<name>\.media\.maxTotalBytes
+
+
 
 The bytes of such files that the companion keeps on the phone, and
 that the owner keeps in memory, until adapters acknowledge their
