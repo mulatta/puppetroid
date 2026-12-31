@@ -80,7 +80,7 @@ def main(argv=None):
 
 `refuses` tells from a file's name whether the app never takes such a file. It is
 all that the app gives. An adapter that gives `main` its `App` alone takes no files.
-Neither adapter in this repository takes files.
+`puppetroid-kakaotalk` can take files, and `puppetroid-sms` cannot.
 
 The host turns files on. It says which nodes the app shows in a conversation for a
 file that the phone just sent, and gives the adapter a grant of the name `share` for
@@ -94,7 +94,8 @@ puppetroid.adapters.messenger = {
 ```
 
 Without `chat.sentFileShown` the adapter has no channel for files and refuses each
-one with `no_files`.
+one with `no_files`. The module of an app that this repository knows sets the grant
+together with the option.
 
 The rest is the same for every app. The channel finds the MIME type by the name,
 the package by the grant, and the conversation by the `shortcut_id` of the chat's
@@ -725,7 +726,7 @@ The adapter refuses a file before it reads the body:
 
 | Error | When |
 | --- | --- |
-| `no_files` | The app takes no files, or the host [turned none on](#an-app-that-takes-files). `puppetroid-sms` and `puppetroid-kakaotalk` answer this to each file |
+| `no_files` | The app takes no files, or the host [turned none on](#an-app-that-takes-files). `puppetroid-sms` answers this to each file |
 | `too_large` | The file is larger than the device's `share.maxBytes`. The module passes it to `serve` as `--max-sent-file-bytes` |
 | `unsupported_type` | The app never takes a file of this name |
 

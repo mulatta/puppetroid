@@ -12,8 +12,9 @@ leads through it. This page holds the reasons and what nobody has proved.
 
 The operator made the first two.
 
-- **The permission of a macro was built before an adapter needs it.** No
-  adapter has a macro yet.
+- **The permission of a macro was built before an adapter needs it.** The first
+  grant is the one of the KakaoTalk adapter, for
+  [files](chat.md#an-app-that-takes-files). It lists no node to tap or fill.
 - **The screen is a capability, not a claim.** A claim is exclusive, and several
   adapters may share the screen. A grant is therefore not a claim.
 

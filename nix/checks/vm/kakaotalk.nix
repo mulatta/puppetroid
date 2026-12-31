@@ -103,6 +103,12 @@ testers.runNixOSTest {
         machine.succeed(f"{status} {authorized} -d '{body}' {api}/v1/outbox | grep -x 202")
         machine.succeed(f"{status} {other} {api}/v1/outbox/{item['id']} | grep -x 404")
 
+    with subtest("a host that says nothing of files has an adapter that takes none and may not share"):
+        file = f"'{api}/v1/outbox/files?chat_id=100&client_key=file&name=a.png'"
+        machine.succeed(f"curl -s {authorized} -d invented {file} | grep -F no_files")
+        machine.succeed("puppetroid access | grep '^kakaotalk on phone: '")
+        machine.fail("puppetroid access | grep -F macro")
+
     with subtest("the service comes back after a reboot with its state"):
         machine.shutdown()
         machine.start()

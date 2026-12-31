@@ -119,8 +119,9 @@ in
                 shows for an older file can stand for a file that the app read
                 and did not send. The adapter shares to the app of the grant
                 `share` in {option}`grants`, and evaluation fails without it.
-                The adapters of `nixosModules.sms` and `nixosModules.kakaotalk`
-                take no files, and do not start with a node. See
+                `nixosModules.kakaotalk` sets that grant itself. The adapter of
+                `nixosModules.sms` takes no files, and does not start with a
+                node. See
                 [An app that takes files](../design/chat.md#an-app-that-takes-files).
               '';
             };

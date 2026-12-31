@@ -335,18 +335,23 @@ let
 
   passes = config: !(fails config) && failed config == [ ];
 
-  kakaotalk = machineOn "aarch64-linux" [ kakaotalkModule ] {
-    adapters.kakaotalk = {
-      device = "phone1";
-      chat = {
-        enable = true;
-        clients.first = {
-          tokenHash = hash "0";
-          send = "listed";
-        };
+  kakaotalkWith =
+    chat:
+    machineOn "aarch64-linux" [ kakaotalkModule ] {
+      adapters.kakaotalk = {
+        device = "phone1";
+        chat = {
+          enable = true;
+          clients.first = {
+            tokenHash = hash "0";
+            send = "listed";
+          };
+        }
+        // chat;
       };
     };
-  };
+
+  kakaotalk = kakaotalkWith { };
 
   claimed = machine {
     devices.phone2 = { };
@@ -1528,6 +1533,34 @@ assert expect "an operator who is an adapter's user"
   }))
   [
     "puppetroid.operators: puppetroid-texts is the user of adapter texts, and an adapter's user is no operator."
+  ];
+assert expect "the KakaoTalk adapter without and with files"
+  (map
+    (config: {
+      grants = (json config).adapters.kakaotalk.grants or null;
+      told = lib.hasInfix "--sent-file-shown" config.systemd.services.puppetroid-kakaotalk.serviceConfig.ExecStart;
+      failed = failed config;
+    })
+    [
+      kakaotalk
+      (kakaotalkWith { sentFileShown = [ { text = "invented"; } ]; })
+    ]
+  )
+  [
+    {
+      grants = null;
+      told = false;
+      failed = [ ];
+    }
+    {
+      grants.share = {
+        app = "com.kakao.talk";
+        tap = [ ];
+        text = [ ];
+      };
+      told = true;
+      failed = [ ];
+    }
   ];
 assert expect "the nodes of a sent file on the command line" (lib.hasInfix
   (lib.concatMapStringsSep " " builtins.toJSON [

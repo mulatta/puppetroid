@@ -3,7 +3,8 @@
 The adapter lets a program read and answer the KakaoTalk chats of a phone that
 puppetroid manages. It reads the notifications that the official KakaoTalk app
 posts, and it answers through the reply action of a notification. It opens no
-chat on the phone.
+chat on the phone, except for [a file](#send-files) when the host lets programs send
+files.
 
 Programs reach it through [the chat API](../../../../docs/reference/chat-api.md),
 and agents through [the chat tools over MCP](../../../../docs/reference/chat-mcp.md).
@@ -126,10 +127,69 @@ a minute and the default lifetime.
 [Setting how many messages the service sends](../../../../docs/guide/chat-service.md#setting-how-many-messages-the-service-sends)
 says how the two numbers work together.
 
+## Send files
+
+A program can send a picture, a document, or a file of another kind with
+[`POST /v1/outbox/files`](../../../../docs/reference/chat-api.md#post-v1outboxfiles).
+This is off by default, because KakaoTalk takes a file only through Android's share.
+Each file therefore brings KakaoTalk to the front and opens the chat on the phone,
+with these effects:
+
+- **The chat is marked as read**, with every message that others wrote there until
+  then.
+- **The adapter can miss messages of that chat** that arrive while the file is sent or
+  right after that. It leaves the chat as soon as the file is sent. When KakaoTalk does
+  not send the file, it leaves after 30 seconds. When the adapter or the owner stops
+  in that time, the chat stays open until somebody leaves it, and the adapter misses its
+  messages until then.
+- **The phone has to be awake and unlocked.** Otherwise the file waits, like a text
+  that cannot leave, and fails with the reason `expired` in the end.
+
+To turn files on, tell the adapter by which node of the screen it knows a file that
+KakaoTalk just sent. This page names none, because an update of KakaoTalk can change
+it. Find one on your phone:
+
+1. Send a picture and a document by hand in a chat of your own, and leave the chat
+   open.
+2. As root on the host, print the nodes of the screen:
+
+   ```sh
+   puppetroid run -c 'for node in d.nodes(): print(node["res_id"], node["desc"], node["text"])'
+   ```
+
+3. Pick a node that shows for a file which the phone just sent. Prefer one that does
+   not show for an older file. Otherwise a file can count as sent when KakaoTalk only read
+   it and then asked something. When pictures and documents have different nodes, pick
+   one for each.
+4. Add the nodes to the configuration, and deploy the host:
+
+   ```nix
+   puppetroid.adapters.kakaotalk.chat.sentFileShown = [
+     { res_id = "<the resource ID>"; }
+   ];
+   ```
+
+The module then also gives the adapter the right to share a file to KakaoTalk. The
+adapter still gets no right to tap or type there.
+
+The outcome of a file is one of these:
+
+| State | What happened |
+| --- | --- |
+| `executed` | KakaoTalk read the whole file, and one of your nodes was on the screen after that. KakaoTalk may still upload the file, or fail to |
+| `unknown` | The adapter saw no proof that the file was sent. For example, KakaoTalk asked something first, or an update changed the node. The adapter never sends the file again. Look at the chat before you do |
+| `failed` | Nothing was sent, for the reason that the item names |
+
+KakaoTalk refuses programs, so the adapter refuses a file whose name ends in `.exe`
+or `.apk` with `unsupported_type`. The largest file is the device's
+[`share.maxBytes`](../../../../docs/reference/options.md), 100 MiB by default.
+[How the channel knows that a file was sent](../../../../docs/design/chat.md#how-the-channel-knows-that-a-file-was-sent)
+gives the reasons.
+
 ## What it cannot do
 
-The adapter sees the notifications and nothing else of the chats. These limits
-follow:
+The adapter reads the chats from the notifications alone. With files on, it also looks
+on the screen for the nodes that you named. These limits follow:
 
 - **It cannot start a conversation.** It answers a chat only after the chat
   posted a notification. After puppetroid's companion app on the phone restarts,
@@ -140,13 +200,14 @@ follow:
   whose notifications are off, or for the chat that is open on the phone's screen.
 - **It has no history.** The messages from before the first notification stay on
   the phone. A program gets no message from before you allowed the chat for it.
-- **It sends text only.**
+- **It sends files only when the host turns them on.** [Send files](#send-files) says
+  how, and what a file costs.
 - **It receives a single photo and no other file that people send.** Several
   photos, a video, or a document arrive as a notice. The message lists each of
   these files as `failed` with the reason `not_carried`.
 - **A long text arrives cut.** A notification holds about 500 characters of it, and
   the API marks such a message as `truncated`.
-- **An answer marks the chat as read.** The adapter marks no chat as read
+- **An answer or a file marks the chat as read.** The adapter marks no chat as read
   otherwise.
 - **A sender key belongs to one chat.** The same person has another key in another
   chat.

@@ -121,11 +121,14 @@
         };
 
       nixosModules.kakaotalk =
-        { pkgs, ... }:
+        { config, pkgs, ... }:
         {
           puppetroid.adapters.kakaotalk = {
             package = lib.mkDefault packages.${pkgs.stdenv.hostPlatform.system}.puppetroid-kakaotalk;
             claims = [ "notifications/com.kakao.talk" ];
+            grants = lib.mkIf (config.puppetroid.adapters.kakaotalk.chat.sentFileShown != [ ]) {
+              share.app = "com.kakao.talk";
+            };
             requires.apps."com.kakao.talk" = {
               state = "installed";
               permissions."android.permission.POST_NOTIFICATIONS" = "grant";
