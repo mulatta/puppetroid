@@ -15,6 +15,7 @@
 }:
 let
   btvirt = callPackage ./btvirt { };
+  together = callPackage ./together.nix { };
 
   flakeIgnore = [
     "E203"
@@ -79,12 +80,14 @@ let
     };
   };
 
-  common = ''
+  imports = ''
     import json
     import time
 
     ${builtins.readFile ./helpers/audio-check.py}
+  '';
 
+  common = ''
     COMMANDS = {"+BRSF", "+BAC", "+CIND", "+CMER", "+VGM", "+VGS", "+XAPL", "+IPHONEACCEV", "+BCC", "+BCS"}
 
 
@@ -285,7 +288,7 @@ let
         idle()
   '';
 
-  parts.classic = ''
+  scripts.classic = ''
     assert pair()
     reaches("down")
     assert owner("observe")
@@ -295,7 +298,7 @@ let
     hang_up()
   '';
 
-  parts.calls = ''
+  scripts.calls = ''
     with subtest("the host is hidden until the owner asks for a pairing"):
         assert closed() and not powered()
         assert "Alias: a test host" in host.succeed("bluetoothctl show")
@@ -598,17 +601,52 @@ let
     assert owner("observe")
   '';
 
-  parts.faults = ''
+  searches = ''
+    def forgetful_phone():
+        host.succeed("systemctl stop phone && rm -r /var/lib/phone && systemctl start phone")
+        host.wait_for_file("/run/phone/ask.sock")
+
+    def fresh_bond():
+        owner("want", "down")
+        forgetful_phone()
+        assert pair()
+        reaches("down")
+        until("the radio is off", lambda: not powered())
+        until("nobody connected", lambda: not phone("state")["connected"])
+
+    def lose_the_phone_in_a_search(of_a_wish=False):
+        fresh_bond()
+        phone("lag", 3)
+        if of_a_wish:
+            owner("want", "up")
+        else:
+            power("true")
+            host.execute(f"ask /run/phone/ask.sock '[\"connect\", \"{address}\"]' >/dev/null 2>&1 &")
+        until("a connection", lambda: phone("state")["connected"])
+        time.sleep(1)
+        host.succeed("systemctl kill -s STOP bluetooth")
+        phone("leave")
+        owner("want", "down")
+        time.sleep(0.2)
+        host.succeed("hciconfig hci0 down", "systemctl kill -s CONT bluetooth")
+        reaches("down")
+        until("the radio is off", lambda: not powered())
+        phone("lag", 0)
+
+    def wish():
+        bluez, since = unit("MainPID", "bluetooth"), now()
+        owner("want", "up")
+        took = link_was("idle", since)
+        return took, bluez != unit("MainPID", "bluetooth")
+  '';
+
+  parts.faults.endings = ''
     ${bonded}
 
     def back(what, since):
         owner("want", "up")
         reaches("idle", 90)
         show(what, "| SCO closed after", first(phone, "sco gone", since), "| the call ended after", first(owner, "ended by the owner", since), "| the profile was back after", first(phone, "profile", since))
-
-    def forgetful_phone():
-        host.succeed("systemctl stop phone && rm -r /var/lib/phone && systemctl start phone")
-        host.wait_for_file("/run/phone/ask.sock")
 
     with subtest("the link drops in a call"):
         since = call()
@@ -695,6 +733,12 @@ let
             nobody_dials()
             host.succeed("systemctl start puppetroid-audio")
 
+    no_setting_was_refused()
+  '';
+
+  parts.faults.searches = ''
+    ${bonded}
+    ${searches}
     for codec in ("CVSD", "MSBC"):
         with subtest(f"the owner hangs in a call with {codec}"):
             since = call(codec)
@@ -758,39 +802,6 @@ let
             hang_up()
             down()
 
-    def fresh_bond():
-        owner("want", "down")
-        forgetful_phone()
-        assert pair()
-        reaches("down")
-        until("the radio is off", lambda: not powered())
-        until("nobody connected", lambda: not phone("state")["connected"])
-
-    def lose_the_phone_in_a_search(of_a_wish=False):
-        fresh_bond()
-        phone("lag", 3)
-        if of_a_wish:
-            owner("want", "up")
-        else:
-            power("true")
-            host.execute(f"ask /run/phone/ask.sock '[\"connect\", \"{address}\"]' >/dev/null 2>&1 &")
-        until("a connection", lambda: phone("state")["connected"])
-        time.sleep(1)
-        host.succeed("systemctl kill -s STOP bluetooth")
-        phone("leave")
-        owner("want", "down")
-        time.sleep(0.2)
-        host.succeed("hciconfig hci0 down", "systemctl kill -s CONT bluetooth")
-        reaches("down")
-        until("the radio is off", lambda: not powered())
-        phone("lag", 0)
-
-    def wish():
-        bluez, since = unit("MainPID", "bluetooth"), now()
-        owner("want", "up")
-        took = link_was("idle", since)
-        return took, bluez != unit("MainPID", "bluetooth")
-
     with subtest("BlueZ searches nothing by itself, so a phone that leaves early blocks no later link"):
         for _ in range(3):
             lose_the_phone_in_a_search()
@@ -825,6 +836,12 @@ let
         call()
         hang_up()
 
+    no_setting_was_refused()
+  '';
+
+  parts.faults.controller = ''
+    ${bonded}
+    ${searches}
     with subtest("a BlueZ that got stuck by itself is started again before an answer has waited too long"):
         host.succeed("/run/current-system/specialisation/searching/bin/switch-to-configuration test")
         lose_the_phone_in_a_search()
@@ -922,9 +939,7 @@ let
         no_setting_was_refused()
   '';
 
-  parts.waits = ''
-    ${bonded}
-
+  measures = ''
     def lines(since):
         said = host.succeed(f"journalctl -b -o short-monotonic -u {' -u '.join(PARTS)} -u puppetroid | awk -F'[][]' '$2 > {since}'")
         return [line for line in said.splitlines() if "puppetroid-audit" not in line and '{"' not in line]
@@ -936,6 +951,11 @@ let
         while (left := moment - now()) > 0:
             time.sleep(left)
 
+  '';
+
+  parts.waits.handshake = ''
+    ${bonded}
+    ${measures}
     with subtest("a phone that answers late in the handshake is kept"):
         down()
         phone("deaf", True)
@@ -949,19 +969,7 @@ let
         show("a phone that answers late: seconds from the handshake to idle", silent)
         assert silent >= 20 and first(phone, "disconnected", since) is None, silent
 
-    with subtest("a phone that does not answer in the handshake is let go and taken again while the owner wants the link"):
-        down()
-        phone("deaf", True)
-        before, since = unit("MainPID", *PARTS), now()
-        owner("want", "up")
-        reaches("handshake")
-        show("a deaf phone: seconds from up to the end of the connection", after(phone, "disconnected", since))
-        phone("deaf", False)
-        reaches("idle", 10)
-        show("a phone that hears again: seconds from up to idle", link_was("idle", since))
-        assert before == unit("MainPID", *PARTS)
-
-    with subtest("a phone that never answers in the handshake is tried less and less often"):
+    with subtest("a phone that does not answer in the handshake is let go and taken again, less and less often"):
         down()
         phone("deaf", True)
         before, since = unit("MainPID", *PARTS), now()
@@ -971,6 +979,7 @@ let
             return [round(e["t"] - since, 2) for e in phone("events") if e["what"] == "profile" and e["t"] > since]
 
         sleep_until(since + 100)
+        show("a deaf phone: seconds from up to the end of the connection", after(phone, "disconnected", since))
         third = until("a third try", lambda: tried()[2:], 20)[0]
         sleep_until(since + third + 10)
         tries, said = tried(), lines(since)
@@ -980,8 +989,14 @@ let
         assert tries[0] < 10 and 25 <= gaps[0] < 40 and 55 <= gaps[1] < 70, tries
         assert before == unit("MainPID", *PARTS)
         phone("deaf", False)
-        idle()
+        reaches("idle", 10)
 
+    no_setting_was_refused()
+  '';
+
+  parts.waits.links = ''
+    ${bonded}
+    ${measures}
     with subtest("a phone that connects and never opens a channel is let go and taken again"):
         down()
         until("nobody connected", lambda: not phone("state")["connected"])
@@ -1049,6 +1064,12 @@ let
         call()
         hang_up()
 
+    no_setting_was_refused()
+  '';
+
+  parts.waits.away = ''
+    ${bonded}
+    ${measures}
     with subtest("a phone that was away for two minutes has the link again by itself, and nothing restarts for it"):
         idle()
         before = unit("MainPID", *PARTS)
@@ -1092,6 +1113,8 @@ testers.runNixOSTest {
       virtualisation = {
         memorySize = 2048;
         cores = 4;
+        # The machines of one check would share an address on a network between machines.
+        vlans = [ ];
       };
       boot.kernelModules = [ "hci_vhci" ];
 
@@ -1168,5 +1191,16 @@ testers.runNixOSTest {
       };
     };
 
-  testScript = common + parts.${part};
+  testScript =
+    imports
+    + (
+      if parts ? ${part} then
+        together {
+          node = "host";
+          inherit common;
+          parts = parts.${part};
+        }
+      else
+        common + scripts.${part}
+    );
 }

@@ -5,8 +5,9 @@ from collections import Counter
 
 # The console of the test driver now and then drops a part of a long output.
 def whole_lines(machine, command):
-    machine.succeed(f"{command} > /tmp/shared/lines")
-    return (machine.shared_dir / "lines").read_text().split("\n")[:-1]
+    name = f"lines-{machine.name}"
+    machine.succeed(f"{command} > /tmp/shared/{name}")
+    return (machine.shared_dir / name).read_text().split("\n")[:-1]
 
 
 def ledger(machine):
