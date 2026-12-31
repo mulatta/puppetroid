@@ -194,6 +194,9 @@ testers.runNixOSTest {
         logged = machine.succeed(f"{adb} logcat -d -v raw -s PuppetroidTestApp:I").splitlines()
         return [line for line in logged if shortcut in line]
 
+    def leaves(shortcut):
+        machine.wait_until_succeeds(f"{adb} logcat -d -s PuppetroidTestApp:I | grep -q 'share: left {shortcut}'", timeout=30)
+
     def nothing_stays_behind():
         machine.wait_until_succeeds("test -z \"$(ls -A /var/lib/puppetroid-invented/outgoing)\"", timeout=30)
         machine.wait_until_succeeds(f"test -z \"$({adb} shell su 0 ls /data/data/puppetroid.companion/cache/files 2>/dev/null)\"", timeout=30)
@@ -205,6 +208,7 @@ testers.runNixOSTest {
         status, queued = post_file("a.png")
         assert (status, queued["state"]) == (202, "queued"), (status, queued)
         becomes(queued, "executed")
+        leaves("friend-7")
         sha256 = machine.succeed("sha256sum /tmp/a.png").split()[0]
         assert said_by_the_app("friend-7") == [
             "share: 1 to friend-7",
@@ -228,6 +232,7 @@ testers.runNixOSTest {
             status, queued = post_file("a.png", behaviour)
             assert (status, queued["state"]) == (202, "queued"), (status, queued)
             becomes(queued, state)
+            leaves(behaviour)
             assert post_file("a.png", behaviour) == (202, queued | {"state": state})
             nothing_stays_behind()
         print(machine.succeed(f"{adb} logcat -d -v epoch -s PuppetroidTestApp:I | grep share"))
