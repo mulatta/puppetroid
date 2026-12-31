@@ -292,14 +292,14 @@ A linked name is a [shape](#shapes) or a string with one of the listed values.
 
 | Field | Kind | Always | Limits | Description |
 | --- | --- | --- | --- | --- |
-| `vendor` | `string` | yes | at least 1 character | The name of the vendor. The program refuses one that it has no adapter for, and names those that it has. |
+| `vendor` | `string` | yes | at least 1 character | The name of the vendor, which is `elevenlabs`. The program refuses one that it has no adapter for, and names those that it has. |
 | `name` | `string` | yes | at least 1 character | The model of the vendor. |
 
 ### Shape `tts`
 
 | Field | Kind | Always | Limits | Description |
 | --- | --- | --- | --- | --- |
-| `vendor` | `string` | yes | at least 1 character | The name of the vendor, as in [`stt`](#shape-stt). |
+| `vendor` | `string` | yes | at least 1 character | The name of the vendor: `elevenlabs`, or `qwen` when the operator started the program with `--qwen` and the address of a server that runs Qwen3-TTS. The program refuses another one, as in [`stt`](#shape-stt). |
 | `name` | `string` | yes | at least 1 character | The model of the vendor. |
 | `voice` | [`preset_voice`](#shape-preset_voice) or [`custom_voice`](#shape-custom_voice) | yes |  | The voice of the vendor. |
 
@@ -308,7 +308,7 @@ A linked name is a [shape](#shapes) or a string with one of the listed values.
 | Field | Kind | Always | Limits | Description |
 | --- | --- | --- | --- | --- |
 | `kind` | `string` | yes | one of `preset` | A voice that the vendor offers to everyone. |
-| `name` | `string` | yes | at least 1 character | The name of the voice. |
+| `name` | `string` | yes | at least 1 character | The name of the voice, or its ID where the vendor asks for a voice by ID. |
 
 ### Shape `custom_voice`
 

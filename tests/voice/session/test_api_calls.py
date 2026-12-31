@@ -12,6 +12,7 @@ from voice_scene import BRIEF, VoiceScene, changed
 
 from puppetroid.call_client.line import Line
 from puppetroid_voice import desk
+from puppetroid_voice.brain import Vendors
 from puppetroid_voice.cli import serve
 from puppetroid_voice.phone import Stuck
 
@@ -79,7 +80,9 @@ class Talks(VoiceScene):
             raise ValueError("Quokkas are taped.")
 
         await self.begin()
-        self.keep(serve(self.front.url, TOKENS["first"], self.socket_path))
+        self.keep(
+            serve(self.front.url, TOKENS["first"], self.socket_path, Vendors({}, {}))
+        )
         await self.until(self.socket_path.exists)
         failed = asyncio.create_task(fails())
         await asyncio.wait({failed})
