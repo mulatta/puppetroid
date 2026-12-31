@@ -19,6 +19,8 @@ module write_turn {
 
   type AfterLease = ToIdle | ToHandoff
 
+  type Hold = NoHold | HeldBy(Adapter)
+
   type Turn =
     | Idle
     | Reconciling
@@ -33,6 +35,10 @@ module write_turn {
 
   type DeviceState = {
     turn: Turn,
+    hold: Hold,
+    asking: Set[Adapter],
+    refusedUnused: bool,
+    grantedUsed: bool,
     connected: bool,
     awaited: Set[Holder],
     onPhone: int,
@@ -57,6 +63,10 @@ module write_turn {
 
   pure val START: DeviceState = {
     turn: Idle,
+    hold: NoHold,
+    asking: Set(),
+    refusedUnused: false,
+    grantedUsed: false,
     connected: true,
     awaited: Set(),
     onPhone: 0,
@@ -83,6 +93,25 @@ module write_turn {
     | _ => Set()
   }
 
+  pure def heldByAnother(s: DeviceState, a: Holder): bool = match s.hold {
+    | HeldBy(b) => a != b
+    | NoHold => false
+  }
+
+  pure def usedByAnother(s: DeviceState, a: Holder): bool = match s.turn {
+    | Leased(b) => a != b
+    | _ => heldByAnother(s, a)
+  }
+
+  pure def refuse(s: DeviceState, who: Set[Adapter]): DeviceState = {
+    ...s,
+    asking: s.asking.exclude(who),
+    refusedUnused: s.refusedUnused or who.exists(a => not(usedByAnother(s, a))),
+  }
+
+  pure def nowUsed(s: DeviceState): DeviceState =
+    refuse(s, s.asking.filter(a => usedByAnother(s, a)))
+
   pure def writerCount(s: DeviceState): int =
     s.onPhone
       + (if (s.restoreOp) 1 else 0)
@@ -100,25 +129,35 @@ module write_turn {
 
   pure def uncounted(s: DeviceState): DeviceState = { ...s, wroteSinceRead: true }
 
-  pure def canReadStart(s: DeviceState): bool = s.turn == Idle and s.canWrite()
-  pure def applyReadStart(s: DeviceState): DeviceState =
-    { ...s, turn: Reading, readCurrent: true, wroteSinceRead: writerCount(s) > 0, warm: false }
+  pure def canHoldTurn(s: DeviceState, a: Adapter): bool =
+    s.turn == Idle and s.canWrite() and not(heldByAnother(s, a))
+
+  pure def canReadStart(s: DeviceState, a: Adapter): bool = canHoldTurn(s, a)
+  pure def applyReadStart(s: DeviceState, a: Adapter): DeviceState = nowUsed({
+    ...s,
+    turn: Reading,
+    hold: HeldBy(a),
+    readCurrent: true,
+    wroteSinceRead: writerCount(s) > 0,
+    warm: false,
+  })
 
   pure def canReadEnd(s: DeviceState): bool = s.turn == Reading
   pure def applyReadEnd(s: DeviceState, keep: bool, early: bool): DeviceState =
     { ...s, turn: Idle, readCurrent: s.readCurrent or not(early), warm: keep and s.canWrite() }
 
-  pure def canSeenStart(s: DeviceState): bool =
-    s.turn == Idle and s.canWrite() and s.readCurrent
-  pure def applySeenStart(s: DeviceState, popup: bool): DeviceState =
-    counted({
+  pure def canSeenStart(s: DeviceState, a: Adapter): bool =
+    canHoldTurn(s, a) and s.readCurrent
+  pure def applySeenStart(s: DeviceState, a: Adapter, popup: bool): DeviceState =
+    counted(nowUsed({
       ...s,
       turn: Seen,
+      hold: HeldBy(a),
       seenOp: true,
       popupTap: popup,
       seenOverWrite: s.seenOverWrite or s.wroteSinceRead,
       warm: false,
-    })
+    }))
 
   pure def canSeenEnd(s: DeviceState): bool = s.seenOp
   pure def applySeenEnd(s: DeviceState, keep: bool, look: bool): DeviceState = {
@@ -137,6 +176,14 @@ module write_turn {
     if (confirm) applySeenEnd(s, false, false)
     else applySeenEnd({ ...s, onPhone: s.onPhone + 1 }, true, s.popupTap)
 
+  pure def opRuns(s: DeviceState): bool = s.turn == Reading or s.turn == Seen
+
+  pure def canHoldEnd(s: DeviceState): bool = s.hold != NoHold
+  pure def canHoldRest(s: DeviceState): bool = canHoldEnd(s) and not(opRuns(s))
+  pure def applyHoldEnd(s: DeviceState): DeviceState = { ...s, hold: NoHold }
+
+  pure def free(s: DeviceState): bool = s.turn == Idle and s.hold == NoHold and s.canWrite()
+
   pure def canCoolDown(s: DeviceState): bool = s.turn == Idle and s.warm
   pure def applyCoolDown(s: DeviceState): DeviceState = { ...s, warm: false }
 
@@ -149,7 +196,7 @@ module write_turn {
     }
     else { ...s, turn: if (after == ToIdle) Idle else Handoff }
 
-  pure def canReconcileStart(s: DeviceState): bool = s.turn == Idle and s.canWrite()
+  pure def canReconcileStart(s: DeviceState): bool = free(s)
   pure def applyReconcileStart(s: DeviceState): DeviceState =
     counted({ ...s, turn: Reconciling, reconcileOp: true, warm: false })
 
@@ -166,9 +213,28 @@ module write_turn {
   pure def mayLease(h: Holder, d: Device): bool =
     if (ADAPTERS.contains(h)) ADAPTER_DEVICE.get(h) == d else OPERATORS.contains(h)
 
-  pure def canLeaseOpen(s: DeviceState): bool = s.turn == Idle
+  pure def canLeaseOpen(s: DeviceState, a: Holder): bool =
+    s.turn == Idle and (OPERATORS.contains(a) or not(heldByAnother(s, a)))
   pure def applyLeaseOpen(s: DeviceState, a: Holder): DeviceState =
-    { ...stopWarm(s), turn: Leased(a) }
+    nowUsed({ ...stopWarm(s), turn: Leased(a), hold: NoHold })
+
+  pure def canAsk(s: DeviceState, a: Adapter): bool = not(s.asking.contains(a))
+  pure def applyAsk(s: DeviceState, a: Adapter): DeviceState = {
+    val asked = { ...s, asking: s.asking.union(Set(a)) }
+    if (usedByAnother(s, a)) refuse(asked, Set(a)) else asked
+  }
+
+  pure def canAskedOpen(s: DeviceState, a: Adapter): bool =
+    s.asking.contains(a) and canLeaseOpen(s, a)
+  pure def applyAskedOpen(s: DeviceState, a: Adapter): DeviceState =
+    applyLeaseOpen(
+      {
+        ...s,
+        asking: s.asking.exclude(Set(a)),
+        grantedUsed: s.grantedUsed or usedByAnother(s, a),
+      },
+      a
+    )
 
   pure def canOpStart(s: DeviceState, a: Holder): bool =
     s.turn == Leased(a) and s.canWrite() and not(s.awaited.contains(a))
@@ -190,7 +256,7 @@ module write_turn {
     if (s.popupTap and not(afterPopup)) counted({ ...s, popupTap: false, onPhone: s.onPhone + 1 })
     else { ...s, awaited: s.awaited.exclude(Set(a)), popupTap: false, unconfirmed: confirm }
 
-  pure def canShellStart(s: DeviceState): bool = s.turn == Idle and s.canWrite()
+  pure def canShellStart(s: DeviceState): bool = free(s)
   pure def applyShellStart(s: DeviceState): DeviceState =
     counted({ ...s, turn: Shell, shellOp: true, warm: false })
 
@@ -198,7 +264,7 @@ module write_turn {
   pure def applyShellEnd(s: DeviceState): DeviceState =
     { ...s, turn: if (s.turn == Shell) Idle else s.turn, shellOp: false }
 
-  pure def canActStart(s: DeviceState): bool = s.turn == Idle and s.canWrite()
+  pure def canActStart(s: DeviceState): bool = free(s)
   pure def applyActStart(s: DeviceState): DeviceState =
     counted({ ...s, turn: Acting, actOp: true, warm: false })
 
@@ -233,7 +299,7 @@ module write_turn {
     | _ => false
   }
   pure def applyHandoffTake(s: DeviceState, wait: bool): DeviceState = match s.turn {
-    | Idle => { ...stopWarm(s), turn: Handoff }
+    | Idle => { ...stopWarm(s), turn: Handoff, hold: NoHold }
     | Leased(a) => leaving(s, a, ToHandoff, wait)
     | Draining(x) => { ...s, turn: Draining({ ...x, then: ToHandoff }), owesRestore: false }
     | _ => s
@@ -293,6 +359,8 @@ module write_turn {
     {
       ...s,
       turn: turn,
+      hold: NoHold,
+      asking: Set(),
       awaited: Set(),
       unconfirmed: confirm,
       restoreOp: false,
@@ -333,8 +401,34 @@ module write_turn {
 
   action leaseOpenOn(h: Holder, d: Device): bool = all {
     mayLease(h, d),
-    canLeaseOpen(devices.get(d)),
+    canLeaseOpen(devices.get(d), h),
     update(d, applyLeaseOpen(devices.get(d), h)),
+  }
+
+  action leaseAsk(a: Adapter): bool = {
+    val d = ADAPTER_DEVICE.get(a)
+    all {
+      canAsk(devices.get(d), a),
+      update(d, applyAsk(devices.get(d), a)),
+    }
+  }
+
+  action askedLeaseOpens(a: Adapter): bool = {
+    val d = ADAPTER_DEVICE.get(a)
+    all {
+      canAskedOpen(devices.get(d), a),
+      update(d, applyAskedOpen(devices.get(d), a)),
+    }
+  }
+
+  action holdRests(d: Device): bool = all {
+    canHoldRest(devices.get(d)),
+    update(d, applyHoldEnd(devices.get(d))),
+  }
+
+  action holdEnds(d: Device): bool = all {
+    canHoldEnd(devices.get(d)),
+    update(d, applyHoldEnd(devices.get(d))),
   }
 
   action opStartWith(h: Holder, d: Device, popup: bool): bool = all {
@@ -408,9 +502,12 @@ module write_turn {
     update(d, { ...devices.get(d), outside: devices.get(d).outside - 1 }),
   }
 
-  action readStart(d: Device): bool = all {
-    canReadStart(devices.get(d)),
-    update(d, applyReadStart(devices.get(d))),
+  action readStart(a: Adapter): bool = {
+    val d = ADAPTER_DEVICE.get(a)
+    all {
+      canReadStart(devices.get(d), a),
+      update(d, applyReadStart(devices.get(d), a)),
+    }
   }
 
   action readEndKeeping(d: Device, keep: bool): bool = all {
@@ -421,13 +518,16 @@ module write_turn {
   action readEnd(d: Device): bool = readEndKeeping(d, false)
   action readEndWarm(d: Device): bool = readEndKeeping(d, true)
 
-  action seenStartWith(d: Device, popup: bool): bool = all {
-    canSeenStart(devices.get(d)),
-    update(d, applySeenStart(devices.get(d), popup)),
+  action seenStartWith(a: Adapter, popup: bool): bool = {
+    val d = ADAPTER_DEVICE.get(a)
+    all {
+      canSeenStart(devices.get(d), a),
+      update(d, applySeenStart(devices.get(d), a, popup)),
+    }
   }
 
-  action seenStart(d: Device): bool = seenStartWith(d, false)
-  action seenPopup(d: Device): bool = seenStartWith(d, true)
+  action seenStart(a: Adapter): bool = seenStartWith(a, false)
+  action seenPopup(a: Adapter): bool = seenStartWith(a, true)
 
   action seenEndWith(d: Device, keep: bool, look: bool): bool = all {
     canSeenEnd(devices.get(d)),
@@ -554,6 +654,10 @@ module write_turn {
       returnRun(d),
       reconcileEnd(d),
       leaseOpenOn(h, d),
+      leaseAsk(a),
+      askedLeaseOpens(a),
+      holdRests(d),
+      holdEnds(d),
       opStartOn(h, d),
       opPopupOn(h, d),
       popupEndOn(h, d),
@@ -564,11 +668,11 @@ module write_turn {
       actStart(d),
       actEnd(d),
       actEndWarm(d),
-      readStart(d),
+      readStart(a),
       readEnd(d),
       readEndWarm(d),
-      seenStart(d),
-      seenPopup(d),
+      seenStart(a),
+      seenPopup(a),
       seenEnd(d),
       seenEndWarm(d),
       seenEndLook(d),
@@ -617,6 +721,21 @@ module write_turn {
     s.warm implies (s.turn == Idle and s.canWrite() and writerCount(s) == 0)
   })
 
+  val holdKeepsOthersOut: bool = DEVICES.forall(d => {
+    val s = devices.get(d)
+    s.hold != NoHold implies and {
+      s.turn == Idle or opRuns(s),
+      writerCount(s) == (if (s.seenOp) 1 else 0),
+    }
+  })
+
+  val refusedOnlyWhileUsed: bool = DEVICES.forall(d => not(devices.get(d).refusedUnused))
+  val neverGrantedWhileUsed: bool = DEVICES.forall(d => not(devices.get(d).grantedUsed))
+  val nobodyAsksBesideAUser: bool = DEVICES.forall(d => {
+    val s = devices.get(d)
+    s.asking.forall(a => not(usedByAnother(s, a)))
+  })
+
   val seenOnItsVersion: bool = DEVICES.forall(d => not(devices.get(d).seenOverWrite))
 
   val noLeaseBeforeReturnRun: bool = DEVICES.forall(d => {
@@ -640,6 +759,7 @@ module write_turn {
       weakFair(readEnd(d), devices),
       strongFair(seenEnd(d), devices),
       weakFair(plug(d), devices),
+      weakFair(holdEnds(d), devices),
       HOLDERS.forall(h => strongFair(opAbandonOn(h, d), devices)),
     }),
   }
@@ -648,6 +768,19 @@ module write_turn {
     always(devices.get(d).turn != Idle implies eventually(devices.get(d).turn == Idle))
   )
 
+  temporal everyHoldEnds = progress implies DEVICES.forall(d =>
+    always(devices.get(d).hold != NoHold implies eventually(devices.get(d).hold == NoHold))
+  )
+
+  val reachedHoldBetweenOps: bool = DEVICES.exists(d =>
+    devices.get(d).turn == Idle and devices.get(d).hold != NoHold
+  )
+  val reachedOpAfterItsHold: bool = DEVICES.exists(d =>
+    opRuns(devices.get(d)) and devices.get(d).hold == NoHold
+  )
+  val reachedAskDuringARun: bool = DEVICES.exists(d =>
+    devices.get(d).turn == Reconciling and devices.get(d).asking != Set()
+  )
   val reachedReturning: bool = DEVICES.exists(d => devices.get(d).turn == Returning)
   val reachedDrainToHandoff: bool = DEVICES.exists(d => match devices.get(d).turn {
     | Draining(x) => x.then == ToHandoff and devices.get(d).awaited != Set()

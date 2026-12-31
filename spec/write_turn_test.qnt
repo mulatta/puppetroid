@@ -114,27 +114,27 @@ module no_confirm {
       .then(opAbandon("a1"))
       .then(leaseCloseWithoutRestore("d1"))
       .then(drainDone("d1"))
-      .then(readStart("d1"))
+      .then(readStart("a1"))
       .then(readEnd("d1"))
-      .then(seenStart("d1"))
+      .then(seenStart("a1"))
       .expect(not(seenOnItsVersion))
 
   run unknownSeenReusedMeetsNextSeenTest =
     init
-      .then(readStart("d1"))
+      .then(readStart("a1"))
       .then(readEnd("d1"))
-      .then(seenStart("d1"))
+      .then(seenStart("a1"))
       .then(seenUnknown("d1"))
-      .then(readStart("d1"))
+      .then(readStart("a1"))
       .then(readEnd("d1"))
-      .then(seenStart("d1"))
+      .then(seenStart("a1"))
       .expect(not(oneWriter))
 
   run unknownSeenReusedIsNoIdleServerTest =
     init
-      .then(readStart("d1"))
+      .then(readStart("a1"))
       .then(readEnd("d1"))
-      .then(seenStart("d1"))
+      .then(seenStart("a1"))
       .then(seenUnknown("d1"))
       .expect(not(warmOnlyWhenIdle))
 
@@ -171,19 +171,19 @@ module no_popup_stop {
 
   run popupTapLeavesAWarmServerTest =
     init
-      .then(readStart("d1"))
+      .then(readStart("a1"))
       .then(readEnd("d1"))
-      .then(seenPopup("d1"))
+      .then(seenPopup("a1"))
       .then(seenUnknown("d1"))
       .expect(not(warmOnlyWhenIdle))
 
   run popupTapMeetsNextSeenTest =
     init
-      .then(readStart("d1"))
+      .then(readStart("a1"))
       .then(readEnd("d1"))
-      .then(seenPopup("d1"))
+      .then(seenPopup("a1"))
       .then(seenUnknown("d1"))
-      .then(seenStart("d1"))
+      .then(seenStart("a1"))
       .expect(not(oneWriter) and not(seenOnItsVersion))
 }
 
@@ -204,7 +204,7 @@ module no_unplug_count {
 
   run seenAcrossAnUnplugTest =
     init
-      .then(readStart("d1"))
+      .then(readStart("a1"))
       .then(readEnd("d1"))
       .then(leaseOpen("a1"))
       .then(unplug("d1"))
@@ -212,7 +212,7 @@ module no_unplug_count {
       .then(drainDone("d1"))
       .then(plug("d1"))
       .then(stopServer("d1"))
-      .then(seenStart("d1"))
+      .then(seenStart("a1"))
       .expect(not(seenOnItsVersion))
 }
 
@@ -233,12 +233,12 @@ module late_version {
 
   run readAcrossAnUnplugTest =
     init
-      .then(readStart("d1"))
+      .then(readStart("a1"))
       .then(unplug("d1"))
       .then(readEnd("d1"))
       .then(plug("d1"))
       .then(stopServer("d1"))
-      .then(seenStart("d1"))
+      .then(seenStart("a1"))
       .expect(not(seenOnItsVersion))
 }
 
@@ -246,7 +246,7 @@ module chosen {
   import owner.* from "./owner"
   import write_turn(
     DEVICES = Set("d1"),
-    ADAPTER_DEVICE = Map("a1" -> "d1"),
+    ADAPTER_DEVICE = Map("a1" -> "d1", "a2" -> "d1"),
     OPERATORS = Set("o1"),
     TURN_OPS = TAKES_THE_TURN,
     WAIT_FOR_OPS = true,
@@ -490,68 +490,68 @@ module chosen {
 
   run seenRunsOnItsReadTest =
     init
-      .then(readStart("d1"))
+      .then(readStart("a1"))
       .then(readEnd("d1"))
-      .then(seenStart("d1"))
+      .then(seenStart("a1"))
       .expect(oneWriter and writersHoldTurn and seenOnItsVersion)
 
   run seenAfterLeaseOpIsRefusedTest =
     init
-      .then(readStart("d1"))
+      .then(readStart("a1"))
       .then(readEnd("d1"))
       .then(leaseOpen("a1"))
       .then(opStart("a1"))
       .then(opEnd("a1"))
       .then(leaseCloseWithoutRestore("d1"))
       .then(drainDone("d1"))
-      .then(seenStart("d1"))
+      .then(seenStart("a1"))
       .fail()
 
   run seenAfterLeaseWithoutWriteRunsTest =
     init
-      .then(readStart("d1"))
+      .then(readStart("a1"))
       .then(readEnd("d1"))
       .then(leaseOpen("a1"))
       .then(leaseCloseWithoutRestore("d1"))
       .then(drainDone("d1"))
-      .then(seenStart("d1"))
+      .then(seenStart("a1"))
       .expect(seenOnItsVersion)
 
   run seenAfterRestoreIsRefusedTest =
     init
-      .then(readStart("d1"))
+      .then(readStart("a1"))
       .then(readEnd("d1"))
       .then(leaseOpen("a1"))
       .then(leaseClose("d1"))
       .then(restoreStart("d1"))
       .then(restoreEnd("d1"))
       .then(drainDone("d1"))
-      .then(seenStart("d1"))
+      .then(seenStart("a1"))
       .fail()
 
   run seenWaitsForLeaseTest =
     init
-      .then(readStart("d1"))
+      .then(readStart("a1"))
       .then(readEnd("d1"))
       .then(leaseOpen("a1"))
-      .then(seenStart("d1"))
+      .then(seenStart("a1"))
       .fail()
 
   run leaseWaitsForSeenTest =
     init
-      .then(readStart("d1"))
+      .then(readStart("a1"))
       .then(readEnd("d1"))
-      .then(seenStart("d1"))
+      .then(seenStart("a1"))
       .then(leaseOpen("a1"))
       .fail()
 
   run ownSeenWriteNeedsAReadTest =
     init
-      .then(readStart("d1"))
+      .then(readStart("a1"))
       .then(readEnd("d1"))
-      .then(seenStart("d1"))
+      .then(seenStart("a1"))
       .then(seenEnd("d1"))
-      .then(seenStart("d1"))
+      .then(seenStart("a1"))
       .fail()
 
   run readWaitsForStopTest =
@@ -561,57 +561,57 @@ module chosen {
       .then(opAbandon("a1"))
       .then(leaseCloseWithoutRestore("d1"))
       .then(drainDone("d1"))
-      .then(readStart("d1"))
+      .then(readStart("a1"))
       .fail()
 
   run restartMakesTheReadOldTest =
     init
-      .then(readStart("d1"))
+      .then(readStart("a1"))
       .then(readEnd("d1"))
       .then(restart)
-      .then(seenStart("d1"))
+      .then(seenStart("a1"))
       .fail()
 
   run warmServerWaitsWhileIdleTest =
     init
-      .then(readStart("d1"))
+      .then(readStart("a1"))
       .then(readEndWarm("d1"))
       .expect(devices.get("d1").warm and warmOnlyWhenIdle)
 
   run seenUsesTheWarmServerTest =
     init
-      .then(readStart("d1"))
+      .then(readStart("a1"))
       .then(readEndWarm("d1"))
-      .then(seenStart("d1"))
+      .then(seenStart("a1"))
       .then(seenEndWarm("d1"))
       .expect(devices.get("d1").warm and oneWriter and seenOnItsVersion)
 
   run unknownSeenStopsTheServerTest =
     init
-      .then(readStart("d1"))
+      .then(readStart("a1"))
       .then(readEndWarm("d1"))
-      .then(seenStart("d1"))
+      .then(seenStart("a1"))
       .then(seenUnknown("d1"))
       .expect(not(devices.get("d1").warm) and oneWriter and writersHoldTurn)
 
   run coolDownWaitsForSeenTest =
     init
-      .then(readStart("d1"))
+      .then(readStart("a1"))
       .then(readEndWarm("d1"))
-      .then(seenStart("d1"))
+      .then(seenStart("a1"))
       .then(coolDown("d1"))
       .fail()
 
   run coolDownStopsTheIdleServerTest =
     init
-      .then(readStart("d1"))
+      .then(readStart("a1"))
       .then(readEndWarm("d1"))
       .then(coolDown("d1"))
       .expect(not(devices.get("d1").warm))
 
   run leaseOpWaitsForStopOfWarmServerTest =
     init
-      .then(readStart("d1"))
+      .then(readStart("a1"))
       .then(readEndWarm("d1"))
       .then(leaseOpen("a1"))
       .then(opStart("a1"))
@@ -619,7 +619,7 @@ module chosen {
 
   run leaseOpAfterStopOfWarmServerTest =
     init
-      .then(readStart("d1"))
+      .then(readStart("a1"))
       .then(readEndWarm("d1"))
       .then(leaseOpen("a1"))
       .then(stopServer("d1"))
@@ -628,11 +628,11 @@ module chosen {
 
   run unplugEndsTheWarmServerTest =
     init
-      .then(readStart("d1"))
+      .then(readStart("a1"))
       .then(readEndWarm("d1"))
       .then(unplug("d1"))
       .then(plug("d1"))
-      .then(seenStart("d1"))
+      .then(seenStart("a1"))
       .fail()
 
   run operatorLeaseRestoresLikeAnAdaptersTest =
@@ -661,34 +661,34 @@ module chosen {
 
   run popupBeforeSeenNeedsTheNewScreenTest =
     init
-      .then(readStart("d1"))
+      .then(readStart("a1"))
       .then(readEnd("d1"))
-      .then(seenPopup("d1"))
+      .then(seenPopup("a1"))
       .then(seenEnd("d1"))
-      .then(seenStart("d1"))
+      .then(seenStart("a1"))
       .fail()
 
   run screenOfAClosedPopupServesTheNextSeenTest =
     init
-      .then(readStart("d1"))
+      .then(readStart("a1"))
       .then(readEnd("d1"))
-      .then(seenPopup("d1"))
+      .then(seenPopup("a1"))
       .then(seenEndLook("d1"))
-      .then(seenStart("d1"))
+      .then(seenStart("a1"))
       .expect(oneWriter and seenOnItsVersion)
 
   run unansweredPopupTapBeforeSeenReadsNothingTest =
     init
-      .then(readStart("d1"))
+      .then(readStart("a1"))
       .then(readEnd("d1"))
-      .then(seenPopup("d1"))
+      .then(seenPopup("a1"))
       .then(seenUnknown("d1"))
-      .then(seenStart("d1"))
+      .then(seenStart("a1"))
       .fail()
 
   run seenAcrossAnUnplugIsRefusedTest =
     init
-      .then(readStart("d1"))
+      .then(readStart("a1"))
       .then(readEnd("d1"))
       .then(leaseOpen("a1"))
       .then(unplug("d1"))
@@ -696,17 +696,17 @@ module chosen {
       .then(drainDone("d1"))
       .then(plug("d1"))
       .then(stopServer("d1"))
-      .then(seenStart("d1"))
+      .then(seenStart("a1"))
       .fail()
 
   run readAcrossAnUnplugIsOldTest =
     init
-      .then(readStart("d1"))
+      .then(readStart("a1"))
       .then(unplug("d1"))
       .then(readEnd("d1"))
       .then(plug("d1"))
       .then(stopServer("d1"))
-      .then(seenStart("d1"))
+      .then(seenStart("a1"))
       .fail()
 
   run actionWaitsForLeaseTest =
@@ -717,25 +717,27 @@ module chosen {
 
   run actionWaitsForReadTest =
     init
-      .then(readStart("d1"))
+      .then(readStart("a1"))
       .then(actStart("d1"))
       .fail()
 
   run seenWaitsForActionTest =
     init
-      .then(readStart("d1"))
+      .then(readStart("a1"))
       .then(readEnd("d1"))
+      .then(holdRests("d1"))
       .then(actStart("d1"))
-      .then(seenStart("d1"))
+      .then(seenStart("a1"))
       .fail()
 
   run seenAfterActionIsRefusedTest =
     init
-      .then(readStart("d1"))
+      .then(readStart("a1"))
       .then(readEnd("d1"))
+      .then(holdRests("d1"))
       .then(actStart("d1"))
       .then(actEnd("d1"))
-      .then(seenStart("d1"))
+      .then(seenStart("a1"))
       .fail()
 
   run actionWaitsForStopTest =
@@ -747,6 +749,211 @@ module chosen {
       .then(drainDone("d1"))
       .then(actStart("d1"))
       .fail()
+
+  run runWaitsForAHoldTest =
+    init
+      .then(readStart("a1"))
+      .then(readEnd("d1"))
+      .then(reconcileStart("d1"))
+      .fail()
+
+  run shellWaitsForAHoldTest =
+    init
+      .then(readStart("a1"))
+      .then(readEnd("d1"))
+      .then(shellStart("d1"))
+      .fail()
+
+  run actionWaitsForAHoldTest =
+    init
+      .then(readStart("a1"))
+      .then(readEnd("d1"))
+      .then(actStart("d1"))
+      .fail()
+
+  run otherAdaptersOpWaitsForAHoldTest =
+    init
+      .then(readStart("a1"))
+      .then(readEnd("d1"))
+      .then(readStart("a2"))
+      .fail()
+
+  run otherAdaptersLeaseWaitsForAHoldTest =
+    init
+      .then(readStart("a1"))
+      .then(readEnd("d1"))
+      .then(leaseOpen("a2"))
+      .fail()
+
+  run writeAfterAPauseIsOnItsVersionTest =
+    init
+      .then(readStart("a1"))
+      .then(readEnd("d1"))
+      .then(seenStart("a1"))
+      .then(seenEndLook("d1"))
+      .then(seenStart("a1"))
+      .expect(holdKeepsOthersOut and seenOnItsVersion and devices.get("d1").hold == HeldBy("a1"))
+
+  run runGoesAfterAHoldTest =
+    init
+      .then(readStart("a1"))
+      .then(readEnd("d1"))
+      .then(holdRests("d1"))
+      .then(reconcileStart("d1"))
+      .expect(oneWriter and holdKeepsOthersOut)
+
+  run holdDoesNotRestDuringAnOpTest =
+    init
+      .then(readStart("a1"))
+      .then(holdRests("d1"))
+      .fail()
+
+  run longestHoldEndsDuringAnOpTest =
+    init
+      .then(readStart("a1"))
+      .then(holdEnds("d1"))
+      .then(readEnd("d1"))
+      .then(reconcileStart("d1"))
+      .expect(oneWriter and holdKeepsOthersOut)
+
+  run operatorLeasePassesAHoldAndEndsItTest =
+    init
+      .then(readStart("a1"))
+      .then(readEnd("d1"))
+      .then(leaseOpenOn("o1", "d1"))
+      .expect(devices.get("d1").turn == Leased("o1") and devices.get("d1").hold == NoHold)
+
+  run operatorLeaseWaitsForTheOpOfAHoldTest =
+    init
+      .then(readStart("a1"))
+      .then(leaseOpenOn("o1", "d1"))
+      .fail()
+
+  run writeAfterAnOperatorsLeaseIsRefusedTest =
+    init
+      .then(readStart("a1"))
+      .then(readEnd("d1"))
+      .then(leaseOpenOn("o1", "d1"))
+      .then(opStartOn("o1", "d1"))
+      .then(opEndOn("o1", "d1"))
+      .then(leaseCloseWithoutRestore("d1"))
+      .then(drainDone("d1"))
+      .then(seenStart("a1"))
+      .fail()
+
+  run ownLeaseTakesTheHoldTest =
+    init
+      .then(readStart("a1"))
+      .then(readEnd("d1"))
+      .then(leaseOpen("a1"))
+      .expect(devices.get("d1").turn == Leased("a1") and devices.get("d1").hold == NoHold)
+
+  run restartEndsTheHoldTest =
+    init
+      .then(readStart("a1"))
+      .then(readEnd("d1"))
+      .then(restart)
+      .then(stopServer("d1"))
+      .then(reconcileStart("d1"))
+      .expect(holdKeepsOthersOut)
+
+  run askIsRefusedInAHoldTest =
+    init
+      .then(readStart("a1"))
+      .then(readEnd("d1"))
+      .then(leaseAsk("a2"))
+      .expect(devices.get("d1").asking == Set() and refusedOnlyWhileUsed)
+
+  run askIsRefusedDuringTheOpOfAHoldTest =
+    init
+      .then(readStart("a1"))
+      .then(leaseAsk("a2"))
+      .expect(devices.get("d1").asking == Set() and refusedOnlyWhileUsed)
+
+  run askIsRefusedInALeaseOfAnotherAdapterTest =
+    init
+      .then(leaseOpen("a1"))
+      .then(leaseAsk("a2"))
+      .expect(devices.get("d1").asking == Set() and refusedOnlyWhileUsed)
+
+  run askIsRefusedInALeaseOfAnOperatorTest =
+    init
+      .then(leaseOpenOn("o1", "d1"))
+      .then(leaseAsk("a2"))
+      .expect(devices.get("d1").asking == Set() and refusedOnlyWhileUsed)
+
+  run askWaitsForARunAndOpensTest =
+    init
+      .then(reconcileStart("d1"))
+      .then(leaseAsk("a2"))
+      .then(reconcileEnd("d1"))
+      .then(askedLeaseOpens("a2"))
+      .expect(devices.get("d1").turn == Leased("a2") and neverGrantedWhileUsed)
+
+  run askWaitsForAShellAndAnActionTest =
+    init
+      .then(shellStart("d1"))
+      .then(leaseAsk("a2"))
+      .then(shellEnd("d1"))
+      .then(actStart("d1"))
+      .then(actEnd("d1"))
+      .then(askedLeaseOpens("a2"))
+      .expect(devices.get("d1").turn == Leased("a2") and neverGrantedWhileUsed)
+
+  run askWaitsForTheRestoreAfterItsOwnLeaseTest =
+    init
+      .then(leaseOpen("a2"))
+      .then(leaseClose("d1"))
+      .then(leaseAsk("a2"))
+      .then(restoreStart("d1"))
+      .then(restoreEnd("d1"))
+      .then(drainDone("d1"))
+      .then(askedLeaseOpens("a2"))
+      .expect(devices.get("d1").turn == Leased("a2") and neverGrantedWhileUsed)
+
+  run askWaitsForTheRestoreAfterAnothersLeaseTest =
+    init
+      .then(leaseOpenOn("o1", "d1"))
+      .then(leaseClose("d1"))
+      .then(leaseAsk("a2"))
+      .then(restoreStart("d1"))
+      .then(restoreEnd("d1"))
+      .then(drainDone("d1"))
+      .then(askedLeaseOpens("a2"))
+      .expect(devices.get("d1").turn == Leased("a2") and neverGrantedWhileUsed)
+
+  run askThatWaitsIsRefusedWhenAHoldBeginsTest =
+    init
+      .then(reconcileStart("d1"))
+      .then(leaseAsk("a2"))
+      .then(reconcileEnd("d1"))
+      .then(readStart("a1"))
+      .expect(devices.get("d1").asking == Set() and refusedOnlyWhileUsed)
+
+  run askThatWaitsIsRefusedWhenALeaseOpensTest =
+    init
+      .then(reconcileStart("d1"))
+      .then(leaseAsk("a2"))
+      .then(reconcileEnd("d1"))
+      .then(leaseOpenOn("o1", "d1"))
+      .expect(devices.get("d1").asking == Set() and refusedOnlyWhileUsed)
+
+  run ownHoldRefusesNoAskTest =
+    init
+      .then(readStart("a1"))
+      .then(readEnd("d1"))
+      .then(leaseAsk("a1"))
+      .then(askedLeaseOpens("a1"))
+      .expect(devices.get("d1").turn == Leased("a1") and neverGrantedWhileUsed)
+
+  run askAfterAHoldOpensTest =
+    init
+      .then(readStart("a1"))
+      .then(readEnd("d1"))
+      .then(holdRests("d1"))
+      .then(leaseAsk("a2"))
+      .then(askedLeaseOpens("a2"))
+      .expect(devices.get("d1").turn == Leased("a2") and neverGrantedWhileUsed)
 }
 
 module as_today {
@@ -785,10 +992,10 @@ module as_today {
 
   run shellBetweenReadAndSeenTest =
     init
-      .then(readStart("d1"))
+      .then(readStart("a1"))
       .then(readEnd("d1"))
       .then(shellStart("d1"))
-      .then(seenStart("d1"))
+      .then(seenStart("a1"))
       .expect(not(seenOnItsVersion))
 
   run shellBesideRestoreTest =
@@ -814,18 +1021,18 @@ module as_today {
 
   run actionDuringReadTest =
     init
-      .then(readStart("d1"))
+      .then(readStart("a1"))
       .then(actStart("d1"))
       .then(actEnd("d1"))
       .then(readEnd("d1"))
-      .then(seenStart("d1"))
+      .then(seenStart("a1"))
       .expect(not(seenOnItsVersion))
 
   run seenDuringActionTest =
     init
-      .then(readStart("d1"))
+      .then(readStart("a1"))
       .then(readEnd("d1"))
       .then(actStart("d1"))
-      .then(seenStart("d1"))
+      .then(seenStart("a1"))
       .expect(not(oneWriter) and not(seenOnItsVersion))
 }

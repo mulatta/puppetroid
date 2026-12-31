@@ -11,18 +11,20 @@ let
       script = ''
         tests write_turn_test.qnt
         quint run write_turn.qnt --main write_turn_2x2 --max-samples 2000 --max-steps 40 \
-          --invariants oneWriter writersHoldTurn noLeaseBeforeReturnRun seenOnItsVersion warmOnlyWhenIdle
+          --invariants oneWriter writersHoldTurn noLeaseBeforeReturnRun seenOnItsVersion warmOnlyWhenIdle holdKeepsOthersOut refusedOnlyWhileUsed neverGrantedWhileUsed nobodyAsksBesideAUser
         reached write_turn.qnt write_turn_2x2
         quint verify write_turn.qnt --main write_turn_2x2 --backend tlc \
-          --invariants oneWriter writersHoldTurn noLeaseBeforeReturnRun seenOnItsVersion warmOnlyWhenIdle
-        quint verify write_turn.qnt --main write_turn_1x2 --backend tlc --temporal returnsToIdle
+          --invariants oneWriter writersHoldTurn noLeaseBeforeReturnRun seenOnItsVersion warmOnlyWhenIdle holdKeepsOthersOut refusedOnlyWhileUsed neverGrantedWhileUsed nobodyAsksBesideAUser
+        for t in returnsToIdle everyHoldEnds; do
+          quint verify write_turn.qnt --main write_turn_1x2 --backend tlc --temporal $t
+        done
       '';
     };
     wait_queue.script = ''
       tests wait_queue_test.qnt
       reached wait_queue.qnt wait_queue_as_coded
       quint verify wait_queue.qnt --main wait_queue_as_coded --backend tlc \
-        --invariants inOrder --temporal everyWaiterGetsTheTurn
+        --invariants inOrder whoWaitedGoesBeforeTheAgent --temporal everyWaiterGetsTheTurn
     '';
     shown_screen.script = ''
       tests shown_screen_test.qnt
