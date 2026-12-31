@@ -290,9 +290,16 @@ class Shipped(unittest.TestCase):
         with self.assertRaisesRegex(agent.Refused, "it knows elevenlabs$"):
             known().cascade(parse(BRIEF, keys), "")
 
-    def test_the_program_knows_qwen_only_with_the_address_of_a_server(self):
-        self.assertNotIn("qwen", known().tts)
-        self.assertIn("qwen", known("http://127.0.0.1:8091").tts)
+    def test_the_program_knows_openai_only_with_the_address_of_a_server(self):
+        url = "http://127.0.0.1:8000"
+        for vendors, hears, speaks in (
+            (known(), False, False),
+            (known(openai_stt=url), True, False),
+            (known(openai_tts=url), False, True),
+        ):
+            with self.subTest(hears=hears, speaks=speaks):
+                self.assertEqual("openai" in vendors.stt, hears)
+                self.assertEqual("openai" in vendors.tts, speaks)
 
 
 if __name__ == "__main__":

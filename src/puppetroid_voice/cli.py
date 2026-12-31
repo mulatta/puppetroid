@@ -44,10 +44,18 @@ def parser() -> argparse.ArgumentParser:
         " open it can place calls and hear them",
     )
     root.add_argument(
-        "--qwen",
+        "--openai-stt",
         metavar="URL",
-        help="the address of a vLLM-Omni server that runs Qwen3-TTS, such as"
-        " http://127.0.0.1:8091. Without it the program does not know the vendor qwen",
+        help="the address of a server that writes speech down through the API of"
+        " OpenAI, such as vLLM with Qwen3-ASR at http://127.0.0.1:8000. Without it,"
+        " the vendor openai does not hear",
+    )
+    root.add_argument(
+        "--openai-tts",
+        metavar="URL",
+        help="the address of a server that speaks through the API of OpenAI, such as"
+        " vLLM-Omni with Qwen3-TTS at http://127.0.0.1:8091. Without it, the vendor"
+        " openai does not speak",
     )
     return root
 
@@ -85,7 +93,7 @@ def main(
     except OSError as no:
         print(f"{asked.token_file}: {no.strerror}", file=sys.stderr)
         return 1
-    vendors = vendors or known(asked.qwen)
+    vendors = vendors or known(asked.openai_stt, asked.openai_tts)
     try:
         asyncio.run(serve(asked.calls, token, asked.socket, vendors, took))
     except (asyncio.CancelledError, KeyboardInterrupt):

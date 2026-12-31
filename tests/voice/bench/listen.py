@@ -33,13 +33,13 @@ from puppetroid_voice.brief import Cascade, Credential, Custom, Stt, Tts
 from puppetroid_voice.vendors import known
 
 LANGUAGE = "ko"
-KEYS = {"qwen": "QWEN_API_KEY", "elevenlabs": "ELEVENLABS_API_KEY"}
+KEYS = {"openai": "OPENAI_API_KEY", "elevenlabs": "ELEVENLABS_API_KEY"}
+HEARS = {"openai": "Qwen/Qwen3-ASR-1.7B", "elevenlabs": "scribe_v3_live"}
 SPEAKS = {
-    "qwen": "Qwen/Qwen3-TTS-12Hz-1.7B-CustomVoice",
+    "openai": "Qwen/Qwen3-TTS-12Hz-1.7B-CustomVoice",
     "elevenlabs": "eleven_flash_v2_5",
 }
-VOICES = {"qwen": "Sohee", "elevenlabs": "OZ0L6eISlOejga3XjDFt"}
-HEARS = "scribe_v3_live"
+VOICES = {"openai": "Sohee", "elevenlabs": "OZ0L6eISlOejga3XjDFt"}
 PRICED = "2026-12-31"
 SPEAKS_PER_LETTER = 0.04 / 1000
 HEARS_PER_S = 0.22 / 3600
@@ -124,13 +124,11 @@ async def running(
 
 
 def cascade(vendor: str, voice: str) -> Cascade:
-    def key(of: str) -> Credential:
-        return Credential(os.environ.get(KEYS[of], ""))
-
+    key = Credential(os.environ.get(KEYS[vendor], ""))
     return Cascade(
         LANGUAGE,
-        Stt("elevenlabs", HEARS, key("elevenlabs")),
-        Tts(vendor, SPEAKS[vendor], key(vendor), Custom(vendor, voice)),
+        Stt(vendor, HEARS[vendor], key),
+        Tts(vendor, SPEAKS[vendor], key, Custom(vendor, voice)),
     )
 
 
@@ -172,10 +170,10 @@ def last_loud_s(pcm: bytes, rate: int) -> float:
 
 
 async def hears(
-    service: STTService, made: Sequence[Recording], rate: int
+    listener: str, service: STTService, made: Sequence[Recording], rate: int
 ) -> list[Written]:
     written = []
-    async with running("elevenlabs", service, rate) as (worker, came):
+    async with running(listener, service, rate) as (worker, came):
         for recording in made:
             said_s = last_loud_s(recording.pcm, rate)
             end = 2 * round((said_s + TAIL_S) * rate)
@@ -207,9 +205,9 @@ async def hears(
 async def compare(asked: argparse.Namespace) -> int:
     lines = asked.sentences.read_text().splitlines()
     sentences = [line.strip() for line in lines if line.strip()]
-    vendors = known(asked.qwen)
+    vendors = known(asked.openai_stt, asked.openai_tts)
     paid = bool(os.environ.get(KEYS["elevenlabs"]))
-    takes_part = {"qwen": asked.qwen is not None, "elevenlabs": paid}
+    takes_part = {"openai": asked.openai_tts is not None, "elevenlabs": paid}
     voices = [
         (vendor, voice)
         for vendor in SPEAKS
@@ -235,29 +233,33 @@ async def compare(asked: argparse.Namespace) -> int:
         except (Failed, TimeoutError):
             print(f"{speaker} did not speak", file=sys.stderr)
     if not made:
-        print("Nobody spoke. Give --qwen or ELEVENLABS_API_KEY", file=sys.stderr)
+        print("Nobody spoke. Give --openai-tts or ELEVENLABS_API_KEY", file=sys.stderr)
         return 1
-    written: list[Written] = []
-    if paid:
-        ear = vendors.stt["elevenlabs"](cascade("elevenlabs", ""))
+    written: dict[str, list[Written]] = {}
+    for vendor in HEARS:
+        if vendor not in vendors.stt or (vendor == "elevenlabs" and not paid):
+            continue
+        ear = vendors.stt[vendor](cascade(vendor, VOICES[vendor]))
         try:
-            written = await hears(ear, made, asked.rate)
+            written[vendor] = await hears(vendor, ear, made, asked.rate)
         except (Failed, TimeoutError):
-            print("elevenlabs did not hear", file=sys.stderr)
+            print(f"{vendor} did not hear", file=sys.stderr)
     for number, text in enumerate(sentences, 1):
         print(f"\n{number}. {text}")
         for at, recording in enumerate(made):
             if recording.number != number:
                 continue
             print(f"  {recording.speaker}: first sound {recording.first_ms:.0f} ms")
-            if written and written[at].final_ms is not None:
-                print(f"    heard in {written[at].final_ms:.0f} ms: {written[at].text}")
+            for vendor, texts in written.items():
+                if (final_ms := texts[at].final_ms) is not None:
+                    print(f"    {vendor} in {final_ms:.0f} ms: {texts[at].text}")
     print("\nMedians")
     for speaker in dict.fromkeys(one.speaker for one in made):
         firsts = [one.first_ms for one in made if one.speaker == speaker]
         print(f"  {speaker}: first sound {median(firsts):.0f} ms")
-    if finals := [one.final_ms for one in written if one.final_ms is not None]:
-        print(f"  elevenlabs: final text {median(finals):.0f} ms")
+    for vendor, texts in written.items():
+        if finals := [one.final_ms for one in texts if one.final_ms is not None]:
+            print(f"  {vendor}: final text {median(finals):.0f} ms")
     print(f"\nThe recordings are in {asked.folder}")
     return 0
 
@@ -272,17 +274,22 @@ def a_voice(text: str) -> tuple[str, str]:
 def parser() -> argparse.ArgumentParser:
     root = argparse.ArgumentParser(
         prog="voice-listen",
-        description="Record the voices of Qwen3-TTS and ElevenLabs. ElevenLabs takes"
-        " part, and writes the recordings down, when ELEVENLABS_API_KEY is set.",
+        description="Record the voices of a server with the API of OpenAI and of"
+        " ElevenLabs, and let both write the recordings down. ElevenLabs takes part when"
+        " ELEVENLABS_API_KEY is set. A key of the servers goes into OPENAI_API_KEY.",
     )
     root.add_argument("sentences", type=Path, help="a file with one sentence a line")
     root.add_argument("folder", type=Path, help="where the recordings go")
     root.add_argument("--rate", type=int, choices=(8000, 16000), default=16000)
     root.add_argument(
-        "--qwen",
+        "--openai-stt",
         metavar="URL",
-        help="the address of a vLLM-Omni server that runs Qwen3-TTS. A key of it goes"
-        " into QWEN_API_KEY",
+        help="the address of a server that runs Qwen3-ASR behind the API of OpenAI",
+    )
+    root.add_argument(
+        "--openai-tts",
+        metavar="URL",
+        help="the address of a server that runs Qwen3-TTS behind the API of OpenAI",
     )
     root.add_argument(
         "--voice",

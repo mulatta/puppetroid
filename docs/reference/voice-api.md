@@ -292,14 +292,14 @@ A linked name is a [shape](#shapes) or a string with one of the listed values.
 
 | Field | Kind | Always | Limits | Description |
 | --- | --- | --- | --- | --- |
-| `vendor` | `string` | yes | at least 1 character | The name of the vendor, which is `elevenlabs`. The program refuses one that it has no adapter for, and names those that it has. |
+| `vendor` | `string` | yes | at least 1 character | The name of the vendor: `elevenlabs`, or `openai` when the operator started the program with `--openai-stt` and the address of a server that writes speech down through the API of OpenAI, such as vLLM with Qwen3-ASR. The server gets the language of the brief, and a call ends when the server does not take it. The program refuses one that it has no adapter for, and names those that it has. |
 | `name` | `string` | yes | at least 1 character | The model of the vendor. |
 
 ### Shape `tts`
 
 | Field | Kind | Always | Limits | Description |
 | --- | --- | --- | --- | --- |
-| `vendor` | `string` | yes | at least 1 character | The name of the vendor: `elevenlabs`, or `qwen` when the operator started the program with `--qwen` and the address of a server that runs Qwen3-TTS. The program refuses another one, as in [`stt`](#shape-stt). |
+| `vendor` | `string` | yes | at least 1 character | The name of the vendor: `elevenlabs`, or `openai` when the operator started the program with `--openai-tts` and the address of a server that speaks through the API of OpenAI, such as vLLM-Omni with Qwen3-TTS. The program refuses another one, as in [`stt`](#shape-stt). |
 | `name` | `string` | yes | at least 1 character | The model of the vendor. |
 | `voice` | [`preset_voice`](#shape-preset_voice) or [`custom_voice`](#shape-custom_voice) | yes |  | The voice of the vendor. |
 
@@ -360,7 +360,7 @@ A linked name is a [shape](#shapes) or a string with one of the listed values.
 | --- | --- | --- | --- | --- |
 | `seq` | `integer` | yes | at least 1 | The place of the event. |
 | `call` | `string` | yes |  | The `id` of the call. |
-| `text` | `string` | yes | at least 1 character | What the other person has said of the turn so far, as the vendor hears it now. Later words can change it. Do not answer it. You may use it to get ready. |
+| `text` | `string` | yes | at least 1 character | What the other person has said of the turn so far, as the vendor hears it now. Later words can change it. Do not answer it. You may use it to get ready. `elevenlabs` guesses while the person speaks. `openai` writes words down only when the person pauses, so its guess comes after each pause and holds all words up to there. |
 
 ### Shape `turn`
 

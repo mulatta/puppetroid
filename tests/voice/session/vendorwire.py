@@ -1,6 +1,8 @@
 import asyncio
 import base64
+import io
 import json
+import wave
 from array import array
 from collections.abc import AsyncGenerator
 from contextlib import asynccontextmanager
@@ -16,7 +18,7 @@ from websockets.asyncio.server import ServerConnection, serve
 
 HEARD = "Four people."
 SOUND_S = 0.1
-QWEN_RATE = 24000
+OPENAI_RATE = 24000
 
 
 def sound(rate: int) -> bytes:
@@ -146,22 +148,37 @@ class ElevenLabs:
 
 
 @dataclass
-class Qwen:
+class OpenAi:
     status: int = 200
     holds: bool = False
     url: str = ""
     keys: list[str] = field(default_factory=list)
     asked: list[dict[str, str]] = field(default_factory=list)
+    heard: list[tuple[int, bytes]] = field(default_factory=list)
     read: list[str] = field(default_factory=list)
     cancelled: int = 0
 
     @asynccontextmanager
-    async def open(self) -> AsyncGenerator["Qwen"]:
+    async def open(self) -> AsyncGenerator["OpenAi"]:
         app = web.Application()
+        app.router.add_post("/v1/audio/transcriptions", self._hears)
         app.router.add_post("/v1/audio/speech", self._speaks)
         async with TestServer(app) as server:
             self.url = str(server.make_url("/"))
             yield self
+
+    async def _hears(self, request: web.Request) -> web.Response:
+        form = await request.post()
+        sent = form["file"]
+        assert isinstance(sent, web.FileField)
+        with wave.open(io.BytesIO(sent.file.read())) as said:
+            pcm = said.readframes(said.getnframes())
+            self.heard.append((said.getframerate(), pcm))
+        self.keys.append(request.headers["Authorization"])
+        self.asked.append({name: str(form[name]) for name in form if name != "file"})
+        if self.status != 200:
+            return web.Response(status=self.status)
+        return web.json_response({"text": HEARD})
 
     async def _speaks(self, request: web.Request) -> web.StreamResponse:
         asked = await request.json()
@@ -171,7 +188,7 @@ class Qwen:
             return web.Response(status=self.status)
         answer = web.StreamResponse()
         await answer.prepare(request)
-        pcm = sound(QWEN_RATE)
+        pcm = sound(OPENAI_RATE)
         await answer.write(pcm[:1001])
         await asyncio.sleep(0.01)
         await answer.write(pcm[1001:])

@@ -20,7 +20,7 @@ from pipecat.frames.frames import (
 from pipecat.pipeline.worker import PipelineParams
 from pipecat.processors.frame_processor import FrameProcessor
 from pipecat.tests.utils import SleepFrame, WaitUntilFrame, run_test
-from vendorwire import HEARD, SOUND_S, ElevenLabs, Opened, Qwen
+from vendorwire import HEARD, SOUND_S, ElevenLabs, OpenAi, Opened
 
 from puppetroid_voice.brief import Cascade, Credential, Custom, Preset, Stt, Tts
 from puppetroid_voice.vendors import known
@@ -28,7 +28,8 @@ from puppetroid_voice.vendors import known
 KEY = "the-key-of-a-vendor"
 HEARS = "scribe_v3_live"
 SPEAKS = "eleven_flash_v2_5"
-QWEN = "Qwen/Qwen3-TTS-12Hz-1.7B-CustomVoice"
+QWEN_HEARS = "Qwen/Qwen3-ASR-1.7B"
+QWEN_SPEAKS = "Qwen/Qwen3-TTS-12Hz-1.7B-CustomVoice"
 SENTENCES = ["Yes, the café is open.", "How many are you?"]
 AGAIN = "Please say that again."
 
@@ -41,12 +42,12 @@ def elevenlabs() -> Cascade:
     )
 
 
-def qwen(language: str | None = "ko") -> Cascade:
+def openai(language: str | None = "ko", speaks: str = QWEN_SPEAKS) -> Cascade:
     key = Credential(KEY)
     return Cascade(
         language,
-        Stt("elevenlabs", HEARS, key),
-        Tts("qwen", QWEN, key, Preset("qwen", "Sohee")),
+        Stt("openai", QWEN_HEARS, key),
+        Tts("openai", speaks, key, Preset("openai", "Sohee")),
     )
 
 
@@ -69,22 +70,32 @@ def names(frames: list[Frame], kind: type[TTSStartedFrame | TTSStoppedFrame]) ->
     return [frame.context_id for frame in frames if isinstance(frame, kind)]
 
 
+def speech(said: bytes, rate: int) -> list[Frame]:
+    step = rate // 25
+    return [
+        VADUserStartedSpeakingFrame(),
+        *(
+            InputAudioRawFrame(said[at : at + step], rate, 1)
+            for at in range(0, len(said), step)
+        ),
+        VADUserStoppedSpeakingFrame(),
+    ]
+
+
+def told(frames: list[Frame]) -> list[str]:
+    return [one.text for one in frames if type(one) is TranscriptionFrame]
+
+
 class Hears(unittest.IsolatedAsyncioTestCase):
     async def test_elevenlabs_gets_the_sound_of_the_phone_and_writes_it_down(self):
         for rate in (8000, 16000):
             with self.subTest(rate=rate):
                 said = array("h", range(1, rate // 5 + 1)).tobytes()
-                step = rate // 25
                 async with ElevenLabs().open() as wire:
                     down = await runs(
                         known().stt["elevenlabs"](elevenlabs()),
                         [
-                            VADUserStartedSpeakingFrame(),
-                            *(
-                                InputAudioRawFrame(said[at : at + step], rate, 1)
-                                for at in range(0, len(said), step)
-                            ),
-                            VADUserStoppedSpeakingFrame(),
+                            *speech(said, rate),
                             WaitUntilFrame(lambda wire=wire: wire.finals),
                             SleepFrame(0.2),
                         ],
@@ -93,8 +104,59 @@ class Hears(unittest.IsolatedAsyncioTestCase):
                 self.assertEqual(wire.opened, [Opened(KEY, HEARS, "kor", rate)])
                 self.assertNotIn(KEY, "".join(wire.paths))
                 self.assertEqual(wire.heard, said)
-                told = [one.text for one in down if type(one) is TranscriptionFrame]
-                self.assertEqual(told, [HEARD])
+                self.assertEqual(told(down), [HEARD])
+
+    async def test_openai_gets_one_request_for_each_stretch_of_speech(self):
+        for rate in (8000, 16000):
+            with self.subTest(rate=rate):
+                said = array("h", range(1, rate // 5 + 1)).tobytes()
+                async with OpenAi().open() as server:
+                    down = await runs(
+                        known(openai_stt=server.url).stt["openai"](openai()),
+                        [
+                            *speech(said, rate),
+                            *speech(said, rate),
+                            WaitUntilFrame(
+                                lambda server=server: len(server.heard) == 2
+                            ),
+                            SleepFrame(0.2),
+                        ],
+                        rate,
+                    )
+                asked = {"model": QWEN_HEARS, "language": "ko"}
+                self.assertEqual(server.asked, [asked, asked])
+                self.assertEqual(server.keys, [f"Bearer {KEY}"] * 2)
+                for at, sound in server.heard:
+                    self.assertEqual(at, rate)
+                    self.assertEqual(sound.rstrip(b"\0"), said.rstrip(b"\0"))
+                self.assertEqual(told(down), [HEARD, HEARD])
+
+    async def test_openai_gets_the_language_of_the_brief_to_hear_in(self):
+        for tag, asked in (("ko-KR", "ko"), ("nb", "nb"), (None, None)):
+            with self.subTest(tag=tag):
+                async with OpenAi().open() as server:
+                    await runs(
+                        known(openai_stt=server.url).stt["openai"](openai(tag)),
+                        [
+                            *speech(b"\1\2" * 800, 8000),
+                            WaitUntilFrame(lambda server=server: server.heard),
+                        ],
+                        8000,
+                    )
+                self.assertEqual([one.get("language") for one in server.asked], [asked])
+
+    async def test_words_that_openai_does_not_write_down_leave_it_unusable(self):
+        async with OpenAi(status=500).open() as server:
+            ear = known(openai_stt=server.url).stt["openai"](openai())
+            down = await runs(
+                ear,
+                [
+                    *speech(b"\1\2" * 800, 8000),
+                    WaitUntilFrame(lambda: not ear.is_usable),
+                ],
+                8000,
+            )
+        self.assertEqual(told(down), [])
 
 
 class Speaks(unittest.IsolatedAsyncioTestCase):
@@ -139,12 +201,12 @@ class Speaks(unittest.IsolatedAsyncioTestCase):
                 self.assertEqual(wire.most, 1)
                 self.reads_each_sentence_on_its_own(down, rate)
 
-    async def test_qwen_gets_one_request_for_each_sentence(self):
+    async def test_openai_gets_one_request_for_each_sentence(self):
         for rate in (8000, 16000):
             with self.subTest(rate=rate):
-                async with Qwen().open() as server:
+                async with OpenAi().open() as server:
                     down = await runs(
-                        known(server.url).tts["qwen"](qwen()),
+                        known(openai_tts=server.url).tts["openai"](openai()),
                         [
                             *says(" ".join(SENTENCES)),
                             WaitUntilFrame(lambda server=server: len(server.read) == 2),
@@ -154,7 +216,7 @@ class Speaks(unittest.IsolatedAsyncioTestCase):
                     )
                 asked = [
                     {
-                        "model": QWEN,
+                        "model": QWEN_SPEAKS,
                         "input": sentence,
                         "voice": "Sohee",
                         "language": "Korean",
@@ -167,24 +229,25 @@ class Speaks(unittest.IsolatedAsyncioTestCase):
                 self.assertEqual(server.keys, [f"Bearer {KEY}"] * 2)
                 self.reads_each_sentence_on_its_own(down, rate)
 
-    async def test_qwen_gets_the_language_by_the_name_that_it_knows(self):
-        for tag, name in (
-            ("en", "English"),
-            ("zh-CN", "Chinese"),
-            ("nl", "Auto"),
-            (None, "Auto"),
+    async def test_only_a_model_of_qwen_gets_the_language_to_speak(self):
+        for model, tag, name in (
+            (QWEN_SPEAKS, "en", "English"),
+            (QWEN_SPEAKS, "zh-CN", "Chinese"),
+            (QWEN_SPEAKS, "nl", None),
+            (QWEN_SPEAKS, None, None),
+            ("a-model", "en", None),
         ):
-            with self.subTest(tag=tag):
-                async with Qwen().open() as server:
+            with self.subTest(model=model, tag=tag):
+                async with OpenAi().open() as server:
                     await runs(
-                        known(server.url).tts["qwen"](qwen(tag)),
+                        known(openai_tts=server.url).tts["openai"](openai(tag, model)),
                         [
                             *says(AGAIN),
                             WaitUntilFrame(lambda server=server: server.read),
                         ],
                         16000,
                     )
-                self.assertEqual([one["language"] for one in server.asked], [name])
+                self.assertEqual([one.get("language") for one in server.asked], [name])
 
     async def test_a_sentence_that_is_cut_leaves_elevenlabs_free_for_the_next(self):
         async with ElevenLabs(holds=True).open() as wire:
@@ -204,10 +267,10 @@ class Speaks(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(wire.asked, [SENTENCES[0], AGAIN])
         self.assertEqual(wire.cancelled, 1)
 
-    async def test_a_sentence_that_is_cut_closes_its_request_to_qwen(self):
-        async with Qwen(holds=True).open() as server:
+    async def test_a_sentence_that_is_cut_closes_its_request_to_openai(self):
+        async with OpenAi(holds=True).open() as server:
             await runs(
-                known(server.url).tts["qwen"](qwen()),
+                known(openai_tts=server.url).tts["openai"](openai()),
                 [
                     *says(" ".join(SENTENCES)),
                     WaitUntilFrame(lambda: server.asked),
@@ -238,9 +301,9 @@ class Speaks(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(len(begun), 2)
         self.assertEqual(names(down, TTSStoppedFrame), begun)
 
-    async def test_a_voice_that_qwen_does_not_have_leaves_it_unusable(self):
-        async with Qwen(status=400).open() as server:
-            voice = known(server.url).tts["qwen"](qwen())
+    async def test_a_voice_that_openai_does_not_have_leaves_it_unusable(self):
+        async with OpenAi(status=400).open() as server:
+            voice = known(openai_tts=server.url).tts["openai"](openai())
             down = await runs(
                 voice,
                 [*says(AGAIN), WaitUntilFrame(lambda: not voice.is_usable)],

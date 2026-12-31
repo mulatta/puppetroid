@@ -368,7 +368,7 @@
         "kind": "string",
         "required": true,
         "minLength": 1,
-        "description": "The name of the vendor, which is `elevenlabs`. The program refuses one that it has no adapter for, and names those that it has."
+        "description": "The name of the vendor: `elevenlabs`, or `openai` when the operator started the program with `--openai-stt` and the address of a server that writes speech down through the API of OpenAI, such as vLLM with Qwen3-ASR. The server gets the language of the brief, and a call ends when the server does not take it. The program refuses one that it has no adapter for, and names those that it has."
       },
       "name": {
         "kind": "string",
@@ -382,7 +382,7 @@
         "kind": "string",
         "required": true,
         "minLength": 1,
-        "description": "The name of the vendor: `elevenlabs`, or `qwen` when the operator started the program with `--qwen` and the address of a server that runs Qwen3-TTS. The program refuses another one, as in [`stt`](#shape-stt)."
+        "description": "The name of the vendor: `elevenlabs`, or `openai` when the operator started the program with `--openai-tts` and the address of a server that speaks through the API of OpenAI, such as vLLM-Omni with Qwen3-TTS. The program refuses another one, as in [`stt`](#shape-stt)."
       },
       "name": {
         "kind": "string",
@@ -576,7 +576,7 @@
         "kind": "string",
         "required": true,
         "minLength": 1,
-        "description": "What the other person has said of the turn so far, as the vendor hears it now. Later words can change it. Do not answer it. You may use it to get ready."
+        "description": "What the other person has said of the turn so far, as the vendor hears it now. Later words can change it. Do not answer it. You may use it to get ready. `elevenlabs` guesses while the person speaks. `openai` writes words down only when the person pauses, so its guess comes after each pause and holds all words up to there."
       }
     },
     "turn": {
