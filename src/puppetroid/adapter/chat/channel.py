@@ -78,6 +78,19 @@ class Retry:
 type SendResult = Executed | Failed | Unknown | Retry
 
 
+@dataclass(frozen=True, slots=True)
+class Waits:
+    reason: str
+
+
+@dataclass(frozen=True, slots=True)
+class Ends:
+    reason: str
+
+
+type Unclaimed = Waits | Ends
+
+
 class Sends(Protocol):
     def send(self, store: Store, chat_id: str, text: str, ref: str) -> SendResult: ...
 
@@ -100,7 +113,7 @@ class FileChannel(Channel, Protocol):
         body: BinaryIO,
         ref: str,
         claim: Claim,
-    ) -> SendResult | None: ...
+    ) -> SendResult | Unclaimed | None: ...
 
 
 class Adapter(Protocol):

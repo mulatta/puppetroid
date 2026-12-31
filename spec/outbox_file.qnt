@@ -20,6 +20,8 @@ module outbox_file {
   const APPS: Set[App]
   const EVIDENCE: Set[str]
   const OLDER_FILE_MATCHES: bool
+  const IN_USE_FROM_SILENCE: bool
+  const TOLD_BEFORE_STORED: bool
 
   type Row = {
     key: Key,
@@ -27,12 +29,14 @@ module outbox_file {
     content: Content,
     body: int,
     state: str,
+    reason: str,
     claimed: bool,
     app: App,
     fetched: bool,
     arrived: int,
     toldFailed: bool,
     toldExecuted: bool,
+    toldInUse: bool,
   }
 
   type Request = { key: Key, chat: Chat, content: Content, body: int }
@@ -60,6 +64,7 @@ module outbox_file {
   pure val NOTHING: int = -1
   pure val KINDS: Set[Kind] = Set("text", "file")
   pure val NO_APP: App = "none"
+  pure val IN_USE: str = "screen_in_use"
   pure val NO_UPLOAD: Upload = { phase: "idle", id: NOTHING }
   pure val NO_SENDER: Sender = { phase: "idle", id: NOTHING, result: "" }
   pure val NO_SENDERS: Kind -> Sender = Map("text" -> NO_SENDER, "file" -> NO_SENDER)
@@ -71,6 +76,8 @@ module outbox_file {
   pure def withRow(w: World, i: int, r: Row): World = { ...w, rows: w.rows.set(i, r) }
   pure def moved(w: World, i: int, state: str): World =
     w.withRow(i, { ...w.rows.get(i), state: state })
+  pure def endedInUse(w: World, i: int): World =
+    w.withRow(i, { ...w.rows.get(i), state: "failed", reason: IN_USE })
   pure def withSender(w: World, k: Kind, sender: Sender): World =
     { ...w, senders: w.senders.set(k, sender) }
   pure def senderOf(w: World, i: int): Sender = w.senders.get(w.rows.get(i).kind())
@@ -129,8 +136,9 @@ module outbox_file {
       s.count < MAX_ROWS,
       s' = { ...w,
         rows: w.rows.put(w.count, {
-          key: q.key, chat: q.chat, content: q.content, body: q.body, state: "queued",
-          claimed: false, app: NO_APP, fetched: false, arrived: 0, toldFailed: false, toldExecuted: false,
+          key: q.key, chat: q.chat, content: q.content, body: q.body, state: "queued", reason: "",
+          claimed: false, app: NO_APP, fetched: false, arrived: 0,
+          toldFailed: false, toldExecuted: false, toldInUse: false,
         }),
         count: w.count + 1,
       },
@@ -200,6 +208,21 @@ module outbox_file {
       upload: NO_UPLOAD,
       phoneFiles: s.phoneFiles.exclude(Set(s.upload.id)),
     },
+  }
+
+  action leaseRefused: bool = all {
+    s.up,
+    s.upload.phase == "whole",
+    not(s.held(s.upload.id)),
+    s' = { ...s, upload: { ...s.upload, phase: "refused" } },
+  }
+
+  action endInUse: bool = all {
+    s.up,
+    s.upload.phase == "refused",
+    val i = s.upload.id
+    val w = { ...s, upload: NO_UPLOAD, phoneFiles: s.phoneFiles.exclude(Set(i)) }
+    s' = if (s.rows.get(i).state == "queued") w.endedInUse(i) else w,
   }
 
   action askPhone(k: Kind): bool = {
@@ -295,7 +318,8 @@ module outbox_file {
       else "unknown"
     all {
       sender.phase == "result",
-      val w = s.moved(i, state).withSender(k, NO_SENDER)
+      val inUse = IN_USE_FROM_SILENCE and sender.result == "nobody knows"
+      val w = (if (inUse) s.endedInUse(i) else s.moved(i, state)).withSender(k, NO_SENDER)
       s' = if (s.upload.id != i) w
         else { ...w, upload: NO_UPLOAD, phoneFiles: w.phoneFiles.exclude(Set(i)) },
     }
@@ -349,9 +373,11 @@ module outbox_file {
     s.up,
     s.ids().contains(i),
     val r = s.rows.get(i)
+    val early = TOLD_BEFORE_STORED and s.upload == { phase: "refused", id: i }
     s' = s.withRow(i, { ...r,
-      toldFailed: r.toldFailed or r.state == "failed",
+      toldFailed: r.toldFailed or r.state == "failed" or early,
       toldExecuted: r.toldExecuted or r.state == "executed",
+      toldInUse: r.toldInUse or r.reason == IN_USE or early,
     }),
   }
 
@@ -372,6 +398,8 @@ module outbox_file {
       uploadFails,
       claim(i),
       dropUpload,
+      leaseRefused,
+      endInUse,
       askPhone(kind),
       refusedBefore(kind),
       phoneActs(i, app),
@@ -405,6 +433,14 @@ module outbox_file {
     }
   })
 
+  val inUseIsFinal: bool = s.ids().forall(i =>
+    s.rows.get(i).reason == IN_USE implies s.rows.get(i).state == "failed")
+
+  val toldInUseIsNeverShared: bool = s.ids().forall(i => {
+    val r = s.rows.get(i)
+    r.toldInUse implies and { r.app == NO_APP, r.arrived == 0, not(s.shares.contains(i)) }
+  })
+
   val unknownOnlyFromTheShareOn: bool = s.ids().forall(i =>
     s.rows.get(i).state == "unknown" implies s.rows.get(i).claimed)
 
@@ -426,6 +462,8 @@ module outbox_file {
     arrivesAtMostOnce,
     aKeyArrivesAtMostOnce,
     stateIsTrue,
+    inUseIsFinal,
+    toldInUseIsNeverShared,
     unknownOnlyFromTheShareOn,
     waitingFileIsOnDisk,
     orderWithinChat,
@@ -467,6 +505,8 @@ module outbox_file_designed {
     APPS = Set("posts", "asks", "ignores"),
     EVIDENCE = Set("fetched", "matches"),
     OLDER_FILE_MATCHES = true,
+    IN_USE_FROM_SILENCE = false,
+    TOLD_BEFORE_STORED = false,
   ).*
 }
 
@@ -487,6 +527,8 @@ module outbox_file_new_files {
     APPS = Set("posts", "asks", "ignores", "keeps"),
     EVIDENCE = Set("fetched", "matches"),
     OLDER_FILE_MATCHES = false,
+    IN_USE_FROM_SILENCE = false,
+    TOLD_BEFORE_STORED = false,
   ).*
 }
 
@@ -507,6 +549,8 @@ module outbox_file_settles {
     APPS = Set("posts", "asks", "ignores"),
     EVIDENCE = Set("fetched", "matches"),
     OLDER_FILE_MATCHES = true,
+    IN_USE_FROM_SILENCE = false,
+    TOLD_BEFORE_STORED = false,
   ).*
 }
 
@@ -527,5 +571,7 @@ module outbox_file_two_chats {
     APPS = Set("posts", "asks", "ignores"),
     EVIDENCE = Set("fetched", "matches"),
     OLDER_FILE_MATCHES = true,
+    IN_USE_FROM_SILENCE = false,
+    TOLD_BEFORE_STORED = false,
   ).*
 }

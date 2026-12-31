@@ -8,7 +8,14 @@ from invented import SCHEMA, ingest, posted, rights
 
 from puppetroid.adapter import Refused
 from puppetroid.adapter.chat import outbox
-from puppetroid.adapter.chat.channel import Executed, Failed, Retry, Unknown
+from puppetroid.adapter.chat.channel import (
+    Ends,
+    Executed,
+    Failed,
+    Retry,
+    Unknown,
+    Waits,
+)
 from puppetroid.adapter.chat.files import Files
 from puppetroid.adapter.chat.model import State
 from puppetroid.adapter.chat.outbox import FileSender, Sender, Turn
@@ -121,8 +128,7 @@ class Claimed(FilesCase):
     async def test_what_goes_wrong_before_the_claim_leaves_the_file_queued(self):
         for number, (before, reason) in enumerate(
             (
-                (Retry("lost"), "lost"),
-                (Failed("invented"), "invented"),
+                (Waits("lost"), "lost"),
                 (Refused("no link", "not_connected"), "not_connected"),
                 (Refused("no grant"), "refused"),
                 (ConnectionResetError(), "not_connected"),
@@ -139,6 +145,52 @@ class Claimed(FilesCase):
                 self.phone.before = None
                 self.assertEqual((await self.send()).state, State.EXECUTED)
         self.assertEqual(self.phone.shared[0][2], b"invented key-0")
+
+    async def test_outcome_that_ends_the_file_before_the_claim_is_final(self):
+        self.phone.before = Ends("invented")
+        queued = self.file()
+        text = self.queue(Text("invented"), "key-2")
+        sent = await self.send()
+        self.assertEqual((sent.id, sent.state), (queued.id, State.FAILED))
+        self.assertEqual(self.changes, [sent])
+        self.assertGreater(sent.seq, queued.seq)
+        outbox.remove_ended(self.store, self.bodies)
+        self.assertEqual(self.bodies.names(), [])
+        self.phone.before = None
+        self.assertIsNone(await self.send())
+        self.assertEqual(self.file(), sent)
+        self.assertEqual(self.phone.shared, [])
+        self.assertEqual(self.send_text(None).id, text.id)
+
+    async def test_file_that_ended_in_the_upload_keeps_its_reason(self):
+        self.phone.before = Ends("invented")
+
+        def deny():
+            self.store.deny("2002")
+
+        def expire():
+            self.now_ms = LIFETIME_MS
+            outbox.expire(self.store, self.now_ms)
+
+        for number, (end, chat_id, reason) in enumerate(
+            (
+                (deny, "2002", "chat_not_allowed"),
+                (expire, "2003", "expired"),
+            )
+        ):
+            with self.subTest(end=end.__name__):
+                self.phone.at_upload = end
+                queued = self.file(f"key-{number}", chat_id)
+                await self.send()
+                self.assertEqual(self.shown(queued), (State.FAILED, reason))
+
+    async def test_outcome_of_a_file_without_a_claim_is_unknown_after_one(self):
+        for number, after in enumerate((Waits("lost"), Ends("invented"))):
+            with self.subTest(after=after):
+                self.phone.after = after
+                queued = self.file(f"key-{number}")
+                await self.send()
+                self.assertEqual(self.shown(queued), (State.UNKNOWN, None))
 
     async def test_what_goes_wrong_after_the_claim_ends_the_file(self):
         for number, (after, shown) in enumerate(
@@ -170,7 +222,7 @@ class Claimed(FilesCase):
         self.assertEqual(self.phone.uploads, 2)
 
     async def test_the_same_reason_is_told_once(self):
-        self.phone.before = Retry("lost")
+        self.phone.before = Waits("lost")
         self.file()
         seqs = [(await self.send()).seq for _ in range(3)]
         self.assertEqual(len(set(seqs)), 1)
@@ -234,7 +286,7 @@ class Claimed(FilesCase):
 class Waiting(FilesCase):
     async def test_file_that_fails_waits_and_lets_files_of_other_chats_pass(self):
         sender = self.sender(retry_s=60)
-        self.phone.before = Retry("lost")
+        self.phone.before = Waits("lost")
         failed, behind = self.file(), self.file("key-2")
         other = self.file("key-3", "2003")
         await sender.send_next(lambda: 0)
@@ -247,21 +299,21 @@ class Waiting(FilesCase):
 
     async def test_file_that_waited_longest_goes_first_again(self):
         sender = self.sender()
-        self.phone.before = Retry("lost")
+        self.phone.before = Waits("lost")
         first, second = self.file(), self.file("key-2", "2003")
         tried = [(await sender.send_next(lambda: 0)).id for _ in range(4)]
         self.assertEqual(tried, [first.id, second.id] * 2)
 
     async def test_file_that_failed_goes_before_one_that_came_after_its_wait(self):
         sender = self.sender()
-        self.phone.before = Retry("lost")
+        self.phone.before = Waits("lost")
         first = self.file()
         await sender.send_next(lambda: 0)
         self.file("key-2", "2003")
         self.assertEqual((await sender.send_next(lambda: 0)).id, first.id)
 
     async def test_file_that_failed_keeps_its_wait_over_a_new_link(self):
-        self.phone.before = Retry("lost")
+        self.phone.before = Waits("lost")
         self.file()
         second = self.file("key-2", "2003")
         await self.sender(retry_s=60).send_next(lambda: 0)
@@ -278,7 +330,7 @@ class Limited(FilesCase):
 
     async def test_file_keeps_its_wait_while_the_limit_is_used_up(self):
         sender = self.sender(1, retry_s=60)
-        self.phone.before = Retry("lost")
+        self.phone.before = Waits("lost")
         files = [self.file(), self.file("key-2", "2003")]
         tried = []
         for number in range(3):
@@ -357,7 +409,7 @@ class Limited(FilesCase):
         await self.assert_text_goes_after(pass_time, "expired")
 
     async def test_file_that_failed_lets_a_text_go(self):
-        self.phone.before = Retry("lost")
+        self.phone.before = Waits("lost")
         self.file()
         text = self.queue(Text("invented"), "text-0", "2004")
         await self.sender(1).send_next(lambda: self.now_ms)

@@ -7,6 +7,7 @@ from unittest import mock
 from invented import SHOWN, sharing
 from test_service import WAIT, ServiceCase
 
+from puppetroid.adapter import connect
 from puppetroid.adapter.chat import notification, outbox, service
 from puppetroid.adapter.chat.model import State
 from puppetroid.adapter.chat.outbox import FileSender, clock_ms, enqueue
@@ -19,6 +20,7 @@ SHARED = ("share.send", PACKAGE)
 HOME = ("input.key", "home")
 EXECUTED = (State.EXECUTED, None)
 UNKNOWN = (State.UNKNOWN, None)
+IN_USE = (State.FAILED, "screen_in_use")
 SENDING = State.SENDING
 
 
@@ -193,6 +195,30 @@ class NotShared(SharingCase):
         )
         await self.ended(queued, EXECUTED)
         self.assertEqual(len(self.owner.shares), 1)
+
+    async def test_file_that_finds_the_screen_in_use_ends_at_once(self):
+        self.serve()
+        await self.live()
+        async with self.owner.using():
+            await self.ended(self.file(), IN_USE)
+            await self.eventually(
+                lambda: not self.owner.files and not self.bodies.names()
+            )
+        await self.ended(self.file("key-2"), EXECUTED)
+        self.assertEqual(self.shown(self.file()), IN_USE)
+        self.assertEqual(len(self.owner.shares), 1)
+
+    async def test_file_waits_for_a_share_of_its_own_adapter(self):
+        self.serve()
+        await self.live()
+        own = await connect(self.owner.adapter, self.owner.path)
+        self.addAsyncCleanup(own.close)
+        async with own.screen("share"):
+            queued = self.file()
+            await self.eventually(lambda: self.owner.ops.count("lease.open") == 2)
+            await asyncio.sleep(0.05)
+            self.assertEqual(self.shown(queued), (State.QUEUED, None))
+        await self.ended(queued, EXECUTED)
 
     async def test_upload_that_fails_waits_before_the_next_try(self):
         puts = []

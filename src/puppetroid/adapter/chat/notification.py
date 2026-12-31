@@ -23,6 +23,7 @@ from puppetroid.adapter.chat.channel import (
     Claim,
     Connected,
     Disconnected,
+    Ends,
     Executed,
     Failed,
     Link,
@@ -32,6 +33,7 @@ from puppetroid.adapter.chat.channel import (
     Ready,
     Retry,
     SendResult,
+    Unclaimed,
     Unknown,
 )
 from puppetroid.adapter.chat.model import (
@@ -60,6 +62,7 @@ from puppetroid.adapter.notifications import (
     reply_target,
     share_target,
 )
+from puppetroid.adapter.request import SCREEN_IN_USE
 from puppetroid.adapter.screen import KEYS, Device, Selector, SharedFile
 from puppetroid.adapter.screen import Failed as NotDone
 
@@ -298,7 +301,7 @@ class SharingChannel(NotificationChannel):
         body: BinaryIO,
         ref: str,
         claim: Claim,
-    ) -> SendResult | None:
+    ) -> SendResult | Unclaimed | None:
         shortcut = store.db.execute(
             "SELECT shortcut FROM notification_shortcuts WHERE chat_id = ?", (chat_id,)
         ).fetchone()["shortcut"]
@@ -309,12 +312,16 @@ class SharingChannel(NotificationChannel):
         try:
             async with (
                 phone.put_file(name, mime, body) as file,
-                phone.screen(SHARE) as screen,
+                phone.screen(SHARE, unless_in_use=True) as screen,
             ):
                 await self._shows(screen)
                 if not claim():
                     return None
                 return await self._share(phone, screen, shortcut, file, ref)
+        except Refused as e:
+            if e.reason != SCREEN_IN_USE:
+                raise
+            return Ends(e.reason)
         finally:
             await phone.close()
 

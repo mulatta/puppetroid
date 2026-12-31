@@ -225,17 +225,30 @@ A channel that carries files is a `FileChannel`, which has one function more:
 class FileChannel(Channel, Protocol):
     async def send_file(
         self, store: Store, chat_id: str, name: str, body: BinaryIO, ref: str, claim: Claim
-    ) -> SendResult | None: ...
+    ) -> SendResult | Unclaimed | None: ...
 ```
 
 It does everything that a person cannot see yet, such as the upload and the start of
 the server that reads the screen, then calls
 `claim()`, and goes on only when that returns true. `claim()` checks in one
 transaction that the file may still leave, and writes `sending`. When it returns
-false, the function returns `None`. [A file](#a-file) says what an outcome before
-and after the claim means. The core keeps that rule, so a channel lets an exception
-pass and returns `Retry` after the claim only when the owner or the phone said that
-nothing was shared.
+false, the function returns `None`.
+
+An outcome after the claim is one of `send`. An outcome before it is `Unclaimed`, a
+type of its own, because nothing was shared then and the only question is whether the
+item goes again:
+
+| Result before the claim | Item |
+| --- | --- |
+| `Waits(reason)` | `queued` with the reason, tried again later |
+| `Ends(reason)` | `failed` with the reason, unless the item ended meanwhile for another one |
+
+The core keeps the claim, and it does not take a channel's word against it. A
+`Waits` or an `Ends` after the claim makes the item `unknown`, as `None` does. An
+exception becomes a `Waits` before the claim and `unknown` after it, so a channel lets
+one pass. It returns `Retry` after the claim only when the owner or the phone said that
+nothing was shared. `chat.notification` returns `Ends` for one cause alone: the
+owner refused the lease with [`screen_in_use`](screen.md#a-lease-that-does-not-wait).
 
 A channel gives `Failed` with `refused` when the owner refuses the request,
 with `too_long` when the request does not fit on a line of the socket, and
@@ -747,7 +760,9 @@ the simpler designs that fail in `spec/outbox_file_test.qnt`. The way of one fil
    meanwhile. The item is `queued`.
 3. The channel opens the lease of the screen and looks at it once. That starts the
    server that reads the screen, so the conversation need not stay open for the start.
-   A screen that cannot be read leaves the file `queued`.
+   A screen that cannot be read leaves the file `queued`. The lease does not wait while
+   [another party uses the screen](#a-file-that-finds-the-screen-in-use). The file fails
+   then.
 4. The claim: one transaction checks again that the item is the first of its chat,
    that its client may send there, and that its lifetime and the limit of sends
    allow it, and writes `sending`.
@@ -758,7 +773,8 @@ the simpler designs that fail in `spec/outbox_file_test.qnt`. The way of one fil
 
 | What happened | Item |
 | --- | --- |
-| Anything went wrong before the claim: the upload broke, the service crashed, the owner was away | `queued`. The file goes again from step 2, after the wait of the service's other retries |
+| Another party used the screen when the file asked for it, or began to while the file waited | `failed` with `screen_in_use`. The app got nothing, and the service does not try again |
+| Anything else went wrong before the claim: the upload broke, the service crashed, the owner was away | `queued`. The file goes again from step 2, after the wait of the service's other retries |
 | The owner refused the share because of its file or the link (`unknown_file`, `incomplete`, `lost`, `not_connected`), or the phone shared nothing for a reason that can pass: `locked`, `asleep` or `lost` | `queued` with the reason. The file goes again from step 2 |
 | The phone shared nothing for another reason, such as `no_handler` or `unknown_shortcut` | `failed` with the reason |
 | The app read the file to its end, and a node of the host shows it | `executed`. The app may still upload it, or fail to |
@@ -768,6 +784,31 @@ A share that Android runs after a crash finds no file, because the phone deletes
 file with the connection that put it. A chat that is denied during the upload gets
 nothing: the item fails as `chat_not_allowed`, and the claim does not take it.
 
+#### A file that finds the screen in use
+
+An agent may keep the screen for minutes, and a person who sends a file wants to know at
+once that it did not go and why. So the lease of a file asks the owner to
+[refuse it](screen.md#a-lease-that-does-not-wait) while an agent, another adapter or the
+CLI uses the screen. The reason comes from the owner alone. The service never infers it
+from a time that ran out or from a text, so an item with `screen_in_use` says two things
+for certain: another party used the screen, and the app got nothing of the file.
+
+The item ends like any other. The client learns it from the stream, the texts behind the
+file go, and the same `client_key` returns the failed item. A file still waits for a
+reconcile run, for the return to `idleScreen` after another file, and for whatever else
+[is no use of the screen](screen.md#a-lease-that-does-not-wait).
+
+- **To send the file again takes a new `client_key`.** The item of the old one stays
+  `failed`.
+- **A large file learns it late.** The upload to the phone comes before the lease, and
+  the service checks once, at the lease.
+- **A crash between the refusal and its record** leaves the item `queued`. Nobody was
+  told an outcome, so the file is tried again.
+- **An agent that never rests** keeps files out for as long as it works, because a file
+  does not wait for the end of a hold.
+- **A person who touches the phone by hand** is not seen. A file without this reason
+  says nothing about them.
+
 Two models cover the outbox with files. TLC went through every state of each setting,
 and the numbers are the distinct states.
 
@@ -776,11 +817,15 @@ and the numbers are the distinct states.
   sends it, asks a person first, who may answer at any time, or never reads it, and an
   older file matches the host's nodes. The model checks that no item
   goes twice, that each state is true, that a chat keeps its order, and that a file that
-  waits has its body. It has two items in one chat (530,346) and in two chats (411,368).
+  waits has its body. The owner may refuse the lease of any try. An item that ended as
+  `screen_in_use` never leaves again, and the app never gets a file whose client was
+  told that. It has two items in one chat (769,458) and in two chats (586,744).
   With nodes that match no older file, the app may also read a file and send nothing
-  (640,106). With one item (1,592), each item ends and its body goes.
+  (900,594). With one item (1,910), each item ends and its body goes.
   `spec/outbox_file_test.qnt` shows which state is false when one of the two facts is
-  enough, and when an app keeps a file beside an older one that matches.
+  enough, and when an app keeps a file beside an older one that matches. It also shows
+  how the reason becomes false: the service takes silence after the share for a screen
+  in use, or tells the client before it stored the outcome.
 - [`spec/outbox_lanes.qnt`](../../spec/outbox_lanes.qnt) has the two senders and the
   limit of sends that they share, without bodies and crashes. The link to the owner can
   be lost in a try and between tries. It has at most two files and two texts at once, and

@@ -7,12 +7,14 @@ import re
 import signal
 import unittest
 from pathlib import Path
+from unittest import mock
 from urllib.parse import urlencode
 
 from invented import APP, SHOWN, posted
 from test_live import TOKEN, WAIT, LiveCase
 
 from puppetroid.adapter.chat.cli import main
+from puppetroid.adapter.request import RequestError
 from puppetroid.adapter.testing import SILENT, Screen, View
 
 MODEL = Path(__file__).resolve().parents[3] / "spec/outbox_file_test.qnt"
@@ -21,6 +23,7 @@ SHARED = ("share.send", PACKAGE)
 DATA = b"invented" * 50_000
 EXECUTED = ("executed", None)
 UNKNOWN = ("unknown", None)
+IN_USE = ("failed", "screen_in_use")
 
 
 class Designed(LiveCase):
@@ -78,6 +81,10 @@ class Designed(LiveCase):
             while (found := await self.state_of(queued))[0] in ("queued", "sending"):
                 await asyncio.sleep(0.01)
         self.assertEqual(found, state)
+
+    async def in_use_until(self, ended):
+        async with self.owner.using():
+            await ended.wait()
 
     def bodies(self):
         directory = self.state / "outgoing"
@@ -228,6 +235,65 @@ class Designed(LiveCase):
         self.assertEqual(await self.state_of(file), EXECUTED)
         self.assertEqual(len(self.owner.replies), 1)
         self.assert_shared(1)
+
+    async def test_file_that_finds_the_screen_in_use_ends_and_is_never_shared(self):
+        async with self.owner.using():
+            queued = await self.file()
+            await self.ends(queued, IN_USE)
+            await self.nothing_stays_behind()
+        self.assertEqual((await self.file())["id"], queued["id"])
+        await self.nothing_stays_behind()
+        await asyncio.sleep(0.2)
+        self.assertEqual(await self.state_of(queued), IN_USE)
+        self.assertEqual(self.owner.shares, [])
+
+    async def test_crash_before_the_refusal_is_stored_sends_it_again(self):
+        async def refuse(peer, args):
+            self.adapter.send_signal(signal.SIGKILL)
+            raise RequestError("invented", "screen_in_use")
+
+        with mock.patch.object(self.owner, "_open", refuse):
+            queued = await self.file()
+            await self.adapter.wait()
+        await self.start()
+        await self.ends(queued, EXECUTED)
+        self.assert_shared(1)
+
+    async def test_text_goes_after_a_file_that_found_the_screen_in_use(self):
+        ended = asyncio.Event()
+        async with self.owner._turn:
+            uses = asyncio.create_task(self.in_use_until(ended))
+            await asyncio.sleep(0)
+            file = await self.file()
+            text = await self.answer("invented", "key-2")
+            await self.uploaded()
+        await self.ends(file, IN_USE)
+        await self.ends(text, EXECUTED)
+        ended.set()
+        await uses
+        self.assertEqual(len(self.owner.replies), 1)
+        self.assertEqual(self.owner.shares, [])
+
+    async def test_file_that_went_nowhere_once_may_find_the_screen_in_use(self):
+        self.owner.share_answers = [{"outcome": "failed", "reason": "locked"}]
+        queued = await self.file()
+        await self.eventually(lambda: self.owner.shares)
+        async with self.owner.using():
+            await self.ends(queued, IN_USE)
+        self.assert_shared(1)
+        self.assertNotIn(SHARED, self.owner.done)
+
+    async def test_chat_denied_beside_the_refusal_keeps_its_reason(self):
+        def deny(data, last):
+            main(APP, ["--state-dir", str(self.state), "chats", "deny", "2002"])
+
+        self.owner.on_put = deny
+        async with self.owner.using():
+            queued = await self.file()
+            await self.ends(queued, ("failed", "chat_not_allowed"))
+            await self.nothing_stays_behind()
+        self.assertEqual(await self.state_of(queued), ("failed", "chat_not_allowed"))
+        self.assertEqual(self.owner.shares, [])
 
 
 class Paired(unittest.TestCase):

@@ -7,13 +7,16 @@ from dataclasses import dataclass, field
 
 from puppetroid.adapter import Refused
 from puppetroid.adapter.chat.channel import (
+    Ends,
     Executed,
     Failed,
     FileChannel,
     Retry,
     SendResult,
     Sends,
+    Unclaimed,
     Unknown,
+    Waits,
 )
 from puppetroid.adapter.chat.files import Files
 from puppetroid.adapter.chat.model import (
@@ -386,7 +389,9 @@ class FileSender:
             self._store.db, "file", now_ms, self._sends_per_minute, self._turn.file
         ).fetchone()
 
-    async def _carry(self, row: sqlite3.Row, claim: _FileClaim) -> SendResult | None:
+    async def _carry(
+        self, row: sqlite3.Row, claim: _FileClaim
+    ) -> SendResult | Unclaimed | None:
         with self._bodies.open(row["file_body"]) as body:
             return await self._channel.send_file(
                 self._store,
@@ -397,13 +402,17 @@ class FileSender:
                 claim,
             )
 
-    def _end(self, item_id: int, claim: _FileClaim, result: SendResult | None) -> None:
+    def _end(
+        self, item_id: int, claim: _FileClaim, result: SendResult | Unclaimed | None
+    ) -> None:
         with self._store.transaction() as db:
             if claim.made:
-                _settle(db, item_id, Unknown() if result is None else result)
+                _settle(db, item_id, _claimed(result))
                 fail_unserved(db)
-            elif isinstance(result, Retry | Failed):
+            elif isinstance(result, Waits):
                 _put_off(db, item_id, result.reason)
+            elif isinstance(result, Ends) and _is_queued(db, item_id):
+                _move(db, item_id, State.QUEUED, State.FAILED, reason=result.reason)
         self._changed(self._found(item_id, claim.clock()))
 
     def _found(self, item_id: int, now_ms: int) -> Item:
@@ -413,15 +422,22 @@ class FileSender:
 
 
 def _outcome(
-    carrying: asyncio.Task[SendResult | None], claimed: bool
-) -> SendResult | None:
+    carrying: asyncio.Task[SendResult | Unclaimed | None], claimed: bool
+) -> SendResult | Unclaimed | None:
     error = carrying.exception()
     if error is None:
         return carrying.result()
     if not isinstance(error, Exception) or isinstance(error, sqlite3.Error):
         raise error
     log.warning("a file did not reach its chat: %s", type(error).__name__)
-    return Unknown() if claimed else Retry(_why(error))
+    return Unknown() if claimed else Waits(_why(error))
+
+
+def _claimed(result: SendResult | Unclaimed | None) -> SendResult:
+    match result:
+        case None | Waits() | Ends():
+            return Unknown()
+    return result
 
 
 def _why(error: Exception) -> str:
@@ -476,7 +492,12 @@ def _settle(db: sqlite3.Connection, item_id: int, result: SendResult) -> State:
     return state
 
 
-def _put_off(db: sqlite3.Connection, item_id: int, reason: str | None) -> None:
+def _is_queued(db: sqlite3.Connection, item_id: int) -> bool:
+    row = db.execute("SELECT state FROM outbox WHERE id = ?", (item_id,)).fetchone()
+    return row["state"] == State.QUEUED.value
+
+
+def _put_off(db: sqlite3.Connection, item_id: int, reason: str) -> None:
     db.execute(
         "UPDATE outbox SET reason = ?, seq = ?"
         " WHERE id = ? AND state = ? AND reason IS NOT ?",
