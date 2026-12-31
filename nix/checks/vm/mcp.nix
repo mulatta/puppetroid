@@ -351,7 +351,7 @@ let
         before = len(calls("adapter:agent"))
         _, _, opened, left, turned, right, back, moved, read = agent(
             ["nodes", {}],
-            ["app_start", {"package_name": "${testPackage}", "url": "puppetroid-side://cards"}],
+            ["app_start", {"package_name": "${testPackage}", "url": "puppetroid-side://pages"}],
             ["swipe", {**pager, "direction": "left"}],
             ["nodes", {}],
             ["swipe", {**pager, "direction": "right"}],
