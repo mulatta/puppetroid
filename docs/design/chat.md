@@ -686,8 +686,8 @@ expire at the same moment, the last items of a backlog that is larger than
 the limit lets through fail as `expired`.
 A file that did not reach its chat waits before its next try, and files of other
 chats go meanwhile. The file that could go for the longest time goes first: a new one
-since it came, and one that failed since the end of its wait. A new link to the owner
-does not change that.
+since the sender of files first saw that it can go, and one that failed since the end of
+its wait. A new link to the owner does not change that.
 With a limit of sends, a file counts toward it only at its claim, which comes after
 the upload. So a text with a higher ID than the file whose turn it is leaves one
 send of the limit to it, also while the limit is used up, as long as that file is
@@ -790,8 +790,10 @@ and the numbers are the distinct states.
   leave gets its claim, also when a file fails each time. So does a file whose tries
   reach the claim at last, also when texts and files keep coming and another file breaks
   its try or its link each time. This assumes that each try ends, that again and again a
-  link lasts until each sender has looked for its next item, and that a text which goes
-  again and again has an outcome at last.
+  link lasts until the sender of files has looked for its next item, and that a text
+  which goes again and again has an outcome at last. It also assumes that again and
+  again the sender of texts looks before a file has the turn. A link that lasts is not
+  enough for that.
 
 `spec/outbox_lanes_test.qnt` shows how the simpler designs fail: texts take each send, a
 file that ended keeps its send, the times of the files are lost at a full limit or with
