@@ -37,6 +37,8 @@ INSTRUCTIONS = (
     " brackets on a screen you read, or by a selector. The host may let you use"
     " some apps only. While another app is in front, an answer names a screen"
     " and shows nothing of the app: press home or start an app that you may use."
+    " Between two of your calls the screen is kept for you for a while, and other"
+    " programs wait for it. Call done when your task on the phone ends."
 )
 NO_SCREEN = (
     "Nothing was done: the argument screen is missing, mistyped or too old. It"
@@ -66,6 +68,7 @@ HIDDEN = (
     " from this screen with press and home, or with app_start and an app that you"
     " may use."
 )
+FREE = "Others may use the phone now."
 HIDDEN_AFTER = "Screen {} after {}: {}"
 SHOWN = "Screen {} after {}, {}:"
 SAME = "Screen {} after {}, {}, shows the same lines as screen {}."
@@ -623,6 +626,11 @@ def app_start(call: Call, arguments: Message) -> str:
     return f"done. {after(started)}"
 
 
+def done(call: Call, arguments: Message) -> str:
+    call("screen.done")
+    return FREE
+
+
 SELECTOR: Message = {
     "text": {"type": "string", "description": "the node's text"},
     "description": {"type": "string", "description": "the node's content description"},
@@ -831,6 +839,21 @@ TOOLS = {
             (),
             app_start,
             writes=True,
+        ),
+        Tool(
+            "done",
+            "Say that you are done with the phone, so that others can use its"
+            " screen. Call it after the last step of your task, and before you ask a"
+            " person or work for a while without the phone. Between two of your"
+            " calls the screen is kept for you: other programs wait, and a file"
+            " that one of them wants to send to a chat fails. That ends by"
+            " itself some time after your last call. It also ends after some"
+            " minutes of work in a row, so that others get their turn. You may"
+            " go on after done: read the screen with nodes first. Calling it"
+            " twice does no harm.",
+            {},
+            (),
+            done,
         ),
     )
 }

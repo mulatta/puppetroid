@@ -13,7 +13,7 @@ This page is generated from [`contract/public/mcp.json`](../../contract/public/m
 
 `server/discover` and `initialize` both carry this text for the agent:
 
-> Drive one Android phone. Read the screen with nodes first. An answer that shows a screen names it with five letters after the word Screen. Each write has the argument screen: give it the name of the newest screen you got. The write runs only when no other write ran on the phone after that screen. Its answer shows the screen after it comes to rest under a new name, for your next write: only the lines that changed since the screen you named when they are few, or the whole screen. When the answer to a write never came, repeat it with the same screen: two writes never run on one screen. Name the node of a write by its ref, the number in brackets on a screen you read, or by a selector. The host may let you use some apps only. While another app is in front, an answer names a screen and shows nothing of the app: press home or start an app that you may use.
+> Drive one Android phone. Read the screen with nodes first. An answer that shows a screen names it with five letters after the word Screen. Each write has the argument screen: give it the name of the newest screen you got. The write runs only when no other write ran on the phone after that screen. Its answer shows the screen after it comes to rest under a new name, for your next write: only the lines that changed since the screen you named when they are few, or the whole screen. When the answer to a write never came, repeat it with the same screen: two writes never run on one screen. Name the node of a write by its ref, the number in brackets on a screen you read, or by a selector. The host may let you use some apps only. While another app is in front, an answer names a screen and shows nothing of the app: press home or start an app that you may use. Between two of your calls the screen is kept for you for a while, and other programs wait for it. Call done when your task on the phone ends.
 
 ## Tools
 
@@ -230,6 +230,18 @@ A call that worked answers this text, with the [parts](#answers) in braces:
 
 ```text
 done. {after}
+```
+
+### `done`
+
+Say that you are done with the phone, so that others can use its screen. Call it after the last step of your task, and before you ask a person or work for a while without the phone. Between two of your calls the screen is kept for you: other programs wait, and a file that one of them wants to send to a chat fails. That ends by itself some time after your last call. It also ends after some minutes of work in a row, so that others get their turn. You may go on after done: read the screen with nodes first. Calling it twice does no harm.
+
+It takes no arguments.
+
+A call that worked answers this text, with the [parts](#answers) in braces:
+
+```text
+Others may use the phone now.
 ```
 
 ## Answers

@@ -23,7 +23,8 @@ in
               `puppetroid adapter-mcp ${name}` from the puppetroid package as
               the service `puppetroid-${name}`, and makes its user. An agent
               reads and drives the {option}`screenMcp.apps` through its tools
-              without a lease. It and
+              without a lease, and keeps the screen between two calls, see
+              {option}`puppetroid.devices.<name>.holdIdle`. It and
               {option}`chat.enable` both name that service, so one adapter
               that sets both fails evaluation
             '';

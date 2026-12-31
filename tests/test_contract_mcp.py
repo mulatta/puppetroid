@@ -136,6 +136,7 @@ class Answers(Served):
         await self.answer("wait", text="없는 줄", timeout=0)
         await self.answer("wait_idle", timeout=1)
         await self.answer("info")
+        await self.answer("done")
 
         self.phone.answers[DUMP] = SHOP
         await self.answer("nodes")

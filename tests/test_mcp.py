@@ -77,6 +77,7 @@ TOOLS = {
     "scroll",
     "swipe",
     "info",
+    "done",
 }
 WRITES = {
     "click",
@@ -1269,6 +1270,24 @@ class Tools(Served):
         self.assertEqual(self.clicks(), [])
         await self.tool("nodes")
         self.assertEqual(await self.tool("click", **ROW), (False, f"done. {SAME}"))
+
+    async def test_nobody_comes_between_two_calls_until_the_agent_is_done(self):
+        held = {"devices": {"phone": {"holdIdle": 30}}}
+        self.config.write_text(json.dumps(DECLARED | held))
+        self.assertTrue(self.owner.load(), self.owner.config_error)
+        await self.tool("nodes")
+        other = await self.adapter()
+        opens = self.start(other, "lease.open")
+        self.assertEqual(await self.tool("click", **ROW), (False, f"done. {SAME}"))
+        self.assertFalse(opens.done())
+        for _ in range(2):
+            self.assertEqual(
+                await self.tool("done"), (False, "Others may use the phone now.")
+            )
+        self.assertTrue((await opens)["ok"])
+        ops = [r for r in self.recorded.records() if r.get("op") == "screen.done"]
+        self.assertEqual([r["result"] for r in ops], ["ok", "ok"])
+        self.assertTrue(all(r["ref"].startswith("alice:") for r in ops))
 
     async def test_a_write_behind_a_known_popup_names_it_and_shows_the_screen(self):
         cover(self)

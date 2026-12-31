@@ -1703,7 +1703,8 @@ Whether to enable the adapter as an MCP server: the module runs
 ` puppetroid adapter-mcp ‹name› ` from the puppetroid package as
 the service ` puppetroid-‹name› `, and makes its user\. An agent
 reads and drives the ` screenMcp.apps ` through its tools
-without a lease\. It and
+without a lease, and keeps the screen between two calls, see
+` puppetroid.devices.<name>.holdIdle `\. It and
 ` chat.enable ` both name that service, so one adapter
 that sets both fails evaluation
 \.

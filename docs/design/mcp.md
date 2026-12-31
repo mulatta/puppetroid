@@ -1,12 +1,12 @@
 # The MCP adapter
 
-`puppetroid adapter-mcp` lets an agent read and drive the screen of one
-device over MCP. It is an adapter like any other: it runs as its own user,
-says `hello` with its name, and its host says in `screenMcp.apps` which apps it
-may use, or `"all"`, see [The apps of an agent](#the-apps-of-an-agent). It holds no
-lease. Each tool call is one op, run [outside a lease](screen.md#a-phone-op-outside-a-lease),
-and one audit record of `adapter:<name>` whose `ref` is
-`<client>:<JSON-RPC id>`.
+`puppetroid adapter-mcp` lets an agent read and drive the screen of one device over MCP.
+It is an adapter like any other: it runs as its own user, says `hello` with its name,
+and its host says in `screenMcp.apps` which apps it may use, or `"all"`, see [The apps
+of an agent](#the-apps-of-an-agent). It opens no lease. Each tool call is one op, run
+[outside a lease](screen.md#a-phone-op-outside-a-lease), and one audit record of
+`adapter:<name>` whose `ref` is `<client>:<JSON-RPC id>`. Between two calls the owner
+[keeps the screen for the adapter](#the-screen-between-two-calls).
 
 The tools carry the names of the functions of [`puppetroid run`](cli.md#run), and
 the selectors their keys: `text`, `description`, `resourceId`,
@@ -25,6 +25,7 @@ node around it.
 | `press` | `input.key` |
 | `info` | `screen.info`, shown as `<width>x<height>, rotation <n>, <package> in front`. It shows no screen |
 | `app_start` | `app.start`, with `package_name` as `package` and `url` |
+| `done` | `screen.done`, without arguments. The answer is `Others may use the phone now.` |
 
 [The reference of the screen tools](../reference/mcp.md) lists each tool with its
 input schema and the text that a call that worked answers. It does not list
@@ -329,6 +330,26 @@ These were not chosen:
 - stdio over SSH, a process per session that the agent's host starts. It
   needs an SSH login for each agent, starts an owner connection per session,
   and has no service that the module declares, unlike the chat adapters.
+
+## The screen between two calls
+
+The first tool call of an agent begins [a hold](screen.md#the-hold-of-an-agent) of the
+screen, a read too. Reconcile and other adapters then wait between two calls, so that a
+write does not find another screen than the agent read. The owner keeps the hold, and
+the adapter only passes `done` on.
+
+The instructions ask the agent to call `done` when its task ends, and the tool's
+description also names the pause for a person's answer. An agent that forgets it blocks
+others for `holdIdle` seconds after its last call. The texts name no number, because the
+host sets the times and the adapter does not read the host's config. They say that a
+file for a chat fails meanwhile, since that is what the agent's delay costs a person.
+
+A hold belongs to the adapter and not to a client or a conversation, because the owner
+[knows neither](screen.md#decisions). Two clients of one adapter do not wait for each
+other, and `done` of one ends the hold for both. The next call of the other begins a new
+one. Each write still names the screen that it acts on, so none runs on a screen that a
+conversation has not seen. Clients that have to wait for each other need an adapter
+each.
 
 ## The apps of an agent
 
