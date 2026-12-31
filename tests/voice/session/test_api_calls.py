@@ -124,6 +124,50 @@ class Talks(VoiceScene):
         self.assertEqual(len(set(ids)), 2)
 
 
+class Opens(VoiceScene):
+    waits = GREETS | {"patience": {"first_ms": 1500}}
+
+    async def test_a_greeting_is_answered_with_the_first_sentence(self):
+        await self.takes_a_call(self.waits)
+        begun = self.now()
+        await self.stt.hears("Yes?")
+        await self.until(lambda: self.tts.read == ["Good evening."])
+        self.assertLess(self.now() - begun, 0.5)
+        self.assertEqual(await self.small.heard(0), ("Good evening.", True))
+        await self.stt.hears("Who is this?")
+        self.assertEqual((await self.small.turn(1))["text"], "Who is this?")
+        self.assertEqual(
+            [name for name, _ in self.small.events],
+            ["call", "call", "guess", "call", "heard", "guess", "turn"],
+        )
+        greeting = {"who": "person", "text": "Yes?"}
+        self.assertEqual(self.small.told("call")[-1]["record"], [greeting])
+
+    async def test_a_person_who_is_silent_hears_the_first_sentence_after_the_wait(self):
+        await self.takes_a_call(self.waits)
+        await asyncio.sleep(0.5)
+        self.assertEqual(self.tts.read, [])
+        await self.until(lambda: self.tts.read == ["Good evening."], 2)
+        self.assertEqual(await self.small.heard(0), ("Good evening.", True))
+
+    async def test_a_person_who_talks_past_the_wait_is_not_talked_over(self):
+        await self.takes_a_call(self.waits)
+        await self.stt.begins()
+        await self.stt.guesses("Yes, this is")
+        await asyncio.sleep(4)
+        self.assertEqual(self.tts.read, [])
+        await self.stt.writes("Yes, this is the bakery.")
+        await self.stt.stops()
+        self.assertEqual(await self.small.heard(0), ("Good evening.", True))
+        self.assertEqual(self.small.told("turn"), [])
+
+    async def test_a_noise_before_the_first_sentence_asks_the_agent_nothing(self):
+        await self.takes_a_call(self.waits)
+        await self.stt.hears("")
+        self.assertEqual(await self.small.heard(0), ("Good evening.", True))
+        self.assertEqual(self.small.told("turn"), [])
+
+
 class Answers(VoiceScene):
     async def is_asked(self) -> str:
         call = await self.takes_a_call()

@@ -48,7 +48,7 @@ REALTIME: dict[str, Any] = {
     "first": "Good evening.",
     "goodbye": "Good night.",
     "end": {"seconds": 300, "notice_s": 20},
-    "patience": {"answer_s": 9, "quiet_s": 60, "gone_s": 2},
+    "patience": {"answer_s": 9, "quiet_s": 60, "gone_s": 2, "first_ms": 1200},
 }
 CASCADE: dict[str, Any] = REALTIME | {
     "model": {
@@ -88,6 +88,7 @@ FIELDS = {
     "patience.answer_s",
     "patience.quiet_s",
     "patience.gone_s",
+    "patience.first_ms",
 }
 SILENT = {"announcement", "first", "goodbye", "model.language"}
 
@@ -128,7 +129,8 @@ def fits(whole: dict[str, Any], path: Path, wrong: Any) -> bool:
                 return True
             return wrong == "text" and path[-1] not in ("kind", "vendor")
         case int():
-            return type(wrong) is int and wrong > 0
+            least = 0 if path[-1] == "first_ms" else 1
+            return type(wrong) is int and wrong >= least
         case list():
             return wrong == []
         case _:
@@ -154,7 +156,7 @@ class Parsed(unittest.TestCase):
             model.tools, (Tool("ask", "Asks the agent.", {"type": "object"}),)
         )
         self.assertEqual(brief.end, End(300, 20))
-        self.assertEqual(brief.patience, Waits(9, 60, 2))
+        self.assertEqual(brief.patience, Waits(9, 60, 2, 1200))
 
     def test_a_brief_names_a_cascade_around_the_agent(self):
         model = parse(CASCADE, KEYS).model

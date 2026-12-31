@@ -19,6 +19,8 @@ from pipecat.frames.frames import (
     TranscriptionFrame,
     TTSSpeakFrame,
     TTSTextFrame,
+    UserStartedSpeakingFrame,
+    UserStoppedSpeakingFrame,
 )
 from pipecat.processors.aggregators.llm_context import LLMContext
 from pipecat.processors.aggregators.llm_response_universal import (
@@ -107,6 +109,10 @@ class Brain(FrameProcessor):
                 return
             case TroubleFrame():
                 self._fails(frame.trouble)
+            case UserStartedSpeakingFrame():
+                self._call.speaks(True)
+            case UserStoppedSpeakingFrame():
+                self._call.speaks(False)
             case HeardFrame():
                 self._call.was_cut()
             case BotStoppedSpeakingFrame():

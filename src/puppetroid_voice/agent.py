@@ -11,7 +11,7 @@ from aiohttp import web
 
 from puppetroid_voice.answer import OutOfPlace
 from puppetroid_voice.aside import aside
-from puppetroid_voice.brief import Credential, Found, Refused, an_object, text
+from puppetroid_voice.brief import Credential, Found, Refused, an_object, count, text
 from puppetroid_voice.conversation import NoTurn, Then
 from puppetroid_voice.desk import Declined, Desk, Error
 from puppetroid_voice.phone import place
@@ -70,13 +70,6 @@ async def _body(request: web.Request) -> Found:
     return an_object(given, "body")
 
 
-def _count(given: Found, name: str) -> int:
-    found = given.get(name)
-    if type(found) is not int or found < 0:
-        raise Refused(name, "a whole number, 0 or more")
-    return found
-
-
 def _short(given: Found, name: str, most: int) -> str:
     found = text(given, "", name)
     if len(found) > most:
@@ -116,7 +109,7 @@ class Api:
 
     async def welcome(self, request: web.Request) -> web.Response:
         given = await _body(request)
-        if _count(given, "version") != VERSION:
+        if count(given, "", "version") != VERSION:
             raise Declined(
                 "wrong_version",
                 f"the voice program speaks version {VERSION} of its API and the agent"
@@ -162,7 +155,7 @@ class Api:
     async def say(self, request: web.Request) -> web.Response:
         call = self.desk.call(request.match_info["id"])
         given = await _body(request)
-        turn, at = _count(given, "turn"), _count(given, "at")
+        turn, at = count(given, "", "turn"), count(given, "", "at")
         words = given.get("text")
         if not isinstance(words, str):
             raise Refused("text", "text, which may be empty")

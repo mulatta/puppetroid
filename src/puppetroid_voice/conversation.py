@@ -123,6 +123,8 @@ class Conversation:
         self._finals: list[str] = []
         self._guess = ""
         self._timers: list[asyncio.TimerHandle] = []
+        self._first = brief.first
+        self._silence: asyncio.TimerHandle | None = None
         if direction == "outgoing":
             self._tells_state()
 
@@ -162,15 +164,19 @@ class Conversation:
         self._settles_all()
         self._talk = state.audio
         if self.state == "on":
+            self._waits()
             return
         self.state = "on"
         self._tells_state()
         self._recites(self.brief.announcement)
-        if self.brief.first is not None:
-            self._answers[0] = first = self._script.begins(0)
-            self.say(0, 0, self.brief.first, "end")
-            assert not first.open
+        self._waits()
         self._times(self._talk.seconds_left)
+
+    def speaks(self, speaking: bool) -> None:
+        if self._silence is not None:
+            self._silence.cancel()
+        if not speaking and not any(self._finals):
+            self._waits()
 
     def guesses(self, text: str, final: bool) -> None:
         guess = " ".join([*self._finals, text.strip()]).strip()
@@ -186,6 +192,12 @@ class Conversation:
         self._guess = ""
         if self.leaving:
             self._records("person", text)
+            return
+        if self._first is not None:
+            if text.strip():
+                self._records("person", text)
+                self._tells_state()
+            self._opens()
             return
         self._settles_all(but_kept=True)
         turn = max(self._answers, default=0) + 1
@@ -252,6 +264,22 @@ class Conversation:
         self.state = "ended"
         if self.seq:
             self._tells_state()
+
+    def _waits(self) -> None:
+        if self._silence is not None:
+            self._silence.cancel()
+        if first_ms := self.brief.patience.first_ms:
+            loop = asyncio.get_running_loop()
+            self._silence = loop.call_later(first_ms / 1000, self._opens)
+        else:
+            self._opens()
+
+    def _opens(self) -> None:
+        if self._first is None or self.leaving:
+            return
+        first, self._first = self._first, None
+        self._answers[0] = self._script.begins(0)
+        self.say(0, 0, first, "end")
 
     def _times(self, left: int) -> None:
         end, loop = self.brief.end, asyncio.get_running_loop()

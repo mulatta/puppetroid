@@ -1,11 +1,13 @@
 import asyncio
 import unittest
+from dataclasses import replace
 from typing import Any, cast
 
 from audio_helper.clock import Clock
 from fakewire import BRIEF
 
 from puppetroid.call_client.line import Ended, Lost, NotPlaced, Refused, Unsure
+from puppetroid_voice.brief import Waits
 from puppetroid_voice.conversation import Conversation, Leave, NoTurn, Say, cause
 from puppetroid_voice.phone import Talk
 from puppetroid_voice.session import CallId, HoldValue, Running
@@ -58,16 +60,15 @@ class Causes(unittest.TestCase):
                 self.assertEqual(told, (why, detail))
 
 
-class Turns(unittest.IsolatedAsyncioTestCase):
+class Scene(unittest.IsolatedAsyncioTestCase):
     loop_factory = Clock
+    brief = BRIEF
 
     async def asyncSetUp(self) -> None:
         self.events: list[tuple[str, dict[str, Any]]] = []
-        self.call = Conversation(BRIEF, self._tell, "incoming")
+        self.call = Conversation(self.brief, self._tell, "incoming")
         self.talk = FakeTalk()
         self.runs(self.talk)
-        self.first = self.call.orders.get_nowait()
-        self.events.clear()
 
     def _tell(self, name: str, data: dict[str, Any]) -> int:
         self.events.append((name, data))
@@ -75,6 +76,84 @@ class Turns(unittest.IsolatedAsyncioTestCase):
 
     def runs(self, talk: FakeTalk) -> None:
         self.call.takes(Running(CallId("c7"), HOLD, cast(Talk, talk)))
+
+
+class Opens(Scene):
+    brief = replace(BRIEF, patience=Waits(first_ms=1000))
+
+    def said(self) -> list[str]:
+        orders = [
+            self.call.orders.get_nowait() for _ in range(self.call.orders.qsize())
+        ]
+        return [order.text for order in orders if isinstance(order, Say)]
+
+    async def test_the_first_sentence_waits_for_a_silence(self):
+        await asyncio.sleep(0.9)
+        self.assertEqual(self.said(), [])
+        await asyncio.sleep(0.2)
+        self.assertEqual(self.said(), ["Hello."])
+
+    async def test_a_greeting_is_answered_with_the_first_sentence_at_once(self):
+        self.call.speaks(True)
+        self.call.guesses("Yes?", final=True)
+        self.call.speaks(False)
+        self.assertEqual(self.said(), [])
+        self.call.asks("Yes?")
+        self.assertEqual(self.said(), ["Hello."])
+        name, told = self.events[-1]
+        self.assertEqual((name, told["state"]), ("call", "on"))
+        self.assertEqual(told["record"], [{"who": "person", "text": "Yes?"}])
+        await asyncio.sleep(5)
+        self.assertEqual(self.said(), [])
+        self.call.asks("Who is this?")
+        name, told = self.events[-1]
+        self.assertEqual((name, told["turn"]), ("turn", 1))
+
+    async def test_a_greeting_holds_the_first_sentence_back_until_it_ends(self):
+        await asyncio.sleep(0.9)
+        self.call.speaks(True)
+        await asyncio.sleep(3)
+        self.assertEqual(self.said(), [])
+        self.call.asks("Yes, this is the bakery.")
+        self.assertEqual(self.said(), ["Hello."])
+
+    async def test_a_noise_is_no_greeting(self):
+        self.call.speaks(True)
+        self.call.speaks(False)
+        await asyncio.sleep(0.9)
+        self.assertEqual(self.said(), [])
+        self.call.asks("")
+        self.assertEqual(self.said(), ["Hello."])
+        self.assertEqual([told["record"] for name, told in self.events], [[]])
+
+    async def test_a_noise_that_nothing_follows_begins_the_silence_again(self):
+        await asyncio.sleep(0.5)
+        self.call.speaks(True)
+        await asyncio.sleep(2)
+        self.call.speaks(False)
+        await asyncio.sleep(0.9)
+        self.assertEqual(self.said(), [])
+        await asyncio.sleep(0.2)
+        self.assertEqual(self.said(), ["Hello."])
+
+    async def test_another_rate_of_the_call_begins_the_silence_again(self):
+        self.call.speaks(True)
+        self.runs(FakeTalk())
+        await asyncio.sleep(1.1)
+        self.assertEqual(self.said(), ["Hello."])
+
+    async def test_a_call_that_ends_during_the_wait_says_no_first_sentence(self):
+        self.call.finish("agent")
+        await asyncio.sleep(2)
+        self.call.asks("Yes?")
+        self.assertEqual(self.said(), [])
+
+
+class Turns(Scene):
+    async def asyncSetUp(self) -> None:
+        await super().asyncSetUp()
+        self.first = self.call.orders.get_nowait()
+        self.events.clear()
 
     def answers(self, turn: int = 1, context: str = "a") -> None:
         self.call.asks("A table.")

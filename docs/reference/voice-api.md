@@ -38,6 +38,7 @@ This page is version 1 of the API.
 - A piece past the end, and a piece that puts another text in the place of the first, are refused with `out_of_place`. `at` of the error is the number of characters that the program has. Send the text from there on, or end the answer there with an empty `text`.
 - The person can speak before your answer is over. The program then stops its sound within a fraction of a second, drops the rest of the answer, and sends the event `heard`. Pieces that you had under way get `over`. That is no error, because the two cross each other.
 - Each `turn` gets one `heard`, and it comes before the next `turn`. The first sentence of the brief is the answer to turn 0, so it gets a `heard` without a `turn`.
+- With `first_ms` in the `patience` of the brief, the first sentence waits for the other person. When they greet first, it answers their greeting: an event `call` brings the greeting in its `record`, and no `turn` comes for it. When they are silent for `first_ms`, it is said then. When they still speak at that time, it waits until they are done. In each case a `heard` for turn 0 follows, and your first `turn` comes after the other person has spoken again.
 - `text` of `heard` is the start of your answer as you sent it. A sentence that was played to its end counts in full. A sentence that was cut counts by the share of its sound that was played, down to a whole word, so the end can be a word or two off.
 - A `turn` with an empty `text` says that a noise cut your answer and that nobody understood a word. Go on where the other person stopped hearing you.
 
@@ -274,7 +275,7 @@ A linked name is a [shape](#shapes) or a string with one of the listed values.
 | --- | --- | --- | --- | --- |
 | `model` | [`cascade`](#shape-cascade) | yes |  | Who hears and who speaks. |
 | `announcement` | `string` or `null` | yes |  | What the program says before anything else, or null for nothing. The other person cannot interrupt it. |
-| `first` | `string` or `null` | yes |  | The first sentence, or null when the other person speaks first. |
+| `first` | `string` or `null` | yes |  | The first sentence, or null when the other person speaks first. `first_ms` of `patience` says how long it waits for a greeting. |
 | `goodbye` | `string` or `null` | yes |  | What the program says before it hangs up, or null for nothing. The other person cannot interrupt it. |
 | `end` | [`end`](#shape-end) | no |  | When the call ends by itself. Left out, each number has its default. |
 | `patience` | [`patience`](#shape-patience) | no |  | How long the program waits for whom. Left out, each number has its default. |
@@ -331,6 +332,7 @@ A linked name is a [shape](#shapes) or a string with one of the listed values.
 | `answer_s` | `integer` | no | at least 1, 15 by default | The seconds in which something of an answer that is due must move: a piece of text from the agent, or a sound from the vendor. |
 | `quiet_s` | `integer` | no | at least 1, 120 by default | The seconds in which nobody is heard before the call ends. |
 | `gone_s` | `integer` | no | at least 1, 3 by default | The seconds for which a call goes on without the agent. |
+| `first_ms` | `integer` | no | at least 0, 0 by default | The milliseconds of silence, from when the call carries audio, after which the program says `first`. A greeting that ends sooner is answered with `first` at once. A sound in which no word is understood can hold it back for 5 seconds. With 0, `first` does not wait. See [Answers](#answers). |
 
 ### Shape `call`
 

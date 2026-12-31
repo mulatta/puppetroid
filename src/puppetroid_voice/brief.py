@@ -107,6 +107,7 @@ class Waits:
     answer_s: int = 15
     quiet_s: int = 120
     gone_s: int = 3
+    first_ms: int = 0
 
 
 @dataclass(frozen=True, slots=True)
@@ -158,6 +159,13 @@ def seconds(holder: Found, path: str, key: str) -> int:
     if type(found) is int and found > 0:
         return found
     raise Refused(below(path, key), "a whole number above zero")
+
+
+def count(holder: Found, path: str, key: str) -> int:
+    found = holder.get(key)
+    if type(found) is int and found >= 0:
+        return found
+    raise Refused(below(path, key), "a whole number, 0 or more")
 
 
 def a_voice(vendor: str, voice: Found, path: str) -> Voice:
@@ -224,7 +232,14 @@ def times[T: (End, Waits)](kind: type[T], brief: Found, path: str, key: str) -> 
         return kind()
     given, at = inner(brief, path, key)
     known = (each.name for each in fields(kind))
-    return kind(**{name: seconds(given, at, name) for name in known if name in given})
+    reads = {"first_ms": count}
+    return kind(
+        **{
+            name: reads.get(name, seconds)(given, at, name)
+            for name in known
+            if name in given
+        }
+    )
 
 
 def parse(data: object, keys: Keys, path: str = "") -> Brief:
