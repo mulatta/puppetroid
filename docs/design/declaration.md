@@ -35,7 +35,7 @@ The module writes the device and adapter options to
 shape that reconcile reads: `apps.<pkg>` holds `state` and `apk` alone, and
 each app's permissions, app ops, and notifications go to the device's
 `permissions.<pkg>`, `appops.<pkg>`, and `notifications` list. An app without
-a `state` is `{}` under `apps`. The check `module-eval` holds this lowering.
+a `state` is `{}` under `apps`. The check `z-module-eval` holds this lowering.
 An adapter with grants has `grants.<macro>`, with `app`, `tap` and `text` as
 the option names them, and an adapter without grants has no such key. The
 owner puts `<app>:id/` in front of each ID when it parses the config, and Nix

@@ -83,7 +83,8 @@ in
     inherit (lib) nixosSystem;
     module = nixosModules.default;
   };
-  module-eval = pkgs.callPackage ./module-eval.nix {
+  # nixbot evaluates the checks in the order of their names and stops handing them out while one takes gigabytes.
+  z-module-eval = pkgs.callPackage ./module-eval.nix {
     inherit (lib) nixosSystem;
     module = nixosModules.default;
     kakaotalkModule = nixosModules.kakaotalk;

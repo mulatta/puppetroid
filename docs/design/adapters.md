@@ -173,7 +173,7 @@ the smallest grant. A sudo rule would also
 work, but it hands the operator a command that runs as root, and a host
 without sudo would not have it.
 
-The check `chat` runs such an adapter in a VM, and `module-eval`
+The check `chat` runs such an adapter in a VM, and `z-module-eval`
 holds its unit and assertions.
 
 ### The adapter's file
