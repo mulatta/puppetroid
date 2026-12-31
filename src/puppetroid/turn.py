@@ -9,14 +9,16 @@ from enum import StrEnum
 from typing import Any, Literal
 
 from .adapter.access import Macro
-from .adapter.request import NO_LEASE, TIMED_OUT
+from .adapter.request import IN_USE, NO_LEASE, SCREEN_IN_USE, TIMED_OUT
 from .audit import HoldEnd
 from .peer import AdapterUser, Cli, Peer
 from .phone import Popup
 
 
 class LeaseError(Exception):
-    pass
+    def __init__(self, error: str, reason: str | None = None):
+        super().__init__(error)
+        self.reason = reason
 
 
 class State(StrEnum):
@@ -33,15 +35,25 @@ class Server(StrEnum):
     UNKNOWN = "unknown"
 
 
+@dataclass(frozen=True)
+class Ended:
+    why: str
+    reason: str | None = None
+
+
+REFUSED = Ended(IN_USE, SCREEN_IN_USE)
+
+
 @dataclass(eq=False)
 class Lease:
     device: str
     holder: Peer
     timeout: int
     macro: Macro | None = None
+    unless_in_use: bool = False
     settled: asyncio.Event = field(default_factory=asyncio.Event)
     ops: asyncio.Lock = field(default_factory=asyncio.Lock)
-    ended: str | None = None
+    ended: Ended | None = None
     used: bool = False
     expires: float = math.inf
     timer: asyncio.TimerHandle | None = None
@@ -101,6 +113,26 @@ class DeviceTurn:
     def ask(self, party: Party) -> None:
         if party not in self.waiting:
             self.waiting.append(party)
+            self._refuse_while_in_use()
+
+    def used_by_another(self, holder: Peer) -> bool:
+        if self.user is None or self.state is State.DRAINING:
+            return False
+        return self.user.holder != holder
+
+    def _refuse_while_in_use(self) -> None:
+        for lease in list(self.waiting):
+            if (
+                isinstance(lease, Lease)
+                and lease.unless_in_use
+                and self.used_by_another(lease.holder)
+            ):
+                self._drop(lease, REFUSED)
+
+    def _drop(self, lease: Lease, ended: Ended) -> None:
+        lease.ended = ended
+        self.waiting.remove(lease)
+        lease.settled.set()
 
     def _next(self) -> Party | None:
         hold = self.hold
@@ -138,6 +170,7 @@ class DeviceTurn:
                     self.hold.rested = None
         else:
             self.state = State.RECONCILING
+        self._refuse_while_in_use()
         return party
 
     def withdraw(self, party: Party) -> None:
@@ -146,21 +179,20 @@ class DeviceTurn:
 
     def require(self, lease: Lease) -> None:
         if self.state is not State.LEASED or self.user is not lease:
-            raise LeaseError(lease.ended or NO_LEASE)
+            raise LeaseError(NO_LEASE if lease.ended is None else lease.ended.why)
         if time.monotonic() >= lease.expires:
             raise LeaseError(TIMED_OUT)
 
     def end(self, lease: Lease, why: str) -> bool:
         if lease.ended:
             return False
-        lease.ended = why
         if lease.timer is not None:
             lease.timer.cancel()
             lease.timer = None
         if self.user is not lease:
-            self.waiting.remove(lease)
-            lease.settled.set()
+            self._drop(lease, Ended(why))
             return False
+        lease.ended = Ended(why)
         self.state = State.DRAINING
         return True
 

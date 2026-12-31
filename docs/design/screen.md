@@ -340,10 +340,38 @@ hold when it gets the turn.
 The hold saves the agent a second look and is no protection. `seen` still decides
 whether a write runs.
 
+### A lease that does not wait
+
+`lease.open` with `unless_in_use` is refused with the reason `screen_in_use` while
+another party uses the screen. The owner decides this in the step that would open the
+lease or put it in the queue. A lease that already waits is refused as soon as another
+party's hold begins or another party's lease opens. So the refusal says two things for
+certain: another party used the screen, and nothing was done under this lease. No other
+refusal has this reason.
+
+Another party uses the screen while one of these stands:
+
+- a hold of another adapter, also between two of its ops
+- an open lease of the CLI or of another adapter
+
+The lease waits for these, as one without the argument does:
+
+- a reconcile run
+- the end of a lease, which stops the server and returns to `idleScreen`
+- one `device.shell`, one `notifications.act`, or the stop of a warm server
+- an open lease of the same adapter
+
+Each of them ends soon and by itself. Were they a use too, an adapter that shares two
+files in a row would have the second one refused while the phone returns to `idleScreen`
+after the first.
+
 These limits remain:
 
-- **An agent that never rests.** Whoever waits goes first after `holdTimeout`. Then the
-  agent's next op begins the next hold.
+- **A person who touches the phone by hand.** The owner does not see it. The reason is
+  right when it comes, and a lease that opens does not say that nobody uses the phone.
+- **An agent that never rests.** After each `holdTimeout` whoever waits goes first, and
+  then the next hold begins. A lease with `unless_in_use` does not wait, so it is refused
+  for as long as the agent works.
 - **Several clients of one adapter.** They share its hold, and `screen.done` of one ends
   it for all of them.
 

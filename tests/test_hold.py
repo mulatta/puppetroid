@@ -6,8 +6,14 @@ import unittest
 from typing import Any
 
 from fakecompanion import Adapter
+from fakescreen import DUMP
 from test_seen import DECLARED, TAP, Seen
 
+IN_USE = {
+    "ok": False,
+    "error": "another party uses the screen",
+    "reason": "screen_in_use",
+}
 ADAPTERS: dict[str, Any] = json.loads(json.dumps(DECLARED["adapters"]))
 LISTED = {"device": "phone", "user": "agent", "apps": ["org.example.notes"]}
 
@@ -269,6 +275,156 @@ class Hold(Holding):
             [why for _, _, event, why in self.holds() if event == "ended"],
             ["timeout", "gone"],
         )
+
+
+class InUse(Holding):
+    async def asks(self, **args: Any) -> asyncio.Task[dict[str, Any]]:
+        self.asker = await self.adapter()
+        return self.start(self.asker, "lease.open", unless_in_use=True, **args)
+
+    async def refused(self) -> None:
+        self.assertEqual(await asyncio.wait_for(await self.asks(), 1), IN_USE)
+
+    async def test_a_hold_refuses_the_lease_at_once(self):
+        agent, seen = await self.reading()
+        await self.refused()
+        self.assertEqual(
+            await agent.call("input.tap", **TAP, seen=seen), {"outcome": "done"}
+        )
+        await agent.call("screen.done")
+        await self.asker.call("lease.open", unless_in_use=True)
+
+    async def test_an_op_of_an_agent_that_runs_refuses_it(self):
+        agent = await self.agent()
+        self.phone.hold(DUMP)
+        read = self.start(agent, "screen.read")
+        await self.until(lambda: DUMP in self.phone.log)
+        await self.refused()
+        self.phone.release()
+        self.assertTrue((await read)["ok"])
+
+    async def test_an_open_lease_of_another_party_refuses_it(self):
+        for party in (self.operator, self.agent):
+            with self.subTest(party=party.__name__):
+                holder = await party()
+                await holder.call("lease.open")
+                await self.refused()
+                await holder.call("lease.close")
+                await self.owner.settle()
+
+    async def test_the_audit_names_the_refusal_and_no_lease(self):
+        await self.reading()
+        await self.refused()
+        [record] = [r for r in self.recorded.records() if r.get("op") == "lease.open"]
+        self.assertEqual(
+            (record["args"], record["result"]),
+            ({"unless_in_use": True}, "error: another party uses the screen"),
+        )
+        self.assertEqual(self.recorded.records("lease"), [])
+
+    async def test_it_waits_for_the_lease_of_its_own_adapter(self):
+        holder = await self.leased()
+        opens = await self.asks()
+        await self.waits(opens)
+        await holder.call("lease.close")
+        self.assertTrue((await opens)["ok"])
+
+    async def test_its_own_hold_does_not_refuse_it(self):
+        asker = await self.adapter()
+        await self.version(asker)
+        await asker.call("lease.open", unless_in_use=True)
+
+    async def test_it_waits_for_a_run(self):
+        self.reconciling.clear()
+        self.run_asked()
+        await self.until(self.ran)
+        opens = await self.asks()
+        await self.waits(opens)
+        self.reconciling.set()
+        self.assertTrue((await opens)["ok"])
+
+    async def test_it_waits_for_the_end_of_another_partys_lease(self):
+        alice = await self.operator()
+        await alice.call("lease.open")
+        await alice.call("input.key", key="back")
+        self.phone.hold("stop")
+        await alice.call("lease.close")
+        await self.until(lambda: self.phone.log[-1] == "stop")
+        opens = await self.asks()
+        await self.waits(opens)
+        self.phone.release()
+        self.assertTrue((await opens)["ok"])
+
+    async def test_it_waits_for_a_shell_and_the_stop_of_a_warm_server(self):
+        self.declare(serverIdle=1)
+        agent, _ = await self.reading()
+        await agent.call("screen.done")
+        self.phone.hold("stop")
+        await self.until(lambda: "stop" in self.phone.log)
+        opens = await self.asks()
+        await self.waits(opens)
+        self.phone.release()
+        self.assertTrue((await opens)["ok"])
+        await self.asker.call("lease.close")
+
+        self.phone.hold("shell")
+        self.owner.shell = lambda name, argv, stdin: (
+            self.phone.write("shell") or subprocess.CompletedProcess(argv, 0, "", "")
+        )
+        alice = await self.operator()
+        shell = self.start(alice, "device.shell", argv=["true"])
+        await self.until(lambda: "shell" in self.phone.log)
+        opens = await self.asks()
+        await self.waits(opens)
+        self.phone.release()
+        self.assertTrue((await shell)["ok"])
+        self.assertTrue((await opens)["ok"])
+
+    async def test_a_lease_that_waits_is_refused_when_the_screen_comes_into_use(self):
+        for party, op in ((self.agent, "screen.read"), (self.operator, "lease.open")):
+            with self.subTest(op=op):
+                self.phone.log.clear()
+                self.reconciling.clear()
+                self.run_asked()
+                await self.until(self.ran)
+                first = await party()
+                uses = self.start(first, op)
+                await asyncio.sleep(0.05)
+                opens = await self.asks()
+                await self.waits(uses, opens)
+                self.reconciling.set()
+                self.assertEqual(await asyncio.wait_for(opens, 1), IN_USE)
+                self.assertTrue((await uses)["ok"])
+                await first.close()
+                await self.owner.settle()
+
+    async def test_a_lease_that_asked_first_goes_before_an_agent(self):
+        self.reconciling.clear()
+        self.run_asked()
+        await self.until(self.ran)
+        opens = await self.asks()
+        await asyncio.sleep(0.05)
+        read = self.start(await self.agent(), "screen.read")
+        await self.waits(opens, read)
+        self.reconciling.set()
+        self.assertTrue((await opens)["ok"])
+
+    async def test_a_wait_that_runs_out_has_no_reason(self):
+        self.reconciling.clear()
+        self.run_asked()
+        await self.until(self.ran)
+        refused = await (await self.asks(wait=0))
+        self.assertEqual(
+            refused,
+            {"ok": False, "error": "the write turn was not free within 0 s"},
+        )
+
+    async def test_a_lease_without_the_argument_waits_for_a_hold(self):
+        agent, _ = await self.reading()
+        opens = self.start(await self.adapter(), "lease.open", unless_in_use=False)
+        await self.waits(opens)
+        await agent.call("screen.done")
+        self.assertTrue((await opens)["ok"])
 
 
 if __name__ == "__main__":

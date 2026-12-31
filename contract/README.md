@@ -131,8 +131,10 @@ it as well, and so does the value `outside_grant` of `unread`, which only an
 adapter with `apps` meets. `why` of an `ended` event may be
 `audio_link` or `unattended` only on a device that declares an audio link, so
 these values keep it as well. `held` on `call.end` keeps it too: an owner from
-before reads over it, and then ends the call in any state. The op `screen.done`
-keeps it as well.
+before reads over it, and then ends the call in any state. `unless_in_use` on
+`lease.open` with its reason `screen_in_use`, and the op `screen.done`, keep it
+as well: an owner from before reads over the argument, and the lease then waits
+as every lease did.
 
 Version 2 came with `given` on `call.audio` and the frames `given` and
 `carried`. The argument is optional and only an adapter that asks gets the

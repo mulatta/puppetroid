@@ -182,7 +182,7 @@ EXAMPLES: dict[str, list[dict[str, Any]]] = {
         },
     ],
     "lease.open": [
-        {"timeout": 5, "wait": 5},
+        {"timeout": 5, "wait": 5, "unless_in_use": True},
         {"device": "phone", "script": "d.press('home')\n"},
         {"grant": "watch"},
     ],
@@ -321,7 +321,7 @@ def uncounted(result: dict[str, Any]) -> dict[str, Any]:
     return {
         name: uncounted(value) if name == "screen" else value
         for name, value in result.items()
-        if name != "version"
+        if name not in ("version", "record")
     }
 
 

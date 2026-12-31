@@ -590,7 +590,7 @@ class Owner:
             if not lease.settled.is_set():
                 self.end_lease(lease, not_free(wait))
         if lease.ended:
-            raise LeaseError(lease.ended)
+            raise LeaseError(lease.ended.why, lease.ended.reason)
 
     def close_lease(self, lease: Lease) -> None:
         self.turns[lease.device].require(lease)

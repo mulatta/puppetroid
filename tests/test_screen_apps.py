@@ -43,7 +43,7 @@ BY_POINTS = {"from": {"x": 1, "y": 2}, "to": {"x": 3, "y": 4}, "ms": 50}
 ALLOWED: dict[str, list[dict[str, Any]]] = {
     "lease.open": [
         {},
-        {"timeout": 5, "wait": 0},
+        {"timeout": 5, "wait": 0, "unless_in_use": True},
         {"grant": None},
     ],
     "lease.close": [{}],

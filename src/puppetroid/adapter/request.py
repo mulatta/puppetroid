@@ -16,6 +16,8 @@ NO_LEASE = "this op needs lease.open first"
 SECOND_LEASE = "this connection already holds or awaits a lease"
 TIMED_OUT = "the lease timed out"
 CLOSED = "the lease was closed"
+IN_USE = "another party uses the screen"
+SCREEN_IN_USE = "screen_in_use"
 
 type Message = dict[str, Any]
 

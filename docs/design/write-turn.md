@@ -123,12 +123,14 @@ for every order of events:
 - During a hold nobody else writes the device.
 - Every hold ends, also when the ops of its adapter never stop. Whoever waited then gets
   the turn before that adapter does.
+- A lease that asked with [`unless_in_use`](screen.md#a-lease-that-does-not-wait) is
+  refused only while another party uses the screen, and it neither waits nor opens then.
 
 `spec/write_turn.qnt` models the write turn in Quint: reconcile runs, the scheduled ones
 and those `device.reconcile` asks for, adapters' leases and their ops, `device.shell`,
 `notifications.act`, a handoff, an operator who holds a lease as an adapter does,
-adapters that read outside a lease and write with `seen`, their holds, leases that
-ask to be refused in place of a wait, and the warm server. A write of a lease or with `seen` may first tap a
+adapters that read outside a lease and write with `seen`, their holds, leases with
+`unless_in_use`, and the warm server. A write of a lease or with `seen` may first tap a
 [known popup](screen.md#known-popups). An action in the adapter's own lease is one of
 its ops there.
 

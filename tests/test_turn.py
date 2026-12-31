@@ -1,7 +1,7 @@
 import unittest
 
 from puppetroid.peer import AdapterUser
-from puppetroid.turn import RECONCILE, DeviceTurn, Lease, LeaseError, State
+from puppetroid.turn import RECONCILE, DeviceTurn, Ended, Lease, LeaseError, State
 
 
 def lease() -> Lease:
@@ -95,7 +95,7 @@ class Leases(unittest.TestCase):
         self.assertTrue(turn.end(first, "the lease timed out"))
         self.assertEqual(turn.state, State.DRAINING)
         self.assertFalse(turn.end(first, "the connection closed"))
-        self.assertEqual(first.ended, "the lease timed out")
+        self.assertEqual(first.ended, Ended("the lease timed out"))
         turn.finish()
         self.assertEqual(turn.state, State.IDLE)
 

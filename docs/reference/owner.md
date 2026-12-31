@@ -488,6 +488,7 @@ Takes the device's write turn, with a timeout. The request waits for the turn, a
 | `grant` | `string` | no |  | `plain` | From an adapter with grants only, and always. The name of the macro. |
 | `timeout` | `integer` | no | at least 1 | `plain` | The seconds until the lease ends, at least 1 and at most the device's `leaseTimeout`, or `cliLeaseTimeout` from the CLI. The default is `leaseTimeout`. |
 | `wait` | `integer` | no | from 0 to 86400 | `plain` | The seconds to wait for the turn. Without it the request waits with no limit. |
+| `unless_in_use` | `boolean` | no | false by default | `plain` | True refuses the lease with `screen_in_use` in place of a wait while another party uses the screen, at the request or before the lease opens. Another party uses it with an open lease or with [a hold](../design/screen.md#the-hold-of-an-agent). A reconcile run, the end of a lease, `device.shell`, `notifications.act` and the stop of a warm server are no use, and the lease waits for them, because each of them ends by itself within a short time. |
 
 The result is a JSON object of these fields:
 
@@ -502,6 +503,7 @@ The owner refuses the request with an error in these cases of its own:
 | `reason` | When |
 | --- | --- |
 | none | The turn was not free within `wait`. |
+| `screen_in_use` | The request had `unless_in_use`, and another party used the screen before the lease opened. The lease never opened, so nothing was done under it. No other refusal of the owner has this reason. The owner does not see a person who touches the phone by hand, so a lease that opens does not say that nobody uses it. |
 
 ### `lease.close`
 

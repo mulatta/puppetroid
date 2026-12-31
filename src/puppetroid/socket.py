@@ -341,7 +341,10 @@ class Connection:
         except CommandFailed as e:
             kept = "the command failed" if private(request["op"], args) else None
             return {"id": id, "ok": False, "error": str(e)}, kept
-        except (LeaseError, OSError) as e:
+        except LeaseError as e:
+            named = {} if e.reason is None else {"reason": e.reason}
+            return {"id": id, "ok": False, "error": str(e)} | named, None
+        except OSError as e:
             return {"id": id, "ok": False, "error": str(e)}, None
         return {"id": id, "ok": True, "result": result}, None
 
@@ -835,7 +838,8 @@ async def lease_open(connection: Connection, args: dict[str, Any]) -> Message:
     if connection.lease is not None and connection.lease.ended is None:
         raise RequestError(SECOND_LEASE)
     macro = _macro(connection, args)
-    connection.lease = Lease(device, holder, timeout, macro)
+    unless_in_use = _flag(args, "unless_in_use")
+    connection.lease = Lease(device, holder, timeout, macro, unless_in_use)
     await owner.open_lease(connection.lease, wait)
     app = {} if macro is None else {"app": macro.grant.app}
     return {"timeout": connection.lease.timeout} | app
