@@ -38,14 +38,6 @@ in
     name = "calls-unit";
     arguments = "-m unittest discover -s tests/adapter/call_service";
   };
-  calls-breakages = pkgs.callPackage ./calls-unit.nix {
-    name = "calls-breakages";
-    arguments = "tests/adapter/call_service/breakages.py";
-  };
-  calls-line-breakages = pkgs.callPackage ./calls-unit.nix {
-    name = "calls-line-breakages";
-    arguments = "tests/adapter/call_service/line_breakages.py";
-  };
   voice-bench = pkgs.callPackage ./voice-bench.nix { };
   calls-replay = pkgs.callPackage ./calls-replay.nix {
     inherit (packages) quint;
@@ -101,7 +93,7 @@ in
     module = nixosModules.default;
   };
 }
-// lib.optionalAttrs pkgs.stdenv.hostPlatform.isLinux rec {
+// lib.optionalAttrs pkgs.stdenv.hostPlatform.isLinux {
   inherit (packages) pipecat-ai puppetroid-voice;
   voice-unit = packages.puppetroid-voice.overridePythonAttrs (old: {
     src = old.passthru.checkSrc;
@@ -115,14 +107,6 @@ in
     voice-bench = pkgs.callPackage ./voice-bench.nix { };
     name = "voice-session";
     arguments = "-m unittest";
-  };
-  voice-session-breakages = voice-session.override {
-    name = "voice-session-breakages";
-    arguments = "breakages.py";
-  };
-  voice-api-breakages = voice-session.override {
-    name = "voice-api-breakages";
-    arguments = "api_breakages.py";
   };
 }
 // lib.optionalAttrs (pkgs.stdenv.hostPlatform.system == "x86_64-linux") {

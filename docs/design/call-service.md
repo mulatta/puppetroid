@@ -486,12 +486,16 @@ the call keeps it, and the owner ends it because no client carries its audio.
 A test that passes for a broken service guards nothing.
 [`tests/adapter/call_service/breakages.py`](../../tests/adapter/call_service/breakages.py)
 lists small breakages of the service, such as a take that needs no right, each with
-the one test that has to fail for it. The check `calls-breakages` breaks a copy of the
+the one test that has to fail for it. `calls-breakages` breaks a copy of the
 service, runs that test, and does so for each of them. It fails when the test passes, when
 the test runs out of time and so says nothing, or when the text that it breaks is no
 longer in the service. A change of the service
-therefore brings its line of the list along. The check runs 8 of them at once and takes
-less than a minute.
+therefore brings its line of the list along. It runs 8 of them at once.
+
+No pull request runs it. nixbot builds it once a day from `main`, with
+`calls-line-breakages`, `voice-session-breakages` and `voice-api-breakages`, and lists
+the runs under the schedule `breakages`. After a change of a list or of what it breaks,
+run it by hand, such as with `nix build .#calls-breakages`.
 
 ### The models of the contract
 
