@@ -115,6 +115,7 @@ in
     module = nixosModules.default;
     kakaotalkModule = nixosModules.kakaotalk;
   };
+  booted-android = (androidPkgs.callPackage ./vm/emulator.nix { }).adbkey;
   audio-bond = androidPkgs.callPackage ./vm/audio-bond.nix {
     module = nixosModules.default;
     inherit (packages) companion-test;
