@@ -1,7 +1,7 @@
 import unittest
 
 from fakehermes import ATTACH, ENVIRONMENT
-from support import NUMBER, PURPOSE, SETTINGS, CallCase, soon
+from support import FIRST, NUMBER, PURPOSE, SETTINGS, CallCase, soon
 
 
 class Talk(CallCase):
@@ -14,14 +14,15 @@ class Talk(CallCase):
         [session] = self.gateway.sessions
         self.assertEqual(session["toolsets"], [self.chat.toolsets["call_end"][0]])
         prompt = session["client_env"]["HERMES_EPHEMERAL_SYSTEM_PROMPT"]
-        for told in (NUMBER, PURPOSE):
+        for told in (NUMBER, PURPOSE, FIRST):
             self.assertIn(told, prompt)
         self.assertEqual(self.voice.keys, {"ears": "ears-key", "mouth": "mouth-key"})
         self.assertEqual(self.voice.dialed["number"], NUMBER)
         brief = self.voice.dialed["brief"]
         self.assertEqual(brief["model"], SETTINGS["speech"])
         self.assertEqual(brief["goodbye"], "Goodbye.")
-        self.assertIsNone(brief["first"])
+        self.assertEqual(brief["first"], FIRST)
+        self.assertEqual(brief["patience"]["first_ms"], 1000)
 
         turn = await self.asks("Hello?")
         self.assertEqual(turn.text, "Hello?")
@@ -44,6 +45,18 @@ class Talk(CallCase):
             "\nperson: Hello?\nagent: Two at seven 🙂, please.\n",
         ):
             self.assertIn(told, result)
+
+    async def test_the_model_learns_what_the_first_sentence_answered(self):
+        await self.voice.picks_up()
+        await self.voice.is_greeted("Hello?")
+        await self.voice.hears()
+        self.assertEqual((await self.asks("Who is this?")).text, "Hello?\nWho is this?")
+
+    async def test_the_model_learns_how_much_of_the_first_sentence_was_heard(self):
+        await self.voice.picks_up()
+        await self.voice.hears("Good", whole=False)
+        turn = await self.asks("Hello?")
+        self.assertRegex(turn.text, r'"Good".*\nHello\?$')
 
     async def test_an_interruption_stops_the_turn_and_the_model_learns_what_was_heard(
         self,

@@ -32,7 +32,9 @@ class Desk:
             return None
         asked = args or {}
         message = self._settings.confirm.format(
-            number=asked.get("number"), purpose=asked.get("purpose")
+            number=asked.get("number"),
+            purpose=asked.get("purpose"),
+            first=asked.get("first"),
         )
         rule = f"call_place:{uuid.uuid4()}"
         return {"action": "approve", "message": message, "rule_key": rule}
@@ -44,7 +46,9 @@ class Desk:
                 return _failed(f"the environment has no {variable}")
             keys[vendor] = key
         chat = get_session_env("HERMES_SESSION_KEY")
-        job = Job(str(uuid.uuid4()), args["number"], args["purpose"], chat)
+        job = Job(
+            str(uuid.uuid4()), args["number"], args["purpose"], args["first"], chat
+        )
         placed: Future[None] = Future()
         context = contextvars.copy_context()
         threading.Thread(
@@ -100,7 +104,10 @@ def register(ctx: Any) -> None:
     texts, desk = settings.texts, Desk(ctx, settings)
     number = {"type": "string"}
     purpose = {"type": "string", "description": texts["purpose"]}
-    place = _schema("call_place", texts["call_place"], number=number, purpose=purpose)
+    first = {"type": "string", "description": texts["first"]}
+    place = _schema(
+        "call_place", texts["call_place"], number=number, purpose=purpose, first=first
+    )
     ctx.register_tool(
         name="call_place", toolset=TOOLSET, schema=place, handler=desk.place
     )

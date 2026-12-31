@@ -35,6 +35,10 @@ class Voice:
     async def picks_up(self):
         self._tells_call("on")
 
+    async def is_greeted(self, text):
+        self._record.append({"who": "person", "text": text})
+        self._tells_call("on")
+
     async def asks(self, text):
         self._turn += 1
         self.said[self._turn] = ""
@@ -138,6 +142,7 @@ class Voice:
 
     async def _dials(self, request, body):
         self.dialed = body
+        self.said[0] = body["brief"]["first"]
         self._tells_call("dialing")
         return self._call("dialing") | {"seq": self._seq}
 

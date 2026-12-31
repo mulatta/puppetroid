@@ -27,13 +27,21 @@ TEXTS = {
         " chat before you call. Write it in the language of the call, because the"
         " person who confirms the call reads it too.",
     ),
+    "first": Text(
+        (),
+        "The first words on the phone. They are spoken as they are, after the other"
+        " person's hello or after a short silence. Write one or two short sentences in"
+        " the language of the call: a greeting, for whom you call, and why.",
+    ),
     "call_end": Text(
         (),
         "Hang up this call. What you wrote before is still spoken first.",
     ),
     "brief": Text(
-        ("number", "purpose"),
+        ("number", "purpose", "first"),
         "You are on the phone. You called {number}. Purpose: {purpose}\n"
+        "Your first words were already spoken when the other person picked up:"
+        ' "{first}" Do not greet or introduce yourself again.\n'
         "Speak the language of the purpose, and politely. What you write is spoken as"
         " it is, so write one or two sentences at a time, the way people talk, with no"
         " lists and no marks.\n"

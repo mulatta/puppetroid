@@ -21,6 +21,7 @@ class Job:
     key: str
     number: str
     purpose: str
+    first: str
     chat: str
 
 
@@ -61,7 +62,7 @@ class Call:
         self._voice = voice
         self._hermes = hermes
         self._answer: Answer | None = None
-        self._before = ""
+        self._before: list[str] = []
         self._submission = ""
         self._admission: str | None = None
         self._generation = 0
@@ -115,9 +116,16 @@ class Call:
         self, events: AsyncIterator[tuple[str, dict[str, Any]]]
     ) -> dict[str, Any]:
         async for name, told in events:
-            if name == "call" and told["id"] == self._id and told["state"] == "ended":
-                return told
-            if name == "turn":
+            if name == "call" and told["id"] == self._id:
+                if told["state"] == "ended":
+                    return told
+                self._before = [
+                    one["text"] for one in told["record"] if one["who"] == "person"
+                ]
+            elif name == "heard" and told["turn"] == 0:
+                if not told["whole"]:
+                    self._before.append(self._note.format(heard=told["text"]))
+            elif name == "turn":
                 await self._ask(told["turn"], told["text"])
             elif name == "heard" and self._answer is not None:
                 await self._hear(self._answer, told["text"], told["whole"])
@@ -138,8 +146,8 @@ class Call:
     async def _ask(self, turn: int, text: str) -> None:
         async with asyncio.timeout(STOP_S):
             await self._idle.wait()
-        asked = "\n".join(filter(None, (self._before, text)))
-        self._before = ""
+        asked = "\n".join(filter(None, (*self._before, text)))
+        self._before = []
         self._answer = Answer(turn, asked)
         self._submission = f"{self._job.key}-{turn}"
         self._admission = None
@@ -158,7 +166,7 @@ class Call:
             return
         # Hermes can drop a turn from its memory that was stopped before a word of the answer came.
         has_words = answer.at > 0 or answer.unsent != ""
-        self._before = self._note.format(heard=heard) if has_words else answer.asked
+        self._before = [self._note.format(heard=heard) if has_words else answer.asked]
         await self.stop()
 
 
@@ -172,7 +180,9 @@ async def hold(
         asyncio.TaskGroup() as group,
     ):
         reading = group.create_task(hermes.read())
-        prompt = texts["brief"].format(number=job.number, purpose=job.purpose)
+        prompt = texts["brief"].format(
+            number=job.number, purpose=job.purpose, first=job.first
+        )
         session = await hermes.ask(
             "session.create",
             request_id=job.key,
@@ -182,7 +192,7 @@ async def hold(
             client_env={"HERMES_EPHEMERAL_SYSTEM_PROMPT": prompt},
         )
         async with voice.events(await voice.register(keys)) as events:
-            id = await voice.dial(job.key, job.number, settings.brief())
+            id = await voice.dial(job.key, job.number, settings.brief(job.first))
             call = Call(job, id, session["session_id"], texts["heard"], voice, hermes)
             hermes.on_event = call.told
             writing = group.create_task(call.write())

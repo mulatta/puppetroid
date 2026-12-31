@@ -20,11 +20,12 @@ SETTINGS = {
         },
     },
     "keys": {"ears": "EARS_KEY", "mouth": "MOUTH_KEY"},
-    "confirm": "Dial {number} for {purpose}?",
+    "confirm": "Dial {number} for {purpose}? {first}",
     "goodbye": "Goodbye.",
 }
 NUMBER = "+15550100"
 PURPOSE = "a table for two"
+FIRST = "Good evening, a table please."
 
 
 class CallCase(unittest.IsolatedAsyncioTestCase):
@@ -49,7 +50,9 @@ class CallCase(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(self.voice.misfits, [])
 
     async def place(self):
-        return await self.chat.call("call_place", number=NUMBER, purpose=PURPOSE)
+        return await self.chat.call(
+            "call_place", number=NUMBER, purpose=PURPOSE, first=FIRST
+        )
 
     async def asks(self, text, starts=True):
         await self.voice.asks(text)

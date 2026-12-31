@@ -5,8 +5,9 @@ from pathlib import Path
 
 import yaml
 from call import register
+from call.settings import Unset, read
 from fakehermes import Context
-from support import NUMBER, PURPOSE, SETTINGS
+from support import FIRST, NUMBER, PURPOSE, SETTINGS
 
 CODE = Path(__file__).resolve().parent.parent
 MANIFEST = yaml.safe_load((CODE.parent / "puppetroid-call/plugin.yaml").read_text())
@@ -36,10 +37,10 @@ class Plugin(unittest.IsolatedAsyncioTestCase):
     async def test_each_dial_asks_the_chat(self):
         chat = self.registered(SETTINGS)
         confirm = chat.hooks["pre_tool_call"]
-        args = {"number": NUMBER, "purpose": PURPOSE}
+        args = {"number": NUMBER, "purpose": PURPOSE, "first": FIRST}
         first, second = (confirm(tool_name="call_place", args=args) for _ in range(2))
         self.assertEqual(first["action"], "approve")
-        self.assertEqual(first["message"], f"Dial {NUMBER} for {PURPOSE}?")
+        self.assertEqual(first["message"], f"Dial {NUMBER} for {PURPOSE}? {FIRST}")
         self.assertNotEqual(first["rule_key"], second["rule_key"])
         self.assertIsNone(confirm(tool_name="call_end", args={}))
 
@@ -61,6 +62,19 @@ class Plugin(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(other.schemas["call_end"]["description"], "Hangs up.")
         self.assertEqual(other.schemas["call_place"], chat.schemas["call_place"])
         self.assertNotEqual(other.schemas["call_end"], chat.schemas["call_end"])
+
+    async def test_the_wait_for_a_greeting_is_a_number_with_its_unit(self):
+        for after, first_ms in (("800ms", 800), ("1.5s", 1500), ("0s", 0)):
+            with self.subTest(after=after):
+                settings = read((SETTINGS | {"opening": {"after": after}}).get)
+                patience = settings.brief(FIRST)["patience"]
+                self.assertEqual(patience["first_ms"], first_ms)
+        for after in ("1", "1 minute", "-1s", "s", 1):
+            with (
+                self.subTest(after=after),
+                self.assertRaisesRegex(Unset, r"^opening\.after$"),
+            ):
+                read((SETTINGS | {"opening": {"after": after}}).get)
 
     async def test_the_example_of_the_readme_is_complete(self):
         readme = (CODE / "README.md").read_text()

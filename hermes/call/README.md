@@ -11,17 +11,20 @@ that program hears and speaks on the call. The plugin imports nothing of puppetr
 
 ## What happens
 
-1. The model calls the tool `call_place` with a number and a purpose.
+1. The model calls the tool `call_place` with a number, a purpose and the first words.
 2. Hermes shows its approval prompt with the text `confirm`. No answer within Hermes'
    `approvals.timeout` counts as a no. Each call asks again, also after "always".
 3. The plugin opens a new session of Hermes for the call, with the text `brief` as its
    instruction and `call_end` as its tool. Then it dials. The chat goes on meanwhile.
-4. What the model writes is spoken as it comes. When the other person interrupts, the
+4. The voice program says the first words when the other person has said hello, or after a
+   short silence. No model is asked in between. The model's first turn begins with that
+   hello.
+5. What the model writes is spoken as it comes. When the other person interrupts, the
    turn stops, and the next one begins with the text `heard`. When the model had not
    written a word yet, the next turn repeats what the person said before.
-5. The model hangs up with `call_end`. The words that it wrote before are still spoken,
+6. The model hangs up with `call_end`. The words that it wrote before are still spoken,
    and then the text `goodbye`.
-6. The chat's session gets the text `result`, and the model tells the outcome.
+7. The chat's session gets the text `result`, and the model tells the outcome.
 
 A call ends after 300 seconds, or when nobody is heard for 30 seconds. When the
 connection to the voice program or to the gateway breaks, the plugin hangs up and the
@@ -53,8 +56,9 @@ cannot be used, the plugin registers no tool and names the setting in the log.
 | `speech` | yes | Who hears and who speaks, as [the shape `cascade`](../../docs/reference/voice-api.md#shape-cascade) of the API |
 | `keys` | yes | For each vendor in `speech`, the name of the variable in the profile's `.env` that holds its key |
 | `toolsets` | no | The toolsets of Hermes that the session of a call has beside `call_end`. The default is none. The voice program hangs up when a tool takes longer than 15 seconds |
-| `confirm` | yes | What the person reads before the call. Takes `{number}` and `{purpose}` |
+| `confirm` | yes | What the person reads before the call. Takes `{number}`, `{first}` and `{purpose}` |
 | `goodbye` | yes | What the voice program says before it hangs up |
+| `opening.after` | no | How long the other person may be silent before the first words are said, such as `800ms` or `1.5s`. The default is `1s` |
 | `texts` | no | Texts for the model, by name. Each one replaces the text that the plugin has under this name in [`texts.py`](texts.py) |
 
 The plugin has these texts, in English. A name or a placeholder that is not in this table is
@@ -64,8 +68,9 @@ refused like a setting that cannot be used.
 | --- | --- | --- |
 | `call_place` | | About the tool `call_place` |
 | `purpose` | | About its argument `purpose` |
+| `first` | | About its argument `first`, the first words |
 | `call_end` | | About the tool `call_end` |
-| `brief` | `{number}`, `{purpose}` | The instruction of the call's session |
+| `brief` | `{number}`, `{purpose}`, `{first}` | The instruction of the call's session |
 | `heard` | `{heard}` | After an interruption, with the words that the other person heard |
 | `result` | `{number}`, `{purpose}`, `{why}`, `{detail}`, `{record}` | In the chat after the call. `{why}` is [the reason of the API](../../docs/reference/voice-api.md#values-of-why) or `lost`, `{detail}` is a word more about it, and `{record}` is the words of both sides |
 
@@ -103,7 +108,7 @@ plugins:
               name: Ryan
         keys:
           openai: OPENAI_API_KEY
-        confirm: "Call {number}. Purpose: {purpose}"
+        confirm: "Call {number}. First words: {first} Purpose: {purpose}"
         goodbye: "Thank you. Goodbye."
 ```
 
