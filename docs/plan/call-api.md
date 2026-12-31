@@ -18,8 +18,9 @@ The plan ends before a voice model is attached. Two plugins for
 [Hermes](https://github.com/NousResearch/hermes-agent) use the API. With
 `puppetroid-call`, an agent answers a call and places one, and the API is judged stable
 with this plugin. With `puppetroid-asterisk`, which comes later, a person takes a call
-over on a softphone. The first plugin needs nothing of the second. Neither is designed
-yet. [`hermes/`](../../hermes/README.md) shows where the chat plugins live. What an
+over on a softphone. The first plugin needs nothing of the second.
+[`puppetroid-call`](../../hermes/call/README.md) places calls and does not answer them
+yet. The second is not designed. What an
 agent says, asks, notes and announces is a matter of the agent's own settings, and not
 of this repository.
 
@@ -382,12 +383,13 @@ plugin `puppetroid-call` for Hermes.
 
 ### The plugin `puppetroid-call`
 
-With this plugin, an agent in Hermes answers a call and places one. The plugin is not
-designed yet. Its design starts once `/v1/dials` is built.
+With [this plugin](../../hermes/call/README.md), an agent in Hermes places a call that a
+chat asked for. Answering a call is not designed yet.
 
 - It lies beside `hermes/puppetroid-sms` and `hermes/puppetroid-kakaotalk`, see
   [the Hermes plugin](../../hermes/README.md).
-- It uses only the routes under `/v1`, through `Line`.
+- It speaks [the API of the voice program](../reference/voice-api.md), which uses only
+  the routes under `/v1`, through `Line`.
 - It does not let a person take a call over, and it needs nothing of
   [`puppetroid-asterisk`](#k13-a-call-on-a-softphone).
 - The voice model and what the agent says are settings of the agent. This plan does not

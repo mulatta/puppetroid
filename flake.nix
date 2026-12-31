@@ -64,6 +64,7 @@
             channel = "puppetroid-kakaotalk";
             manifest = ./hermes/puppetroid-kakaotalk/plugin.yaml;
           };
+          puppetroid-call-hermes = pkgsFor.${system}.callPackage ./nix/packages/hermes-call.nix { };
           puppetroid-audio = pkgsFor.${system}.callPackage ./nix/packages/audio.nix { };
           quint = pkgsFor.${system}.callPackage ./nix/packages/quint.nix { };
           reference = pkgsFor.${system}.callPackage ./nix/packages/reference {

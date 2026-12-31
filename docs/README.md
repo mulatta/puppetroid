@@ -70,4 +70,5 @@ The reference is generated from the contract files and from the NixOS module.
 
 - [`contract/`](../contract/README.md) holds what the two sides of each link
   agree on.
-- [`hermes/`](../hermes/README.md) holds the Hermes plugin for the chat API.
+- [`hermes/`](../hermes/README.md) holds the Hermes plugin for the chat API, and
+  [`hermes/call/`](../hermes/call/README.md) the one that places calls.

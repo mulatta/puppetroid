@@ -27,6 +27,7 @@ in
     puppetroid-client
     puppetroid-sms-hermes
     puppetroid-kakaotalk-hermes
+    puppetroid-call-hermes
     puppetroid-audio
     ;
   devshell-default = devshell;
