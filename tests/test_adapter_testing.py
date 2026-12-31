@@ -135,7 +135,7 @@ class Parity(Beside):
             for op, rows in (*ALLOWED.items(), *REFUSED.items())
             if op not in NOT_COMPARED
         }
-        self.assertEqual(set(said), set(ALLOWED) - NOT_COMPARED)
+        self.assertEqual(set(said), {*ALLOWED, *REFUSED} - NOT_COMPARED)
 
     async def compare(self, adapters: list[Adapter], op: str, args: Any) -> Any:
         with self.subTest(op=op, args=args):

@@ -15,6 +15,7 @@ from pathlib import Path
 from typing import Any
 from unittest import mock
 
+import fakepicture
 from credentials import credentials
 from fakeadb import FakeAdb
 from fakecompanion import Adapter, FakeCompanion, Phone, Users, key
@@ -54,6 +55,7 @@ SCREEN = (
     "screen.read",
     "screen.wait",
     "screen.info",
+    "screen.capture",
     "screen.toast",
     "screen.done",
     "screen.scroll",
@@ -86,11 +88,17 @@ CONFIG = {
             "claims": ["calls"],
         },
         "reader": {"device": "phone", "user": "reader", "requires": READS},
-        "driver": {"device": "phone", "user": "driver", "requires": {"screen": True}},
+        "driver": {
+            "device": "phone",
+            "user": "driver",
+            "requires": {"screen": True},
+            "capture": [PACKAGE],
+        },
         "sharer": {
             "device": "phone",
             "user": "sharer",
             "requires": {"notifications": [MSG, CLUB], "screen": True},
+            "capture": [PACKAGE],
             "claims": [f"notifications/{CLUB}"],
         },
         "macros": {
@@ -210,6 +218,7 @@ EXAMPLES: dict[str, list[dict[str, Any]]] = {
         {"until": "idle", "timeout": 0},
     ],
     "screen.info": [{}],
+    "screen.capture": [{}],
     "screen.toast": [{}],
     "screen.done": [{}],
     "screen.scroll": [
@@ -224,6 +233,7 @@ EXAMPLES: dict[str, list[dict[str, Any]]] = {
         {"selector": ROW},
         {"selector": ROW, "then": "read", "rest": 0},
         {"selector": ROW, "seen": 0},
+        {"at": {"capture": "0123456789abcdef", "x": 1, "y": 2}, "seen": 0},
     ],
     "input.text": [
         {"selector": {"class": "android.widget.EditText"}, "text": "달걀"},
@@ -404,6 +414,8 @@ class Owned(unittest.IsolatedAsyncioTestCase):
             "scrollTo": True,
             "deviceInfo": INFO,
             "getLastToast": TOAST,
+            "front": fakepicture.front(),
+            "capture": fakepicture.shot(),
         }
         self.recorded = Recorded()
         self.recorded.to_real_sinks(self)
@@ -685,7 +697,7 @@ class Contract(Owned):
         for op, entry in OPS.items():
             if entry["turn"] != "lease or seen":
                 continue
-            [example] = [e for e in EXAMPLES[op] if "seen" in e]
+            [example, *_] = [e for e in EXAMPLES[op] if "seen" in e]
             with self.subTest(op=op):
                 alice = await self.connect("cli")
                 await alice.call("lease.open")

@@ -110,6 +110,7 @@ class OpRecord:
     run: int | None = None
     claim: str | None = None
     app: str | None = None
+    capture: Mapping[str, Any] | None = None
 
 
 @dataclass(frozen=True)
@@ -722,6 +723,11 @@ class Witness:
     typed_openly: bool = False
     typed_secretly: bool = False
     shown: dict[str, Any] = field(default_factory=dict)
+    captured: dict[str, Any] | None = None
+
+    def forget(self) -> None:
+        self.shown.clear()
+        self.captured = None
 
     def front(self) -> str | None:
         return self.app or self.shown.get("read", {}).get("app") or None

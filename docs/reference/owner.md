@@ -106,6 +106,7 @@ The audit rule of an argument says what the op's record keeps of it.
 | [`screen.read`](#screenread) | `screen`, `cli` |  | `lease or alone` |
 | [`screen.wait`](#screenwait) | `screen`, `cli` |  | `lease or alone` |
 | [`screen.info`](#screeninfo) | `screen`, `cli` |  | `lease or alone` |
+| [`screen.capture`](#screencapture) | `screen` |  | `lease or alone` |
 | [`screen.toast`](#screentoast) | `screen`, `cli` |  | `lease or alone` |
 | [`screen.done`](#screendone) | `screen` |  | `none` |
 | [`screen.scroll`](#screenscroll) | `screen`, `cli` |  | `lease or seen` |
@@ -692,6 +693,27 @@ The result is a JSON object of these fields:
 | `package` | `string` | yes |  | The package of the window in front. |
 | `version` | `integer` | yes |  | The count of the writes that ran on the device. See [A phone op outside a lease](../design/screen.md#a-phone-op-outside-a-lease). |
 
+### `screen.capture`
+
+Takes a picture of the screen without the status bar, keeps the window in front for a later tap, and returns the `picture` and the ID that `at` of `input.tap` names. The host names each app that the adapter may capture, or allows every app that it may use, and allows none by default. The picture is of the app in front, which the owner asks for before and after the shot. Without a picture it answers the `outcome` `failed`, `version` and a `reason`: `capture_not_allowed` when the host does not let the adapter capture the app in front, `capture_blocked` when a window on the screen forbids screenshots, `moved` when the window in front changed during the shot, and `outside_grant` as `screen.read` does. See [A picture of the screen](../design/screen.md#a-picture-of-the-screen).
+
+- Peers: `screen`
+- Claim: none
+- Turn: `lease or alone`
+
+It takes no arguments.
+
+The result is a JSON object of these fields:
+
+| Field | Kind | Always | Limits | Description |
+| --- | --- | --- | --- | --- |
+| `capture` | `string` | yes |  | The ID of the picture, for `at` of `input.tap`. Only the newest picture of an adapter takes a tap. |
+| `picture` | `string` | yes |  | The base64 of a JPEG of the screen below the status bar, scaled so that its longer side is at most 1200 pixels. |
+| `width` | `integer` | yes |  | The width of the picture in pixels. |
+| `height` | `integer` | yes |  | The height of the picture in pixels. |
+| `package` | `string` | yes |  | The package of the window in front. |
+| `version` | `integer` | yes |  | The count of the writes that ran on the device. See [A phone op outside a lease](../design/screen.md#a-phone-op-outside-a-lease). |
+
 ### `screen.toast`
 
 Returns the `text` of the last toast since the server started, or null, and `version`. While an app is in front that the caller may not use, the op answers the `outcome` `failed`, the `reason` `outside_grant` and `version`, and none of its other fields. See [The apps of an adapter](../design/screen.md#the-apps-of-an-adapter). The op is refused to an adapter with a list of apps, because the server does not keep which app showed the toast.
@@ -754,7 +776,7 @@ The result is a JSON object of these fields:
 
 ### `input.tap`
 
-Taps the centre of the node that `selector` names, or the point `x` and `y`. With a selector, the owner waits until the screen is at rest. A long press holds for 1 second.
+Taps the centre of the node that `selector` names, the point `x` and `y` of the phone, or the point `at` of a picture. With a selector, the owner waits until the screen is at rest. With `at`, it touches nothing and answers `stale` unless the window in front is still the one of the picture. A long press holds for 1 second.
 
 - Peers: `screen`, `cli`
 - Claim: none
@@ -762,9 +784,10 @@ Taps the centre of the node that `selector` names, or the point `x` and `y`. Wit
 
 | Argument | Kind | Required | Limits | Audit | Description |
 | --- | --- | --- | --- | --- | --- |
-| `selector` | `selector` | no |  | `selector` | The node to tap. The request brings either `selector`, or `x` and `y`. |
+| `selector` | `selector` | no |  | `selector` | The node to tap. The request brings one of `selector`, `x` and `y`, and `at`. |
 | `x` | `integer` | no |  | `plain` | The x of the point to tap. |
 | `y` | `integer` | no |  | `plain` | The y of the point to tap. |
+| `at` | `object` | no |  | `plain` | A point of a picture: `capture`, the ID that `screen.capture` returned, and `x` and `y`, whole numbers of pixels of that picture from its upper left corner. It goes with `seen` and not with `long`. The owner converts the point to the phone's pixels and refuses one outside the picture. Right before the touch it answers `failed` with `stale` when the app in front, a window, the size or the rotation differs from the picture, or when the adapter took a newer one. It does not notice a change inside the same window. See [A tap at a point of a picture](../design/screen.md#a-tap-at-a-point-of-a-picture). |
 | `long` | `boolean` | no | false by default | `plain` | True for a long press. |
 | `seen` | `integer` | no |  | `plain` | The `version` of the screen that the caller saw last. Only an adapter with the whole screen or with a list of apps sends it, and only outside a lease. See [A phone op outside a lease](../design/screen.md#a-phone-op-outside-a-lease). |
 | `then` | `string` | no | one of `read` | `plain` | With `read`, the owner waits after the write until the screen comes to rest, and then reads every node, as `screen.read` with `all` does. The result then holds `screen`. See [Phone ops](../design/screen.md#phone-ops). |

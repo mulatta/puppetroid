@@ -5,7 +5,16 @@ from fakescreen import INFO, PACKAGE, Screen, element, hierarchy
 
 from puppetroid import phone
 from puppetroid.adapter import access
-from puppetroid.adapter.access import Allowed, Apps, Refused, Role, Rules, State, decide
+from puppetroid.adapter.access import (
+    Allowed,
+    Apps,
+    Refused,
+    Role,
+    Rules,
+    State,
+    Whole,
+    decide,
+)
 from puppetroid.adapter.request import Until
 from puppetroid.contract import OWNER
 from puppetroid.phone import (
@@ -24,7 +33,9 @@ SHOP = "org.example.shop"
 OTHER = "org.example.settings"
 CLAIM = f"notifications/{PACKAGE}"
 LISTED = access.Adapter(
-    "agent", claims=frozenset({CLAIM}), screen=Apps(frozenset({PACKAGE, SHOP}))
+    "agent",
+    claims=frozenset({CLAIM}),
+    screen=Apps(frozenset({PACKAGE, SHOP}), frozenset({PACKAGE})),
 )
 SCREEN_OPS = {op for op, entry in OWNER["ops"].items() if "screen" in entry["peers"]}
 CLOSED = {"screen.toast"}
@@ -38,6 +49,7 @@ SHARE = {
     "shortcut": "friend-7",
     "files": [{"file": "a.png", "name": "a.png", "mime": "image/png"}],
 }
+AT = {"capture": "0123456789abcdef", "x": 1, "y": 2}
 LINK = {"url": "https://example.org/a"}
 BY_POINTS = {"from": {"x": 1, "y": 2}, "to": {"x": 3, "y": 4}, "ms": 50}
 ALLOWED: dict[str, list[dict[str, Any]]] = {
@@ -63,11 +75,16 @@ ALLOWED: dict[str, list[dict[str, Any]]] = {
         {"until": "idle", "timeout": 0},
     ],
     "screen.info": [{}],
+    "screen.capture": [{}],
     "screen.scroll": [
         {"container": LIST, "target": ROW},
         {"container": LIST, "target": OURS, "direction": "vertical"} | AFTER,
     ],
-    "input.tap": [{"selector": ROW}, {"selector": OURS, "long": True} | AFTER],
+    "input.tap": [
+        {"selector": ROW},
+        {"selector": OURS, "long": True} | AFTER,
+        {"at": AT} | AFTER,
+    ],
     "input.text": [{"selector": ROW, "text": "달걀"} | AFTER],
     "input.key": [{"key": "home"} | AFTER, {"key": "back"}, {"key": "enter"}],
     "input.swipe": [{"selector": ROW, "direction": "up"} | AFTER],
@@ -99,6 +116,7 @@ REFUSED: dict[str, list[dict[str, Any]]] = {
         for selector in (FOREIGN, UNDER_FOREIGN)
     ],
     "screen.info": [{"display": 1}],
+    "screen.capture": [{"display": 1}],
     "screen.toast": [{}],
     "screen.scroll": [
         {"container": FOREIGN, "target": ROW},
@@ -107,6 +125,7 @@ REFUSED: dict[str, list[dict[str, Any]]] = {
     "input.tap": [
         {"x": 1, "y": 2},
         {"selector": ROW, "x": 1, "y": 2},
+        {"at": AT, "x": 1, "y": 2},
         {"selector": FOREIGN},
         {"selector": UNDER_FOREIGN},
     ],
@@ -145,11 +164,23 @@ class Gate(unittest.TestCase):
         self.assertEqual(access.KEYS, {key.name.lower() for key in Key})
 
     def test_an_op_without_a_rule_is_refused(self):
-        rules = Rules({"screen.capture": frozenset({Role.SCREEN})}, {})
+        rules = Rules({"screen.unruled": frozenset({Role.SCREEN})}, {})
         self.assertEqual(
-            decide(rules, LISTED, "screen.capture", {}, State({}.get)),
-            beyond("screen.capture"),
+            decide(rules, LISTED, "screen.unruled", {}, State({}.get)),
+            beyond("screen.unruled"),
         )
+
+    def test_an_adapter_without_an_app_to_capture_captures_nothing(self):
+        for screen in (Whole(), Apps(frozenset({PACKAGE}))):
+            who = access.Adapter("agent", screen=screen)
+            with self.subTest(screen=screen):
+                self.assertEqual(
+                    decide(RULES, who, "screen.capture", {}, State({}.get)),
+                    Refused(
+                        "adapter 'agent' may capture no app, because the host "
+                        "allows it none"
+                    ),
+                )
 
     def test_each_row_is_allowed_or_refused(self):
         for op, rows in ALLOWED.items():
@@ -164,7 +195,7 @@ class Gate(unittest.TestCase):
 
     def test_a_malformed_selector_is_refused_with_what_is_wrong(self):
         self.assertEqual(
-            self.decide("input.tap", {}), Refused("selector is not a selector")
+            self.decide("input.text", {}), Refused("selector is not a selector")
         )
         self.assertEqual(
             self.decide("screen.read", {"within": {}}), Refused("within names no field")

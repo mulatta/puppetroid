@@ -1,7 +1,9 @@
 import asyncio
+import base64
 import contextlib
 import json
 import re
+import secrets
 import socket
 import struct
 import sys
@@ -13,7 +15,7 @@ from functools import partial
 from pathlib import Path
 from typing import TYPE_CHECKING, Any
 
-from . import phone
+from . import phone, picture
 from .adapter import access, frames
 from .adapter.access import Apps, Channel, Grants, Macro, Whole
 from .adapter.frames import Frame, FrameError
@@ -127,6 +129,9 @@ WRITES = frozenset(
     for op, entry in OWNER["ops"].items()
     if entry["turn"] in ("takes", "lease or seen") or "claim" in entry
 )
+
+
+STALE = Failed(Failure.STALE)
 
 
 class Untrusted(Exception):
@@ -273,7 +278,7 @@ class Connection:
                 gone = isinstance(e, asyncio.CancelledError)
                 ended = "cancelled" if gone else f"error: {type(e).__name__}"
                 if witness is not None:
-                    witness.shown.clear()
+                    witness.forget()
                 self.record(
                     request, ended, None, started, ran, needed=needed, witness=witness
                 )
@@ -300,7 +305,7 @@ class Connection:
         run = result.get("run") if isinstance(result, dict) else None
         told, count = summary(response)
         if witness is not None and not response["ok"]:
-            witness.shown.clear()
+            witness.forget()
         if kept is not None:
             told = f"error: {kept}"
         written = self.record(request, told, count, started, ran, run, needed, witness)
@@ -382,6 +387,7 @@ class Connection:
                 run=run,
                 claim=needed[0] if needed else None,
                 app=None if witness is None else witness.front(),
+                capture=None if witness is None else witness.captured,
             ),
             content,
         )
@@ -487,6 +493,15 @@ class Connection:
         screen = None if spec is None else spec.screen
         return screen.packages if isinstance(screen, Apps) else frozenset()
 
+    def may_capture(self, package: str) -> bool:
+        spec = self.owner.adapters.get(self.bound())
+        match None if spec is None else spec.screen:
+            case Whole("all"):
+                return True
+            case Whole(capture) | Apps(capture=capture):
+                return package in capture
+        return False
+
     def reach(self) -> Reach | None:
         who = self.who()
         if isinstance(who, access.Adapter) and isinstance(who.screen, Apps):
@@ -552,7 +567,7 @@ class Connection:
                 raise Untrusted(outcome)
             if reach is not None and isinstance(outcome, Failed):
                 outcome = replace(outcome, detail=None)
-            if look is None:
+            if look is None or outcome == STALE:
                 return outcome, None
             try:
                 return outcome, look(server)
@@ -576,12 +591,12 @@ class Connection:
         except Stale as e:
             if e.__cause__ is not None:
                 log(f"{self.screen()}: no read after a popup: {e.__cause__}")
-            stale = {"outcome": "failed", "reason": "stale", "version": e.version}
+            stale = _outcome(STALE) | {"version": e.version}
             if e.popup is None or (
                 reach is not None and e.popup.app not in reach.apps()
             ):
                 if witness is not None:
-                    witness.shown.clear()
+                    witness.forget()
                 return stale
             shown = {} if e.screen is None else _shown(e.screen, e.version)
             return stale | {"popup": e.popup.name} | shown
@@ -593,7 +608,7 @@ class Connection:
             self.show(matches=kept_json(outcome.nodes))
         if screen is not None:
             return _outcome(outcome) | _shown(screen, version)
-        if outcome == Failed(Failure.OUTSIDE_GRANT):
+        if outcome in (STALE, Failed(Failure.OUTSIDE_GRANT)):
             return _outcome(outcome) | {"version": version}
         return _outcome(outcome)
 
@@ -946,6 +961,31 @@ async def screen_info(connection: Connection, args: dict[str, Any]) -> Message:
     return asdict(window) | {"version": version}
 
 
+async def screen_capture(connection: Connection, args: dict[str, Any]) -> Message:
+    kept = connection.bound(), connection.screen()
+    found, version = await connection.look(
+        lambda call: picture.capture(call, connection.may_capture), Needs.ITS_FRONT
+    )
+    if isinstance(found, Failed):
+        return _outcome(found) | {"version": version}
+    owner, taken = connection.owner, found.taken
+    id = secrets.token_hex(8)
+    owner.captures[kept] = picture.Kept(id, version, taken)
+    shown = base64.b64encode(found.jpeg).decode()
+    witness = connection.witness()
+    if witness is not None:
+        hashed = owner.audit.hash(shown)
+        witness.captured = {"id": id, "hash": hashed, "bytes": len(found.jpeg)}
+    return {
+        "capture": id,
+        "picture": shown,
+        "width": taken.width,
+        "height": taken.height,
+        "package": taken.front.package,
+        "version": version,
+    }
+
+
 async def screen_toast(connection: Connection, args: dict[str, Any]) -> Message:
     text, version = await connection.look(phone.last_toast, Needs.ITS_FRONT)
     connection.show(toast=text)
@@ -971,8 +1011,11 @@ async def screen_scroll(connection: Connection, args: dict[str, Any]) -> Message
 async def input_tap(connection: Connection, args: dict[str, Any]) -> Message:
     by_selector = args.get("selector") is not None
     by_point = args.get("x") is not None or args.get("y") is not None
-    if by_selector == by_point:
-        raise RequestError("a tap takes either a selector or x and y")
+    by_picture = args.get("at") is not None
+    if by_selector + by_point + by_picture != 1:
+        raise RequestError("a tap takes one of a selector, x and y, and at")
+    if by_picture:
+        return await _tap_picture(connection, args)
     target = (
         _selector(args["selector"], "selector")
         if by_selector
@@ -981,6 +1024,29 @@ async def input_tap(connection: Connection, args: dict[str, Any]) -> Message:
     long = _flag(args, "long")
     return await connection.act(
         args, lambda call: phone.tap(call, target, long), Needs.ITS_NODES
+    )
+
+
+async def _tap_picture(connection: Connection, args: dict[str, Any]) -> Message:
+    if args.get("seen") is None:
+        raise RequestError("at goes with seen")
+    if _flag(args, "long"):
+        raise RequestError("at takes no long")
+    at = _arg(args, "at", dict)
+    id = _named(at, "capture")
+    pixel = picture.Pixel(_arg(at, "x", int), _arg(at, "y", int))
+    kept = connection.owner.captures.get((connection.bound(), connection.screen()))
+    if kept is None or (kept.id, kept.version) != (id, _arg(args, "seen", int)):
+        return await connection.act(args, lambda call: STALE, Needs.ITS_FRONT)
+    taken = kept.taken
+    try:
+        point = picture.point(taken, pixel)
+    except picture.Outside as e:
+        raise RequestError(str(e)) from None
+    return await connection.act(
+        args,
+        lambda call: picture.tap(call, taken, point, connection.may_capture),
+        Needs.ITS_FRONT,
     )
 
 
@@ -1132,6 +1198,7 @@ OPS: dict[object, Op] = {
     "screen.read": screen_read,
     "screen.wait": screen_wait,
     "screen.info": screen_info,
+    "screen.capture": screen_capture,
     "screen.toast": screen_toast,
     "screen.done": screen_done,
     "screen.scroll": screen_scroll,
