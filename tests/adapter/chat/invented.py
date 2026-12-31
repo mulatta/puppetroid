@@ -1,5 +1,6 @@
 import hashlib
 from collections.abc import Iterable, Mapping
+from functools import partial
 from pathlib import Path
 from typing import Any
 
@@ -15,15 +16,9 @@ from puppetroid.adapter.chat.model import (
 from puppetroid.adapter.chat.model import (
     Message as Said,
 )
-from puppetroid.adapter.chat.notification import (
-    App,
-    SharingApp,
-    offered_file,
-    record,
-)
+from puppetroid.adapter.chat.notification import App, offered_file, record
 from puppetroid.adapter.chat.store import Store
 from puppetroid.adapter.notifications import Posted, mapping, whole
-from puppetroid.adapter.screen import Device
 
 type Message = dict[str, Any]
 
@@ -113,12 +108,10 @@ def refuses(name: str) -> bool:
     return name.endswith(".exe")
 
 
-async def shows(screen: Device, name: str) -> bool:
-    return name in await screen(resourceId="shown").get_text()
-
-
-APP = SharingApp("invented", "Sample", parse, kind, truncated, refuses, shows)
+SHOWN = {"res_id": "invented.app:id/shown"}
 TEXTS_ONLY = App("invented", "Sample", parse, kind, truncated)
+sharing = partial(TEXTS_ONLY.sharing, refuses)
+APP = sharing([SHOWN])
 
 
 SCHEMA = APP.schema

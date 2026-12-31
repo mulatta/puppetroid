@@ -77,6 +77,7 @@ testers.runNixOSTest {
           };
           chat = {
             enable = true;
+            sentFileShown = [ { res_id = "${testPackage}:id/shown"; } ];
             clients = lib.mapAttrs (name: token: {
               tokenHash = "sha256:${builtins.hashString "sha256" token}";
               send = if name == "third" then "none" else "listed";
@@ -180,8 +181,8 @@ testers.runNixOSTest {
         write(message, f"--es shortcut {shortcut}")
         machine.wait_until_succeeds(f"puppetroid-invented messages --chat 2003 | wc -l | grep -qx {message}", timeout=60)
 
-    def post_file(name):
-        return call(first, f"'outbox/files?chat_id=2003&client_key={name}&name={name}'", f"--data-binary @/tmp/{name}")
+    def post_file(name, key=None):
+        return call(first, f"'outbox/files?chat_id=2003&client_key={key or name}&name={name}'", f"--data-binary @/tmp/{name}")
 
     def becomes(item, state):
         machine.wait_until_succeeds(
@@ -208,12 +209,34 @@ testers.runNixOSTest {
         assert said_by_the_app("friend-7") == [
             "share: 1 to friend-7",
             f"shared: friend-7 a.png 1048576 image/png {sha256}",
+            "share: left friend-7",
         ], said_by_the_app("friend-7")
         assert post_file("a.png") == (202, queued | {"state": "executed"})
         nothing_stays_behind()
 
+    with subtest("beside an older file, a file is told as sent only when the app has it and shows it"):
+        behaviours = {
+            "again-posts-at-once": "executed",
+            "again-opens-after-5": "executed",
+            "again-asks-first": "unknown",
+            "again-only-peeks": "unknown",
+            "again-never-opens": "unknown",
+            "never-sends": "unknown",
+        }
+        for message, (behaviour, state) in enumerate(behaviours.items(), 4):
+            converse(message, behaviour)
+            status, queued = post_file("a.png", behaviour)
+            assert (status, queued["state"]) == (202, "queued"), (status, queued)
+            becomes(queued, state)
+            assert post_file("a.png", behaviour) == (202, queued | {"state": state})
+            nothing_stays_behind()
+        print(machine.succeed(f"{adb} logcat -d -v epoch -s PuppetroidTestApp:I | grep share"))
+        for behaviour in behaviours:
+            said = [line for line in said_by_the_app(behaviour) if line.startswith("share: ")]
+            assert said == [f"share: 1 to {behaviour}", f"share: left {behaviour}"], said
+
     with subtest("a file whose service was killed after the share is unknown and never goes again"):
-        converse(4, "opens-after-20")
+        converse(10, "opens-after-20")
         status, queued = post_file("b.png")
         assert (status, queued["state"]) == (202, "queued"), (status, queued)
         machine.wait_until_succeeds(f"{adb} logcat -d -s PuppetroidTestApp:I | grep -q 'share: 1 to opens-after-20'", timeout=60)

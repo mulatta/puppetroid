@@ -1,7 +1,7 @@
 import sys
 
-from invented import APP
+from invented import TEXTS_ONLY, sharing
 
 from puppetroid.adapter.chat.cli import main
 
-raise SystemExit(main(APP, sys.argv[1:]))
+raise SystemExit(main(TEXTS_ONLY, sys.argv[1:], sharing))

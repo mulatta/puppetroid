@@ -80,12 +80,17 @@ class ServiceCase(unittest.IsolatedAsyncioTestCase):
         self.addCleanup(logging.getLogger("puppetroid.adapter").removeHandler, quiet)
 
     def service(
-        self, adapter="invented", limits=None, retry_s=0.01, sends_per_minute=None
+        self,
+        adapter="invented",
+        limits=None,
+        retry_s=0.01,
+        sends_per_minute=None,
+        app=APP,
     ):
         link = Link(self.owner.path, adapter, retry_s)
         return Service(
             self.database,
-            APP,
+            app,
             link,
             self.feed,
             self.wake,

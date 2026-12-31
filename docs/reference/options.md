@@ -1233,6 +1233,175 @@ null
 
 
 
+## puppetroid\.adapters\.\<name>\.chat\.sentFileShown
+
+
+
+The nodes that the app shows in a conversation for a file that
+the phone just sent, each as one step of a selector\. The
+adapter tells a file as ` executed ` when the app has read it to
+its end and one of these nodes is on the screen, and otherwise
+as ` unknown `\. With ` [ ] `, the default, clients can send no
+files\. Each file brings the app to the front and opens the
+conversation, so a host turns that on itself, and without a
+node no file could be told as sent\. A node that the app also
+shows for an older file can stand for a file that the app read
+and did not send\. The adapter shares to the app of the grant
+` share ` in ` grants `, and evaluation fails without it\.
+The adapters of ` nixosModules.sms ` and ` nixosModules.kakaotalk `
+take no files, and do not start with a node\. See
+[An app that takes files](\.\./design/chat\.md\#an-app-that-takes-files)\.
+
+
+
+*Type:*
+list of (submodule)
+
+
+
+*Default:*
+
+```nix
+[ ]
+```
+
+
+
+*Example:*
+
+```nix
+[
+  {
+    res_id = "com.example.messenger:id/sent_file";
+  }
+]
+```
+
+*Declared by:*
+ - [nix/modules/adapters/chat\.nix](../../nix/modules/adapters/chat.nix)
+
+
+
+## puppetroid\.adapters\.\<name>\.chat\.sentFileShown\.\*\.class
+
+
+
+The node’s ` class `, as ` screen.read ` names it\.
+
+
+
+*Type:*
+null or non-empty string
+
+
+
+*Default:*
+
+```nix
+null
+```
+
+*Declared by:*
+ - [nix/modules/adapters/chat\.nix](../../nix/modules/adapters/chat.nix)
+
+
+
+## puppetroid\.adapters\.\<name>\.chat\.sentFileShown\.\*\.desc
+
+
+
+The node’s ` desc `, as ` screen.read ` names it\.
+
+
+
+*Type:*
+null or non-empty string
+
+
+
+*Default:*
+
+```nix
+null
+```
+
+*Declared by:*
+ - [nix/modules/adapters/chat\.nix](../../nix/modules/adapters/chat.nix)
+
+
+
+## puppetroid\.adapters\.\<name>\.chat\.sentFileShown\.\*\.index
+
+
+
+Which match in document order, from 0\.
+
+
+
+*Type:*
+null or (unsigned integer, meaning >=0)
+
+
+
+*Default:*
+
+```nix
+null
+```
+
+*Declared by:*
+ - [nix/modules/adapters/chat\.nix](../../nix/modules/adapters/chat.nix)
+
+
+
+## puppetroid\.adapters\.\<name>\.chat\.sentFileShown\.\*\.res_id
+
+
+
+The node’s ` res_id `, as ` screen.read ` names it\.
+
+
+
+*Type:*
+null or non-empty string
+
+
+
+*Default:*
+
+```nix
+null
+```
+
+*Declared by:*
+ - [nix/modules/adapters/chat\.nix](../../nix/modules/adapters/chat.nix)
+
+
+
+## puppetroid\.adapters\.\<name>\.chat\.sentFileShown\.\*\.text
+
+
+
+The node’s ` text `, as ` screen.read ` names it\.
+
+
+
+*Type:*
+null or non-empty string
+
+
+
+*Default:*
+
+```nix
+null
+```
+
+*Declared by:*
+ - [nix/modules/adapters/chat\.nix](../../nix/modules/adapters/chat.nix)
+
+
+
 ## puppetroid\.adapters\.\<name>\.claims
 
 
@@ -3030,8 +3199,6 @@ integer between 1 and 86400 (both inclusive)
 
 ## puppetroid\.devices\.\<name>\.lockOnUnplug
 
-
-
 ` true ` locks the phone when it loses USB power\. The owner installs
 the companion, allows it as a notification listener, and makes it
 a device admin that may only lock the screen\. See
@@ -3205,6 +3372,8 @@ false
 
 
 ## puppetroid\.devices\.\<name>\.serialFile
+
+
 
 A file outside the store that holds the serial of the phone, as
 ` adb devices ` prints it\. The owner’s unit loads it as the credential

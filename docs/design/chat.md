@@ -27,7 +27,7 @@ from the notification that the owner forwards when it arrives, and it
 answers through that notification's reply action. It sends a text without the
 screen. It sends a file only for [an app that takes files](#an-app-that-takes-files),
 through [Android's share](share.md), and has the screen from just before the share
-until the app shows the file.
+until the app has the file and shows it.
 
 ```text
 client --HTTP--> adapter (App + core) --owner.sock--> owner --USB--> phone
@@ -70,31 +70,69 @@ itself, so a parser does not return it.
 
 ### An app that takes files
 
-`puppetroid.adapter.chat.notification.SharingApp` has the fields of `App` and two
-more. An app that gives a plain `App` takes no files. Neither adapter in this
-repository gives a `SharingApp`.
+An adapter's entry point is one line. The one of an app that takes files gives
+`main` what makes `sharing` of its `App`:
 
-| Field | Is |
-| --- | --- |
-| `refuses` | Tells from a file's name whether the app never takes such a file |
-| `shows` | Looks once at the screen and tells whether the file of this name shows in the conversation. It is `async`, and it gets the `d` of [a macro](adapters.md#a-macro) and the name. A `Failed` of the screen counts as a file that does not show yet |
+```python
+def main(argv=None):
+    return puppetroid.adapter.chat.cli.main(APP, argv, partial(APP.sharing, refuses))
+```
+
+`refuses` tells from a file's name whether the app never takes such a file. It is
+all that the app gives. An adapter that gives `main` its `App` alone takes no files.
+Neither adapter in this repository takes files.
+
+The host turns files on. It says which nodes the app shows in a conversation for a
+file that the phone just sent, and gives the adapter a grant of the name `share` for
+the app, which needs neither `tap` nor `text`:
+
+```nix
+puppetroid.adapters.messenger = {
+  grants.share.app = "com.example.messenger";
+  chat.sentFileShown = [ { res_id = "com.example.messenger:id/sent_file"; } ];
+};
+```
+
+Without `chat.sentFileShown` the adapter has no channel for files and refuses each
+one with `no_files`.
 
 The rest is the same for every app. The channel finds the MIME type by the name,
 the package by the grant, and the conversation by the `shortcut_id` of the chat's
 newest notification that has one. A chat without any holds its files back with
-`no_share_target`. The host gives the adapter a grant of the name `share` for the
-app, which needs neither `tap` nor `text` unless `shows` does:
+`no_share_target`.
 
-```nix
-puppetroid.adapters.messenger.grants.share.app = "com.example.messenger";
-```
+### How the channel knows that a file was sent
 
-An adapter's entry point is one line:
+`executed` needs two facts, and each covers what the other cannot say:
 
-```python
-def main(argv=None):
-    return puppetroid.adapter.chat.cli.main(APP, argv)
-```
+1. The app has read the file to its end, as
+   [`files.fetched`](share.md#when-the-app-has-the-file) says. That is a fact of Android
+   about this file of this share.
+2. After that, one of the host's nodes is on the screen.
+
+Prototypes on the Android 14 emulator compared the ways, with an app that
+behaves in each of these manners and shows an older file of the same name:
+
+| The app | Read to its end | Name on the screen | Screen compared before and after | Both facts |
+| --- | --- | --- | --- | --- |
+| Sends at once, or after some seconds | Yes | Yes | New | `executed` |
+| Sends, and shows the file before it reads it | Yes | Yes | Nothing new | `executed` |
+| Sends a picture below others like it | Yes | No | Nothing new | `executed` |
+| Reads the file, then asks a person in a dialog | Yes, but not sent | No | New, but not sent | `unknown`, unless a node also matches an older file and the dialog comes late |
+| Reads the beginning, or never opens the file | No | Yes, but not sent | Nothing new | `unknown` |
+| Reads the file and sends nothing | Yes, but not sent | Yes, but not sent | Nothing new | `unknown`, unless a node also matches an older file |
+
+- The read alone says that the app can send the file. It does not say that it did.
+- The name alone takes an older file for the new one, and a picture shows no name.
+- A comparison of the screen needs a look at the conversation before the app has the
+  file. An app that reads the file before it opens the conversation leaves no moment for
+  it.
+- No code can know how each app shows a file that it sent. So the node is the host's,
+  like a [known popup](screen.md#known-popups).
+
+The rows of an app that reads the file and does not send it are the limit of the two
+facts. The host picks a node that the app does not
+show for an older file, when there is one.
 
 ## The service
 
@@ -189,7 +227,8 @@ class FileChannel(Channel, Protocol):
     ) -> SendResult | None: ...
 ```
 
-It does everything that a person cannot see yet, such as the upload, then calls
+It does everything that a person cannot see yet, such as the upload and the start of
+the server that reads the screen, then calls
 `claim()`, and goes on only when that returns true. `claim()` checks in one
 transaction that the file may still leave, and writes `sending`. When it returns
 false, the function returns `None`. [A file](#a-file) says what an outcome before
@@ -686,7 +725,7 @@ The adapter refuses a file before it reads the body:
 
 | Error | When |
 | --- | --- |
-| `no_files` | The app takes no files. `puppetroid-sms` and `puppetroid-kakaotalk` answer this to each file |
+| `no_files` | The app takes no files, or the host [turned none on](#an-app-that-takes-files). `puppetroid-sms` and `puppetroid-kakaotalk` answer this to each file |
 | `too_large` | The file is larger than the device's `share.maxBytes`. The module passes it to `serve` as `--max-sent-file-bytes` |
 | `unsupported_type` | The app never takes a file of this name |
 
@@ -705,12 +744,15 @@ the simpler designs that fail in `spec/outbox_file_test.qnt`. The way of one fil
 1. The bytes are on the disk of the service, and then the item is in the store.
 2. The file goes to the phone. That needs no screen, and texts of other chats leave
    meanwhile. The item is `queued`.
-3. The channel opens the lease of the screen.
+3. The channel opens the lease of the screen and looks at it once. That starts the
+   server that reads the screen, so the conversation need not stay open for the start.
+   A screen that cannot be read leaves the file `queued`.
 4. The claim: one transaction checks again that the item is the first of its chat,
    that its client may send there, and that its lifetime and the limit of sends
    allow it, and writes `sending`.
-5. The share. The channel looks at the screen for up to 30 seconds until the app
-   shows the file, and leaves the conversation.
+5. The share. The channel waits for up to 30 seconds until the app
+   [has the file and shows it](#how-the-channel-knows-that-a-file-was-sent), and
+   leaves the conversation at once.
 6. The outcome is written.
 
 | What happened | Item |
@@ -718,8 +760,8 @@ the simpler designs that fail in `spec/outbox_file_test.qnt`. The way of one fil
 | Anything went wrong before the claim: the upload broke, the service crashed, the owner was away | `queued`. The file goes again from step 2, after the wait of the service's other retries |
 | The owner refused the share because of its file or the link (`unknown_file`, `incomplete`, `lost`, `not_connected`), or the phone shared nothing for a reason that can pass: `locked`, `asleep` or `lost` | `queued` with the reason. The file goes again from step 2 |
 | The phone shared nothing for another reason, such as `no_handler` or `unknown_shortcut` | `failed` with the reason |
-| The app shows the file | `executed`. The app may still upload it, or fail to |
-| Anything else after the claim: a crash, a broken link, a refusal without such a reason, which can come after the share too, a file that did not show in time | `unknown`, and the service never sends it again |
+| The app read the file to its end, and a node of the host shows it | `executed`. The app may still upload it, or fail to |
+| Anything else after the claim: a crash, a broken link, a refusal without such a reason, which can come after the share too, an app that asks a person first, a file that the app did not read or show in time | `unknown`, and the service never sends it again |
 
 A share that Android runs after a crash finds no file, because the phone deletes the
 file with the connection that put it. A chat that is denied during the upload gets
@@ -729,10 +771,15 @@ Two models cover the outbox with files. TLC went through every state of each set
 and the numbers are the distinct states.
 
 - [`spec/outbox_file.qnt`](../../spec/outbox_file.qnt) has the bodies and the crashes,
-  with one sender for texts and one for files that run at once. It checks that no item
+  with one sender for texts and one for files that run at once. An app that gets a file
+  sends it, asks a person first, who may answer at any time, or never reads it, and an
+  older file matches the host's nodes. The model checks that no item
   goes twice, that each state is true, that a chat keeps its order, and that a file that
-  waits has its body. It has two items in one chat (343,466) and in two chats (260,136).
-  With one item (1,248), each item ends and its body goes.
+  waits has its body. It has two items in one chat (530,346) and in two chats (411,368).
+  With nodes that match no older file, the app may also read a file and send nothing
+  (640,106). With one item (1,592), each item ends and its body goes.
+  `spec/outbox_file_test.qnt` shows which state is false when one of the two facts is
+  enough, and when an app keeps a file beside an older one that matches.
 - [`spec/outbox_lanes.qnt`](../../spec/outbox_lanes.qnt) has the two senders and the
   limit of sends that they share, without bodies and crashes. The link to the owner can
   be lost in a try and between tries. It has at most two files and two texts at once, and

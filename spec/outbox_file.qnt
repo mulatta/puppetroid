@@ -3,6 +3,7 @@ module outbox_file {
   type Content = str
   type Chat = str
   type Kind = str
+  type App = str
 
   const KEYS: Set[Key]
   const FILES: Set[Content]
@@ -16,6 +17,9 @@ module outbox_file {
   const BODY_BEFORE_ROW: bool
   const BODY_PER_REQUEST: bool
   const CHECK_AGAIN_AT_CLAIM: bool
+  const APPS: Set[App]
+  const EVIDENCE: Set[str]
+  const OLDER_FILE_MATCHES: bool
 
   type Row = {
     key: Key,
@@ -24,6 +28,8 @@ module outbox_file {
     body: int,
     state: str,
     claimed: bool,
+    app: App,
+    fetched: bool,
     arrived: int,
     toldFailed: bool,
     toldExecuted: bool,
@@ -53,6 +59,7 @@ module outbox_file {
 
   pure val NOTHING: int = -1
   pure val KINDS: Set[Kind] = Set("text", "file")
+  pure val NO_APP: App = "none"
   pure val NO_UPLOAD: Upload = { phase: "idle", id: NOTHING }
   pure val NO_SENDER: Sender = { phase: "idle", id: NOTHING, result: "" }
   pure val NO_SENDERS: Kind -> Sender = Map("text" -> NO_SENDER, "file" -> NO_SENDER)
@@ -123,7 +130,7 @@ module outbox_file {
       s' = { ...w,
         rows: w.rows.put(w.count, {
           key: q.key, chat: q.chat, content: q.content, body: q.body, state: "queued",
-          claimed: false, arrived: 0, toldFailed: false, toldExecuted: false,
+          claimed: false, app: NO_APP, fetched: false, arrived: 0, toldFailed: false, toldExecuted: false,
         }),
         count: w.count + 1,
       },
@@ -212,12 +219,15 @@ module outbox_file {
     }
   }
 
-  action phoneActs(i: int): bool = all {
+  action phoneActs(i: int, app: App): bool = all {
     s.shares.contains(i),
     val r = s.rows.get(i)
     val runs = r.isFile() implies s.phoneFiles.contains(i)
-    val w = { ...s.withRow(i, { ...r, arrived: if (runs) r.arrived + 1 else r.arrived }),
-      shares: s.shares.exclude(Set(i)) }
+    val reached =
+      if (not(runs)) r
+      else if (r.isFile()) { ...r, app: app, fetched: false }
+      else { ...r, arrived: r.arrived + 1 }
+    val w = { ...s.withRow(i, reached), shares: s.shares.exclude(Set(i)) }
     val sender = s.senderOf(i)
     s' = if (sender.phase == "waiting" and sender.id == i)
         w.withSender(r.kind(), { ...sender,
@@ -226,12 +236,46 @@ module outbox_file {
       else w,
   }
 
-  action seen: bool = {
-    val sender = s.senders.get("file")
+  pure def withFetched(r: Row): Row =
+    { ...r, fetched: true, arrived: if (r.app == "posts") r.arrived + 1 else r.arrived }
+
+  action appFetches(i: int): bool = all {
+    s.ids().contains(i),
+    s.phoneFiles.contains(i),
+    val r = s.rows.get(i)
     all {
+      Set("posts", "asks", "keeps").contains(r.app),
+      not(r.fetched),
+      s' = s.withRow(i, r.withFetched()),
+    },
+  }
+
+  action personAnswers(i: int): bool = all {
+    s.ids().contains(i),
+    val r = s.rows.get(i)
+    all {
+      r.app == "asks",
+      val posting = { ...r, app: "posts" }
+      s' = s.withRow(i, if (r.fetched) posting.withFetched() else posting),
+    },
+  }
+
+  pure def matches(r: Row): bool =
+    not(Set(NO_APP, "asks").contains(r.app)) and (r.arrived > 0 or OLDER_FILE_MATCHES)
+
+  val canBeSeen: bool = {
+    val sender = s.senders.get("file")
+    val r = s.rows.get(sender.id)
+    and {
       sender.phase == "looking",
-      s' = s.withSender("file", { ...sender, phase: "result", result: "arrived" }),
+      EVIDENCE.contains("fetched") implies r.fetched,
+      EVIDENCE.contains("matches") implies r.matches(),
     }
+  }
+
+  action seen: bool = all {
+    canBeSeen,
+    s' = s.withSender("file", { ...s.senders.get("file"), phase: "result", result: "arrived" }),
   }
 
   action notSeen(k: Kind): bool = {
@@ -318,6 +362,7 @@ module outbox_file {
     nondet kind = KINDS.oneOf()
     nondet i = 0.to(MAX_ROWS - 1).oneOf()
     nondet body = 0.to(MAX_BODIES - 1).oneOf()
+    nondet app = APPS.oneOf()
     any {
       storeBody(k, ch, c),
       all { s.requests != Set(), nondet q = s.requests.oneOf() insertRow(q) },
@@ -329,7 +374,9 @@ module outbox_file {
       dropUpload,
       askPhone(kind),
       refusedBefore(kind),
-      phoneActs(i),
+      phoneActs(i, app),
+      appFetches(i),
+      personAnswers(i),
       seen,
       notSeen(kind),
       commit(kind),
@@ -417,6 +464,29 @@ module outbox_file_designed {
     BODY_BEFORE_ROW = true,
     BODY_PER_REQUEST = true,
     CHECK_AGAIN_AT_CLAIM = true,
+    APPS = Set("posts", "asks", "ignores"),
+    EVIDENCE = Set("fetched", "matches"),
+    OLDER_FILE_MATCHES = true,
+  ).*
+}
+
+module outbox_file_new_files {
+  import outbox_file(
+    KEYS = Set("k1", "k2"),
+    FILES = Set("file"),
+    TEXTS = Set("text"),
+    CHATS = Set("x1"),
+    MAX_ROWS = 2,
+    MAX_BODIES = 3,
+    CLAIM_AFTER_UPLOAD = true,
+    CLAIM_STORED = true,
+    UNKNOWN_IS_FINAL = true,
+    BODY_BEFORE_ROW = true,
+    BODY_PER_REQUEST = true,
+    CHECK_AGAIN_AT_CLAIM = true,
+    APPS = Set("posts", "asks", "ignores", "keeps"),
+    EVIDENCE = Set("fetched", "matches"),
+    OLDER_FILE_MATCHES = false,
   ).*
 }
 
@@ -434,6 +504,9 @@ module outbox_file_settles {
     BODY_BEFORE_ROW = true,
     BODY_PER_REQUEST = true,
     CHECK_AGAIN_AT_CLAIM = true,
+    APPS = Set("posts", "asks", "ignores"),
+    EVIDENCE = Set("fetched", "matches"),
+    OLDER_FILE_MATCHES = true,
   ).*
 }
 
@@ -451,5 +524,8 @@ module outbox_file_two_chats {
     BODY_BEFORE_ROW = true,
     BODY_PER_REQUEST = true,
     CHECK_AGAIN_AT_CLAIM = true,
+    APPS = Set("posts", "asks", "ignores"),
+    EVIDENCE = Set("fetched", "matches"),
+    OLDER_FILE_MATCHES = true,
   ).*
 }

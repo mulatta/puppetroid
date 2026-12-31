@@ -4,6 +4,7 @@ import threading
 import unittest
 from unittest import mock
 
+from invented import SHOWN, sharing
 from test_service import WAIT, ServiceCase
 
 from puppetroid.adapter.chat import notification, outbox, service
@@ -18,10 +19,11 @@ SHARED = ("share.send", PACKAGE)
 HOME = ("input.key", "home")
 EXECUTED = (State.EXECUTED, None)
 UNKNOWN = (State.UNKNOWN, None)
+SENDING = State.SENDING
 
 
-def showing(*names):
-    return Screen(PACKAGE, *(View("shown", text=f"invented {n}") for n in names))
+CONVERSATION = Screen(PACKAGE, View("list"))
+WITH_THE_FILE = Screen(PACKAGE, View("list", children=(View("shown"),)))
 
 
 class SharingCase(ServiceCase):
@@ -29,7 +31,7 @@ class SharingCase(ServiceCase):
         await super().asyncSetUp()
         self.enterContext(mock.patch.object(service, "IDLE_S", 0.01))
         self.enterContext(mock.patch.object(notification, "LOOK_AGAIN_S", 0.01))
-        self.owner.after[SHARED] = showing("a.png")
+        self.owner.after[SHARED] = WITH_THE_FILE
 
     def file(self, key="key-1", chat_id="2002", name="a.png", data=b"invented"):
         sha256 = self.bodies.write(f"body-{key}", (data,))
@@ -69,7 +71,6 @@ class Shared(SharingCase):
         await self.live()
         for name in ("notes", "notes.tar.gz"):
             with self.subTest(name=name):
-                self.owner.after[SHARED] = showing(name)
                 await self.ended(self.file(name, name=name), EXECUTED)
                 (file,) = self.owner.shares[-1]["files"]
                 self.assertEqual(file["mime"], "application/octet-stream")
@@ -84,8 +85,8 @@ class Shared(SharingCase):
         await self.ended(queued, EXECUTED)
 
     async def test_file_that_the_app_does_not_show_in_time_is_unknown(self):
-        self.enterContext(mock.patch.object(notification, "LOOK_S", 0.05))
-        for number, screen in enumerate((showing("b.png"), Screen(LAUNCHER))):
+        self.enterContext(mock.patch.object(notification, "LOOK_S", 0))
+        for number, screen in enumerate((CONVERSATION, Screen(LAUNCHER))):
             with self.subTest(shown=screen.app):
                 self.owner.after[SHARED] = screen
                 if number == 0:
@@ -99,6 +100,45 @@ class Shared(SharingCase):
         self.serve()
         await self.live()
         await self.ended(self.file(), EXECUTED)
+
+    async def test_file_that_the_app_reads_late_is_executed(self):
+        self.owner.app_fetches.clear()
+        self.serve()
+        await self.live()
+        queued = self.file()
+        await self.eventually(lambda: self.owner.shares)
+        await asyncio.sleep(0.05)
+        self.assertEqual((self.shown(queued)[0], self.owner.done), (SENDING, [SHARED]))
+        self.owner.app_fetches.set()
+        await self.ended(queued, EXECUTED)
+        self.assertEqual(self.owner.done, [SHARED, HOME])
+
+    async def test_older_file_on_the_screen_does_not_stand_for_the_new_one(self):
+        self.enterContext(mock.patch.object(notification, "LOOK_S", 0))
+        self.owner.app_fetches.clear()
+        self.serve()
+        await self.live()
+        await self.ended(self.file(), UNKNOWN)
+        self.assertEqual(self.owner.done, [SHARED, HOME])
+
+    async def test_any_of_the_nodes_that_the_host_names_shows_the_file(self):
+        app = sharing([{"text": "invented bubble"}, SHOWN])
+        self.serve(app=app)
+        await self.live()
+        await self.ended(self.file(), EXECUTED)
+        self.owner.after[SHARED] = Screen(PACKAGE, View(text="invented bubble"))
+        await self.ended(self.file("key-2"), EXECUTED)
+
+    async def test_screen_that_nobody_can_look_at_gets_no_share(self):
+        self.owner.refuse = {"screen.wait": "the uiautomator server did not start"}
+        self.serve(retry_s=0.05)
+        await self.live()
+        queued = self.file()
+        await self.eventually(lambda: self.shown(queued) == (State.QUEUED, "refused"))
+        self.assertEqual(self.owner.shares, [])
+        self.owner.refuse = {}
+        await self.ended(queued, EXECUTED)
+        self.assertEqual(len(self.owner.shares), 1)
 
     async def test_share_that_nobody_can_vouch_for_is_unknown(self):
         self.owner.share_answers = [{"outcome": "unknown"}]
@@ -195,7 +235,7 @@ class Beside(SharingCase):
                 answered.append(self.answer("invented first", "key-2", "2003"))
 
         self.owner.on_put = answer
-        self.owner.after[SHARED] = Screen(PACKAGE)
+        self.owner.after[SHARED] = CONVERSATION
         async with self.owner._turn:
             queued = self.file()
             await self.eventually(lambda: answered)
@@ -207,7 +247,7 @@ class Beside(SharingCase):
         await self.eventually(lambda: self.shown(second) == EXECUTED)
         self.assertEqual(self.shown(queued)[0], State.SENDING)
         self.assertEqual(self.shown(behind), (State.QUEUED, None))
-        self.owner.show(showing("a.png"))
+        self.owner.show(WITH_THE_FILE)
         await self.ended(queued, EXECUTED)
         await self.ended(behind, EXECUTED)
 
@@ -247,7 +287,7 @@ class Beside(SharingCase):
         self.assertIs(raised.exception, error)
 
     async def test_service_that_stops_waits_for_the_file_that_it_shared(self):
-        self.owner.after[SHARED] = Screen(PACKAGE)
+        self.owner.after[SHARED] = CONVERSATION
         serving = self.serve()
         await self.live()
         queued = self.file()
@@ -255,7 +295,7 @@ class Beside(SharingCase):
         serving.cancel()
         await asyncio.sleep(0.05)
         self.assertFalse(serving.done())
-        self.owner.show(showing("a.png"))
+        self.owner.show(WITH_THE_FILE)
         with self.assertRaises(asyncio.CancelledError):
             await serving
         self.assertEqual(self.shown(queued), EXECUTED)

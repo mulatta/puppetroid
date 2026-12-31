@@ -12,6 +12,9 @@ module designed {
     BODY_BEFORE_ROW = true,
     BODY_PER_REQUEST = true,
     CHECK_AGAIN_AT_CLAIM = true,
+    APPS = Set("posts", "asks", "ignores"),
+    EVIDENCE = Set("fetched", "matches"),
+    OLDER_FILE_MATCHES = true,
   ).* from "./outbox_file"
 
   pure def ask(k: Key, c: Content, n: int): Request = { key: k, chat: "x1", content: c, body: n }
@@ -24,7 +27,8 @@ module designed {
       .then(uploadArrives)
       .then(claim(0))
       .then(askPhone("file"))
-      .then(phoneActs(0))
+      .then(phoneActs(0, "posts"))
+      .then(appFetches(0))
       .then(seen)
       .then(commit("file"))
       .then(removeBody(0))
@@ -40,7 +44,8 @@ module designed {
       .then(uploadArrives)
       .then(claim(0))
       .then(askPhone("file"))
-      .then(phoneActs(0))
+      .then(phoneActs(0, "posts"))
+      .then(appFetches(0))
       .then(seen)
       .then(commit("file"))
       .then(storeBody("k1", "x1", "file"))
@@ -58,7 +63,8 @@ module designed {
       .then(uploadArrives)
       .then(claim(0))
       .then(askPhone("file"))
-      .then(phoneActs(0))
+      .then(phoneActs(0, "posts"))
+      .then(appFetches(0))
       .then(seen)
       .then(commit("file"))
       .expect(and { s.rows.get(0).state == "executed", s.rows.get(0).arrived == 1, safety })
@@ -74,7 +80,8 @@ module designed {
       .then(uploadArrives)
       .then(claim(0))
       .then(askPhone("file"))
-      .then(phoneActs(0))
+      .then(phoneActs(0, "posts"))
+      .then(appFetches(0))
       .then(seen)
       .then(commit("file"))
       .expect(and { s.rows.get(0).state == "executed", s.rows.get(0).arrived == 1, safety })
@@ -92,7 +99,8 @@ module designed {
       .then(uploadArrives)
       .then(claim(0))
       .then(askPhone("file"))
-      .then(phoneActs(0))
+      .then(phoneActs(0, "posts"))
+      .then(appFetches(0))
       .then(seen)
       .then(commit("file"))
       .expect(and { s.rows.get(0).state == "executed", s.rows.get(0).arrived == 1, safety })
@@ -105,7 +113,8 @@ module designed {
       .then(uploadArrives)
       .then(claim(0))
       .then(askPhone("file"))
-      .then(phoneActs(0))
+      .then(phoneActs(0, "posts"))
+      .then(appFetches(0))
       .then(crash)
       .then(start)
       .then(storeBody("k1", "x1", "file"))
@@ -120,10 +129,41 @@ module designed {
       .then(uploadArrives)
       .then(claim(0))
       .then(askPhone("file"))
-      .then(phoneActs(0))
+      .then(phoneActs(0, "posts"))
+      .then(appFetches(0))
       .then(notSeen("file"))
       .then(commit("file"))
       .expect(and { s.rows.get(0).state == "unknown", s.rows.get(0).arrived == 1, safety })
+
+  run appThatAsksFirstLeavesTheFileUnknownTest =
+    init
+      .then(storeBody("k1", "x1", "file"))
+      .then(insertRow(ask("k1", "file", 0)))
+      .then(beginUpload(0))
+      .then(uploadArrives)
+      .then(claim(0))
+      .then(askPhone("file"))
+      .then(phoneActs(0, "asks"))
+      .then(appFetches(0))
+      .expect(not(canBeSeen))
+      .then(notSeen("file"))
+      .then(commit("file"))
+      .then(personAnswers(0))
+      .expect(and { s.rows.get(0).state == "unknown", s.rows.get(0).arrived == 1, safety })
+
+  run appThatNeverOpensTheFileLeavesItUnknownTest =
+    init
+      .then(storeBody("k1", "x1", "file"))
+      .then(insertRow(ask("k1", "file", 0)))
+      .then(beginUpload(0))
+      .then(uploadArrives)
+      .then(claim(0))
+      .then(askPhone("file"))
+      .then(phoneActs(0, "ignores"))
+      .expect(not(canBeSeen))
+      .then(notSeen("file"))
+      .then(commit("file"))
+      .expect(and { s.rows.get(0).state == "unknown", s.rows.get(0).arrived == 0, safety })
 
   run shareThatRunsAfterTheCrashFindsNoFileTest =
     init
@@ -135,7 +175,7 @@ module designed {
       .then(askPhone("file"))
       .then(crash)
       .then(start)
-      .then(phoneActs(0))
+      .then(phoneActs(0, "posts"))
       .expect(and { s.rows.get(0).state == "unknown", s.rows.get(0).arrived == 0, safety })
 
   run chatDeniedInTheUploadGetsNothingTest =
@@ -169,12 +209,13 @@ module designed {
       .then(uploadArrives)
       .then(claim(0))
       .then(askPhone("file"))
-      .then(phoneActs(0))
+      .then(phoneActs(0, "posts"))
+      .then(appFetches(0))
       .then(seen)
       .then(commit("file"))
       .then(claim(1))
       .then(askPhone("text"))
-      .then(phoneActs(1))
+      .then(phoneActs(1, "posts"))
       .then(commit("text"))
       .expect(and { s.rows.get(1).state == "executed", s.rows.get(1).arrived == 1, safety })
 }
@@ -193,6 +234,9 @@ module claim_before_upload {
     BODY_BEFORE_ROW = true,
     BODY_PER_REQUEST = true,
     CHECK_AGAIN_AT_CLAIM = true,
+    APPS = Set("posts", "asks", "ignores"),
+    EVIDENCE = Set("fetched", "matches"),
+    OLDER_FILE_MATCHES = true,
   ).* from "./outbox_file"
 
   pure def ask(k: Key, c: Content, n: int): Request = { key: k, chat: "x1", content: c, body: n }
@@ -221,6 +265,9 @@ module claim_in_memory {
     BODY_BEFORE_ROW = true,
     BODY_PER_REQUEST = true,
     CHECK_AGAIN_AT_CLAIM = true,
+    APPS = Set("posts", "asks", "ignores"),
+    EVIDENCE = Set("fetched", "matches"),
+    OLDER_FILE_MATCHES = true,
   ).* from "./outbox_file"
 
   pure def ask(k: Key, c: Content, n: int): Request = { key: k, chat: "x1", content: c, body: n }
@@ -233,14 +280,16 @@ module claim_in_memory {
       .then(uploadArrives)
       .then(claim(0))
       .then(askPhone("file"))
-      .then(phoneActs(0))
+      .then(phoneActs(0, "posts"))
+      .then(appFetches(0))
       .then(crash)
       .then(start)
       .then(beginUpload(0))
       .then(uploadArrives)
       .then(claim(0))
       .then(askPhone("file"))
-      .then(phoneActs(0))
+      .then(phoneActs(0, "posts"))
+      .then(appFetches(0))
       .expect(and { s.rows.get(0).arrived == 2, not(arrivesAtMostOnce) })
 }
 
@@ -258,6 +307,9 @@ module unknown_goes_again {
     BODY_BEFORE_ROW = true,
     BODY_PER_REQUEST = true,
     CHECK_AGAIN_AT_CLAIM = true,
+    APPS = Set("posts", "asks", "ignores"),
+    EVIDENCE = Set("fetched", "matches"),
+    OLDER_FILE_MATCHES = true,
   ).* from "./outbox_file"
 
   pure def ask(k: Key, c: Content, n: int): Request = { key: k, chat: "x1", content: c, body: n }
@@ -270,14 +322,16 @@ module unknown_goes_again {
       .then(uploadArrives)
       .then(claim(0))
       .then(askPhone("file"))
-      .then(phoneActs(0))
+      .then(phoneActs(0, "posts"))
+      .then(appFetches(0))
       .then(notSeen("file"))
       .then(commit("file"))
       .then(beginUpload(0))
       .then(uploadArrives)
       .then(claim(0))
       .then(askPhone("file"))
-      .then(phoneActs(0))
+      .then(phoneActs(0, "posts"))
+      .then(appFetches(0))
       .expect(and { s.rows.get(0).arrived == 2, not(arrivesAtMostOnce) })
 }
 
@@ -295,6 +349,9 @@ module row_before_body {
     BODY_BEFORE_ROW = false,
     BODY_PER_REQUEST = true,
     CHECK_AGAIN_AT_CLAIM = true,
+    APPS = Set("posts", "asks", "ignores"),
+    EVIDENCE = Set("fetched", "matches"),
+    OLDER_FILE_MATCHES = true,
   ).* from "./outbox_file"
 
   pure def ask(k: Key, c: Content, n: int): Request = { key: k, chat: "x1", content: c, body: n }
@@ -322,6 +379,9 @@ module body_by_content {
     BODY_BEFORE_ROW = true,
     BODY_PER_REQUEST = false,
     CHECK_AGAIN_AT_CLAIM = true,
+    APPS = Set("posts", "asks", "ignores"),
+    EVIDENCE = Set("fetched", "matches"),
+    OLDER_FILE_MATCHES = true,
   ).* from "./outbox_file"
 
   pure def ask(k: Key, c: Content, n: int): Request = { key: k, chat: "x1", content: c, body: n }
@@ -335,7 +395,8 @@ module body_by_content {
       .then(uploadArrives)
       .then(claim(0))
       .then(askPhone("file"))
-      .then(phoneActs(0))
+      .then(phoneActs(0, "posts"))
+      .then(appFetches(0))
       .then(seen)
       .then(commit("file"))
       .then(removeBody(0))
@@ -357,6 +418,9 @@ module no_second_look {
     BODY_BEFORE_ROW = true,
     BODY_PER_REQUEST = true,
     CHECK_AGAIN_AT_CLAIM = false,
+    APPS = Set("posts", "asks", "ignores"),
+    EVIDENCE = Set("fetched", "matches"),
+    OLDER_FILE_MATCHES = true,
   ).* from "./outbox_file"
 
   pure def ask(k: Key, c: Content, n: int): Request = { key: k, chat: "x1", content: c, body: n }
@@ -371,7 +435,8 @@ module no_second_look {
       .then(read(0))
       .then(claim(0))
       .then(askPhone("file"))
-      .then(phoneActs(0))
+      .then(phoneActs(0, "posts"))
+      .then(appFetches(0))
       .expect(and { s.rows.get(0).toldFailed, s.rows.get(0).arrived == 1, not(stateIsTrue) })
 }
 
@@ -389,6 +454,9 @@ module two_chats {
     BODY_BEFORE_ROW = true,
     BODY_PER_REQUEST = true,
     CHECK_AGAIN_AT_CLAIM = true,
+    APPS = Set("posts", "asks", "ignores"),
+    EVIDENCE = Set("fetched", "matches"),
+    OLDER_FILE_MATCHES = true,
   ).* from "./outbox_file"
 
   run bothSendersAreInterruptedAtOnceTest =
@@ -406,7 +474,151 @@ module two_chats {
       .expect(and { s.rows.get(0).state == "sending", s.rows.get(1).state == "sending", s.shares == Set(0, 1), safety })
       .then(crash)
       .then(start)
-      .then(phoneActs(0))
-      .then(phoneActs(1))
+      .then(phoneActs(0, "posts"))
+      .then(phoneActs(1, "posts"))
       .expect(and { s.rows.get(0).state == "unknown", s.rows.get(1).state == "unknown", s.rows.get(0).arrived == 0, s.rows.get(1).arrived == 1, safety })
+}
+
+module fetch_is_enough {
+  import outbox_file(
+    KEYS = Set("k1", "k2"),
+    FILES = Set("file"),
+    TEXTS = Set("text"),
+    CHATS = Set("x1"),
+    MAX_ROWS = 2,
+    MAX_BODIES = 3,
+    CLAIM_AFTER_UPLOAD = true,
+    CLAIM_STORED = true,
+    UNKNOWN_IS_FINAL = true,
+    BODY_BEFORE_ROW = true,
+    BODY_PER_REQUEST = true,
+    CHECK_AGAIN_AT_CLAIM = true,
+    APPS = Set("asks"),
+    EVIDENCE = Set("fetched"),
+    OLDER_FILE_MATCHES = true,
+  ).* from "./outbox_file"
+
+  pure def ask(k: Key, c: Content, n: int): Request = { key: k, chat: "x1", content: c, body: n }
+
+  run fileThatTheAppAsksAboutIsToldAsSentTest =
+    init
+      .then(storeBody("k1", "x1", "file"))
+      .then(insertRow(ask("k1", "file", 0)))
+      .then(beginUpload(0))
+      .then(uploadArrives)
+      .then(claim(0))
+      .then(askPhone("file"))
+      .then(phoneActs(0, "asks"))
+      .then(appFetches(0))
+      .then(seen)
+      .then(commit("file"))
+      .expect(and { s.rows.get(0).state == "executed", s.rows.get(0).arrived == 0, not(stateIsTrue) })
+}
+
+module match_is_enough {
+  import outbox_file(
+    KEYS = Set("k1", "k2"),
+    FILES = Set("file"),
+    TEXTS = Set("text"),
+    CHATS = Set("x1"),
+    MAX_ROWS = 2,
+    MAX_BODIES = 3,
+    CLAIM_AFTER_UPLOAD = true,
+    CLAIM_STORED = true,
+    UNKNOWN_IS_FINAL = true,
+    BODY_BEFORE_ROW = true,
+    BODY_PER_REQUEST = true,
+    CHECK_AGAIN_AT_CLAIM = true,
+    APPS = Set("ignores"),
+    EVIDENCE = Set("matches"),
+    OLDER_FILE_MATCHES = true,
+  ).* from "./outbox_file"
+
+  pure def ask(k: Key, c: Content, n: int): Request = { key: k, chat: "x1", content: c, body: n }
+
+  run olderFileIsTakenForTheNewOneTest =
+    init
+      .then(storeBody("k1", "x1", "file"))
+      .then(insertRow(ask("k1", "file", 0)))
+      .then(beginUpload(0))
+      .then(uploadArrives)
+      .then(claim(0))
+      .then(askPhone("file"))
+      .then(phoneActs(0, "ignores"))
+      .then(seen)
+      .then(commit("file"))
+      .expect(and { s.rows.get(0).state == "executed", s.rows.get(0).arrived == 0, not(stateIsTrue) })
+}
+
+module match_of_new_files {
+  import outbox_file(
+    KEYS = Set("k1", "k2"),
+    FILES = Set("file"),
+    TEXTS = Set("text"),
+    CHATS = Set("x1"),
+    MAX_ROWS = 2,
+    MAX_BODIES = 3,
+    CLAIM_AFTER_UPLOAD = true,
+    CLAIM_STORED = true,
+    UNKNOWN_IS_FINAL = true,
+    BODY_BEFORE_ROW = true,
+    BODY_PER_REQUEST = true,
+    CHECK_AGAIN_AT_CLAIM = true,
+    APPS = Set("keeps"),
+    EVIDENCE = Set("fetched", "matches"),
+    OLDER_FILE_MATCHES = false,
+  ).* from "./outbox_file"
+
+  pure def ask(k: Key, c: Content, n: int): Request = { key: k, chat: "x1", content: c, body: n }
+
+  run fileThatTheAppKeepsIsUnknownTest =
+    init
+      .then(storeBody("k1", "x1", "file"))
+      .then(insertRow(ask("k1", "file", 0)))
+      .then(beginUpload(0))
+      .then(uploadArrives)
+      .then(claim(0))
+      .then(askPhone("file"))
+      .then(phoneActs(0, "keeps"))
+      .then(appFetches(0))
+      .expect(not(canBeSeen))
+      .then(notSeen("file"))
+      .then(commit("file"))
+      .expect(and { s.rows.get(0).state == "unknown", s.rows.get(0).arrived == 0, safety })
+}
+
+module match_of_older_files {
+  import outbox_file(
+    KEYS = Set("k1", "k2"),
+    FILES = Set("file"),
+    TEXTS = Set("text"),
+    CHATS = Set("x1"),
+    MAX_ROWS = 2,
+    MAX_BODIES = 3,
+    CLAIM_AFTER_UPLOAD = true,
+    CLAIM_STORED = true,
+    UNKNOWN_IS_FINAL = true,
+    BODY_BEFORE_ROW = true,
+    BODY_PER_REQUEST = true,
+    CHECK_AGAIN_AT_CLAIM = true,
+    APPS = Set("keeps"),
+    EVIDENCE = Set("fetched", "matches"),
+    OLDER_FILE_MATCHES = true,
+  ).* from "./outbox_file"
+
+  pure def ask(k: Key, c: Content, n: int): Request = { key: k, chat: "x1", content: c, body: n }
+
+  run fileThatTheAppKeepsBesideAnOlderOneIsToldAsSentTest =
+    init
+      .then(storeBody("k1", "x1", "file"))
+      .then(insertRow(ask("k1", "file", 0)))
+      .then(beginUpload(0))
+      .then(uploadArrives)
+      .then(claim(0))
+      .then(askPhone("file"))
+      .then(phoneActs(0, "keeps"))
+      .then(appFetches(0))
+      .then(seen)
+      .then(commit("file"))
+      .expect(and { s.rows.get(0).state == "executed", s.rows.get(0).arrived == 0, not(stateIsTrue) })
 }

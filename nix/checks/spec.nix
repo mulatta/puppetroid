@@ -48,7 +48,7 @@ let
     '';
     outbox_file.script = ''
       tests outbox_file_test.qnt
-      for m in designed two_chats; do
+      for m in designed new_files two_chats; do
         quint verify outbox_file.qnt --main outbox_file_$m --backend tlc \
           --invariants arrivesAtMostOnce aKeyArrivesAtMostOnce stateIsTrue unknownOnlyFromTheShareOn waitingFileIsOnDisk orderWithinChat phoneHoldsOnlyTheUpload
       done

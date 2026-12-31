@@ -366,7 +366,7 @@
     {
       "method": "POST",
       "path": "/v1/outbox/files",
-      "description": "Queues a file and answers 202 with the item as soon as the service has the whole file. The body of the request is the bytes of the file, at least one, and `Content-Length` says how many. The client learns the outcome as it does for a text. `executed` means that the app shows the file in the chat, and not that the app's own upload ended or that the other party received it. A file is refused with `no_files` when the app of this adapter takes none, with `too_large` when it is larger than the device's `share.maxBytes`, and with `unsupported_type` when the app never takes a file of this kind. See [A file](../design/chat.md#a-file).",
+      "description": "Queues a file and answers 202 with the item as soon as the service has the whole file. The body of the request is the bytes of the file, at least one, and `Content-Length` says how many. The client learns the outcome as it does for a text. `executed` means that the app read the whole file and shows it in the chat, and not that the app's own upload ended or that the other party received it. `unknown` means that the file may have reached the chat or not, for example because the app asked a person before it sends, and the service never sends that file again. A file is refused with `no_files` when the app of this adapter takes none or the host turned files off, with `too_large` when it is larger than the device's `share.maxBytes`, and with `unsupported_type` when the app never takes a file of this kind. See [A file](../design/chat.md#a-file).",
       "token": true,
       "content_type": "file",
       "query": {

@@ -5,12 +5,19 @@ import mimetypes
 import sqlite3
 import threading
 import time
-from collections.abc import AsyncGenerator, Awaitable, Callable, Mapping, Sequence
+from collections.abc import AsyncGenerator, Callable, Mapping, Sequence
 from dataclasses import dataclass
 from types import MappingProxyType
 from typing import BinaryIO, Protocol
 
-from puppetroid.adapter import Mismatch, NotSent, Refused, connect, notifications
+from puppetroid.adapter import (
+    Connection,
+    Mismatch,
+    NotSent,
+    Refused,
+    connect,
+    notifications,
+)
 from puppetroid.adapter.chat.channel import (
     Batch,
     Claim,
@@ -53,7 +60,7 @@ from puppetroid.adapter.notifications import (
     reply_target,
     share_target,
 )
-from puppetroid.adapter.screen import Device, SharedFile
+from puppetroid.adapter.screen import KEYS, Device, Selector, SharedFile
 from puppetroid.adapter.screen import Failed as NotDone
 
 NO_REPLY_TARGET = "no_reply_target"
@@ -66,8 +73,9 @@ SHARE = "share"
 PASSING = frozenset({"locked", "asleep", "lost"})
 REFUSED_UNSHARED = frozenset({"unknown_file", "incomplete", "lost", NOT_CONNECTED})
 TYPES = mimetypes.MimeTypes()
-LOOK_S = 30.0
-LOOK_AGAIN_S = 0.5
+LOOK_S = 30
+LOOK_AGAIN_S = 0.1
+NAMES = {field: key for key, field in KEYS.items()}
 
 TARGETS = """
 CREATE TABLE notification_targets (
@@ -147,6 +155,19 @@ class App:
     def channel(self, link: Link) -> "NotificationChannel":
         return NotificationChannel(
             self, Notifications(link.adapter, link.socket, link.retry_s)
+        )
+
+    def sharing(
+        self, refuses: Callable[[str], bool], shown: Sequence[Selector]
+    ) -> "SharingApp":
+        return SharingApp(
+            self.name,
+            self.title,
+            self.parse,
+            self.kind,
+            self.truncated,
+            refuses,
+            shown,
         )
 
 
@@ -254,7 +275,7 @@ class NotificationChannel:
 @dataclass(frozen=True, slots=True)
 class SharingApp(App):
     refuses: Callable[[str], bool]
-    shows: Callable[[Device, str], Awaitable[bool]]
+    shown: Sequence[Selector]
 
     def channel(self, link: Link) -> "SharingChannel":
         source = Notifications(link.adapter, link.socket, link.retry_s)
@@ -264,7 +285,9 @@ class SharingApp(App):
 class SharingChannel(NotificationChannel):
     def __init__(self, app: SharingApp, source: Source, link: Link) -> None:
         super().__init__(app, source)
-        self._shows = app.shows
+        self._shown = [
+            {NAMES[field]: value for field, value in node.items()} for node in app.shown
+        ]
         self._link = link
 
     async def send_file(
@@ -288,14 +311,20 @@ class SharingChannel(NotificationChannel):
                 phone.put_file(name, mime, body) as file,
                 phone.screen(SHARE) as screen,
             ):
+                await self._shows(screen)
                 if not claim():
                     return None
-                return await self._share(screen, shortcut, file, name, ref)
+                return await self._share(phone, screen, shortcut, file, ref)
         finally:
             await phone.close()
 
     async def _share(
-        self, screen: Device, shortcut: str, file: SharedFile, name: str, ref: str
+        self,
+        phone: Connection,
+        screen: Device,
+        shortcut: str,
+        file: SharedFile,
+        ref: str,
     ) -> SendResult:
         try:
             shared = await screen.share(shortcut, [file], ref)
@@ -307,19 +336,29 @@ class SharingChannel(NotificationChannel):
             case {"outcome": "failed"}:
                 return Failed(shared.get("reason"))
         try:
-            seen = shared["outcome"] == "executed" and await self._seen(screen, name)
+            seen = shared["outcome"] == "executed" and await self._sent(
+                phone, screen, file
+            )
         finally:
             with contextlib.suppress(Refused, ConnectionError, NotDone):
                 await screen.press("home")
         return Executed() if seen else Unknown()
 
-    async def _seen(self, screen: Device, name: str) -> bool:
+    async def _sent(self, phone: Connection, screen: Device, file: SharedFile) -> bool:
         ends = time.monotonic() + LOOK_S
-        while time.monotonic() < ends:
-            with contextlib.suppress(NotDone):
-                if await self._shows(screen, name):
-                    return True
+        if not await phone.fetched(file, LOOK_S):
+            return False
+        while not await self._shows(screen):
+            if time.monotonic() >= ends:
+                return False
             await asyncio.sleep(LOOK_AGAIN_S)
+        return True
+
+    async def _shows(self, screen: Device) -> bool:
+        for node in self._shown:
+            with contextlib.suppress(NotDone):
+                if await screen(**node).exists:
+                    return True
         return False
 
 

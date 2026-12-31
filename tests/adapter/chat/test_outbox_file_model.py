@@ -9,7 +9,7 @@ import unittest
 from pathlib import Path
 from urllib.parse import urlencode
 
-from invented import APP, posted
+from invented import APP, SHOWN, posted
 from test_live import TOKEN, WAIT, LiveCase
 
 from puppetroid.adapter.chat.cli import main
@@ -31,7 +31,7 @@ class Designed(LiveCase):
         self.enterContext(contextlib.redirect_stderr(io.StringIO()))
         self.owner.after[SHARED] = Screen(PACKAGE, View("shown", text="a.png"))
         self.owner.post(posted(1, 3001))
-        self.adapter = await self.start_adapter()
+        await self.start()
         await self.eventually(lambda: self.owner.acks)
 
     async def eventually(self, check):
@@ -44,7 +44,8 @@ class Designed(LiveCase):
         await self.adapter.wait()
 
     async def start(self):
-        self.adapter = await self.start_adapter()
+        shown = json.dumps(SHOWN)
+        self.adapter = await self.start_adapter("--sent-file-shown", shown)
 
     def post_file(self, key):
         given = {"chat_id": "2002", "client_key": key, "name": "a.png"}
@@ -165,6 +166,22 @@ class Designed(LiveCase):
 
     async def test_file_that_nobody_saw_is_unknown(self):
         self.owner.after[SHARED] = Screen(PACKAGE)
+        queued = await self.file()
+        await self.ends(queued, UNKNOWN)
+        self.assert_shared(1)
+        await self.nothing_stays_behind()
+
+    async def test_app_that_asks_first_leaves_the_file_unknown(self):
+        self.owner.after[SHARED] = Screen(PACKAGE, View("ask", text="a.png?"))
+        queued = await self.file()
+        await self.ends(queued, UNKNOWN)
+        self.owner.show(Screen(PACKAGE, View("shown", text="a.png")))
+        await asyncio.sleep(0.2)
+        self.assertEqual(await self.state_of(queued), UNKNOWN)
+        self.assert_shared(1)
+
+    async def test_app_that_never_opens_the_file_leaves_it_unknown(self):
+        self.owner.app_fetches.clear()
         queued = await self.file()
         await self.ends(queued, UNKNOWN)
         self.assert_shared(1)

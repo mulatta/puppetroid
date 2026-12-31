@@ -84,6 +84,25 @@ let
       };
     };
 
+  sharing =
+    settings:
+    machine {
+      adapters.invented = lib.mkMerge [
+        {
+          device = "phone1";
+          package = invented;
+          chat = {
+            enable = true;
+            clients.first = {
+              tokenHash = hash "0";
+              send = "listed";
+            };
+          };
+        }
+        settings
+      ];
+    };
+
   served = chat {
     listen = "10.0.0.1:7441";
     clients.second = {
@@ -1509,6 +1528,32 @@ assert expect "an operator who is an adapter's user"
   }))
   [
     "puppetroid.operators: puppetroid-texts is the user of adapter texts, and an adapter's user is no operator."
+  ];
+assert expect "the nodes of a sent file on the command line" (lib.hasInfix
+  (lib.concatMapStringsSep " " builtins.toJSON [
+    "--sent-file-shown"
+    ''{"res_id":"com.example.messenger:id/sent"}''
+    "--sent-file-shown"
+    ''{"index":0,"text":"sent"}''
+  ])
+  (sharing {
+    grants.share.app = "com.example.messenger";
+    chat.sentFileShown = [
+      { res_id = "com.example.messenger:id/sent"; }
+      {
+        text = "sent";
+        index = 0;
+      }
+    ];
+  }).systemd.services.puppetroid-invented.serviceConfig.ExecStart
+) true;
+assert expect "files without a grant, and a node that names nothing"
+  (failed (sharing {
+    chat.sentFileShown = [ { index = 0; } ];
+  }))
+  [
+    "puppetroid.adapters.invented.chat.sentFileShown: the adapter shares a file to the app of grants.share, which is not set."
+    "puppetroid.adapters.invented.chat.sentFileShown: a node needs a text, a desc, a res_id or a class."
   ];
 assert expect "an adapter named like a command of the CLI"
   (failed (machine {

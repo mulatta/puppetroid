@@ -11,7 +11,17 @@ import tempfile
 import unittest
 from pathlib import Path
 
-from invented import APP, ID, RIGHTS, picture, posted, ready, rights, unready
+from invented import (
+    APP,
+    ID,
+    RIGHTS,
+    SHOWN,
+    picture,
+    posted,
+    ready,
+    rights,
+    unready,
+)
 
 from puppetroid.adapter.chat.cli import database, main
 from puppetroid.adapter.chat.model import ChatClients, Kept
@@ -206,15 +216,21 @@ class Largest(LiveCase):
             connection.request("POST", path, data, headers)
             return connection.getresponse().status
 
-    async def test_service_refuses_a_file_over_the_size_that_it_is_told(self):
-        await self.start_adapter("--max-sent-file-bytes", "10")
+    async def statuses(self, *sizes):
         while True:
             try:
-                statuses = [self.post(b"x" * size) for size in (11, 10)]
-                break
+                return [self.post(b"x" * size) for size in sizes]
             except ConnectionRefusedError:
                 await asyncio.sleep(0.01)
-        self.assertEqual(statuses, [413, 202])
+
+    async def test_service_refuses_a_file_over_the_size_that_it_is_told(self):
+        shown = ("--sent-file-shown", json.dumps(SHOWN))
+        await self.start_adapter(*shown, "--max-sent-file-bytes", "10")
+        self.assertEqual(await self.statuses(11, 10), [413, 202])
+
+    async def test_service_that_is_told_no_sign_of_a_sent_file_takes_none(self):
+        await self.start_adapter()
+        self.assertEqual(await self.statuses(10), [415])
 
 
 class Journal(LiveCase):

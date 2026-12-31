@@ -12,6 +12,10 @@ let
   program = name: a: lib.getExe' a.package "puppetroid-${name}";
 
   checkClients = import ./clients.nix { inherit lib; };
+
+  selectorStep = import ../selector-step.nix { inherit lib; };
+
+  given = lib.filterAttrs (_: value: value != null);
 in
 {
   options.puppetroid.adapters = mkOption {
@@ -97,6 +101,27 @@ in
                 The bytes of received files that the adapter keeps in all, in
                 `files` under its state directory. Over this total the oldest
                 files go, and their messages say `evicted`.
+              '';
+            };
+            sentFileShown = mkOption {
+              type = types.listOf selectorStep;
+              default = [ ];
+              example = [ { res_id = "com.example.messenger:id/sent_file"; } ];
+              description = ''
+                The nodes that the app shows in a conversation for a file that
+                the phone just sent, each as one step of a selector. The
+                adapter tells a file as `executed` when the app has read it to
+                its end and one of these nodes is on the screen, and otherwise
+                as `unknown`. With `[ ]`, the default, clients can send no
+                files. Each file brings the app to the front and opens the
+                conversation, so a host turns that on itself, and without a
+                node no file could be told as sent. A node that the app also
+                shows for an older file can stand for a file that the app read
+                and did not send. The adapter shares to the app of the grant
+                `share` in {option}`grants`, and evaluation fails without it.
+                The adapters of `nixosModules.sms` and `nixosModules.kakaotalk`
+                take no files, and do not start with a node. See
+                [An app that takes files](../design/chat.md#an-app-that-takes-files).
               '';
             };
             clients = mkOption {
@@ -195,6 +220,14 @@ in
               assertion = a.chat.maxFileBytes <= a.chat.maxTotalBytes;
               message = "${at}.chat.maxFileBytes is above maxTotalBytes, so the adapter would not start.";
             }
+            {
+              assertion = a.chat.sentFileShown != [ ] -> a.grants ? share;
+              message = "${at}.chat.sentFileShown: the adapter shares a file to the app of grants.share, which is not set.";
+            }
+            {
+              assertion = lib.all (node: given (removeAttrs node [ "index" ]) != { }) a.chat.sentFileShown;
+              message = "${at}.chat.sentFileShown: a node needs a text, a desc, a res_id or a class.";
+            }
           ]
           ++ checkClients "${at}.chat" a.chat.clients
         ) adapters
@@ -238,6 +271,10 @@ in
                 "--max-sent-file-bytes"
                 (toString cfg.devices.${a.device}.share.maxBytes)
               ]
+              ++ lib.concatMap (node: [
+                "--sent-file-shown"
+                (builtins.toJSON (given node))
+              ]) a.chat.sentFileShown
               ++ lib.optionals (a.chat.sendsPerMinute != null) [
                 "--sends-per-minute"
                 (toString a.chat.sendsPerMinute)

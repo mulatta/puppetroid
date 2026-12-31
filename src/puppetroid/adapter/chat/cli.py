@@ -17,7 +17,7 @@ from pathlib import Path
 
 from puppetroid.adapter import COMMAND_FD, SOCKET
 from puppetroid.adapter.chat import api
-from puppetroid.adapter.chat.channel import Adapter, Link
+from puppetroid.adapter.chat.channel import Adapter, Link, Sharing
 from puppetroid.adapter.chat.feed import Feed
 from puppetroid.adapter.chat.files import MAX_FILE, MAX_SENT, MAX_TOTAL, Files
 from puppetroid.adapter.chat.model import (
@@ -53,6 +53,8 @@ from puppetroid.adapter.clients import (
     declared_client,
     listen_address,
 )
+from puppetroid.adapter.screen import Selector
+from puppetroid.adapter.selector import SelectorError, parse_selector
 from puppetroid.adapter.state import alone
 from puppetroid.adapter.stderr import STDERR
 
@@ -81,7 +83,7 @@ def bodies(state_dir: Path) -> Files:
     return Files(state_dir / "outgoing")
 
 
-def parser(app: Adapter) -> argparse.ArgumentParser:
+def parser(app: Adapter, files: bool = False) -> argparse.ArgumentParser:
     root = argparse.ArgumentParser(prog=f"puppetroid-{app.name}")
     root.add_argument(
         "--state-dir",
@@ -169,6 +171,17 @@ def parser(app: Adapter) -> argparse.ArgumentParser:
         help="the largest file that a client sends, which is the device's"
         " share.maxBytes (default: %(default)s)",
     )
+    if files:
+        serve.add_argument(
+            "--sent-file-shown",
+            action="append",
+            type=_node,
+            default=[],
+            metavar="JSON",
+            help="a node that the app shows in a conversation for a file that it just"
+            ' sent, as one step of a selector, such as {"res_id": "…"}. Give it once'
+            " for each such node. Without it the service takes no files",
+        )
     serve.add_argument(
         "--socket",
         type=Path,
@@ -364,8 +377,10 @@ def command(root: argparse.ArgumentParser, args: argparse.Namespace) -> str:
     return " ".join(names)
 
 
-def main(app: Adapter, argv: Sequence[str] | None = None) -> int:
-    root = parser(app)
+def main(
+    app: Adapter, argv: Sequence[str] | None = None, sharing: Sharing | None = None
+) -> int:
+    root = parser(app, files=sharing is not None)
     args = root.parse_args(argv)
     if COMMAND_FD in os.environ:
         os.write(int(os.environ[COMMAND_FD]), command(root, args).encode())
@@ -389,6 +404,8 @@ def main(app: Adapter, argv: Sequence[str] | None = None) -> int:
                     root.error(f"{option} names {name}, which no --client declares")
             for name in sorted(set(named) - set(sending)):
                 root.error(f"no --send says where {name} sends")
+            if sharing is not None and args.sent_file_shown:
+                app = sharing(args.sent_file_shown)
             return _serve(app, args)
         case "account":
             return _reset(args.state_dir, app.schema)
@@ -942,6 +959,19 @@ def _sender(value: str) -> tuple[str, Send]:
             "a client sends as NAME=none, NAME=listed or NAME=any"
         )
     return client_name(name), Send(send)
+
+
+def _node(value: str) -> Selector:
+    try:
+        node = json.loads(value)
+        parse_selector(node, "the node")
+    except ValueError:
+        raise argparse.ArgumentTypeError(f"{value!r} is not JSON") from None
+    except SelectorError as e:
+        raise argparse.ArgumentTypeError(str(e)) from None
+    if "within" in node:
+        raise argparse.ArgumentTypeError("the node has no field 'within'")
+    return node
 
 
 def _seconds(value: str) -> int:
