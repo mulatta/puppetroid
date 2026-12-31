@@ -369,7 +369,7 @@ U4 to U6 give the link to the owner.
       pairing. The VM check `audio-bond` pairs with the Android 14 emulator
       twice, once with no bond and again after only the host loses its bond.
       A nearby device has the host's name followed by six digits. The check
-      verifies that a call which no adapter answered or placed ends, and the route when
+      verifies that a call which no adapter placed ends, and the route when
       the adapter answers and when an app call puts the adapter's call on hold.
 
 ## K5: the call service

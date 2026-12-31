@@ -217,8 +217,9 @@ A short app call can end before Android reports the change of mode. In an
 Android 14 VM the report arrived 263 milliseconds after the app call ended.
 The companion could not tell that late report from a new hidden call, so it
 left the phone call on hold. The `audio-bond` check waits for the app's mode
-before ending its call and checks that an adapter with an open audio
-connection can resume after 12 seconds on hold.
+before ending its call and checks that the adapter's call has its audio on the
+host again. The `calls-service` check holds a call for 12 seconds and checks
+that its audio goes on.
 
 In the prototype the call was active 2.1 seconds after the app's call was over,
 and SCO opened 2.0 seconds after the owner wanted the link again. After
@@ -1065,7 +1066,7 @@ which `spec/call.qnt` has, and the write turn, which `spec/write_turn.qnt` has.
 | The VM check `audio-link-classic-bus` | The bus policy again, for calls and for signals, with the classic bus daemon in place of dbus-broker |
 | The VM check `audio-link-faults`, with the fake phone | Each part that is killed or hangs in a call, a phone that leaves, a BlueZ that is stuck, a radio that is off while no helper or no owner runs, and a crash that leaves no memory on the disk |
 | The VM check `audio-link-waits`, with the fake phone | A phone that answers late or never in the handshake or opens no channel, a phone that opens no SCO for a call, a phone that opens the profile before the host does, a phone that leaves 100 times as soon as the profile is open, which crashes a BlueALSA without the patch of `nix/packages/bluealsa-rfcomm-thread.patch`, and a phone that is away for two minutes |
-| The VM check `audio-bond`, with the Android 14 emulator | The owner pairs a phone with no bond by itself, and again after the host lost its bond. It picks the host and not a nearby device whose name is the host's name and six digits. The link is up while nobody calls. An adapter answers five calls through it, and the check prints how long each answer took. A call that no adapter answered and one that none placed end by themselves while the link stays up. The call of an app is on the phone |
+| The VM check `audio-bond`, with the Android 14 emulator | The owner pairs a phone with no bond by itself, and again after the host lost its bond. It picks the host and not a nearby device whose name is the host's name and six digits. The link is up while nobody calls. An adapter answers five calls through it, and the check prints how long each answer took. The adapter hears of a call that no adapter placed, which ends by itself while the link stays up. The call of an app is on the phone |
 | The real phone, one session of about 15 minutes | One UI's pages, the IDs of the buttons and of the passkey, and the package, the bond made by the owner, and the details screen for contacts and messages |
 | The real phone, a few calls | The time from `call.answer` to audio, and how long the phone rings. The operator hears a tone of a test adapter. A call taken in a messenger during a held call has its audio on the phone. Whether the build plays `USAGE_VOICE_COMMUNICATION` in a phone call |
 | The real phone, a day | Whether the phone or its vendor's power saving drops the link while nobody calls, and how soon it is back. What the link that stays up costs the battery |

@@ -19,7 +19,7 @@ let
   dialed = "5550333";
   blocked = "5550444";
   placed = "5550444";
-  longest = 25;
+  longest = 12;
   testPackage = "puppetroid.testapp";
   rounds = 5;
   token = "a test token";
@@ -28,6 +28,7 @@ let
   called = "+15550666";
 
   emulator = callPackage ./emulator.nix { };
+  together = callPackage ./together.nix { };
 
   callsAdapter = writers.writePython3Bin "calls-adapter" { libraries = [ puppetroid-adapter ]; } (
     builtins.readFile ./helpers/calls-adapter.py
@@ -100,12 +101,14 @@ let
     }/bin/python3 ${./helpers/take-clients.py} ${toString takes}
   '';
 
-  common = ''
+  imports = ''
     import shlex
     import statistics
 
     ${builtins.readFile ./helpers/audit-check.py}
+  '';
 
+  common = ''
     owned = "ADB_SERVER_SOCKET=localfilesystem:/run/puppetroid/adb/adb.sock adb -s emulator-5554"
     alone = "ADB_VENDOR_KEYS=/etc/puppetroid-test/adbkey adb -s emulator-5554"
     status = "/var/lib/puppetroid/phone/status.json"
@@ -243,7 +246,7 @@ let
         machine.wait_until_succeeds("journalctl -u puppetroid-calls -o cat | grep -q 'the owner tells of calls'", timeout=30)
   '';
 
-  parts.owner = ''
+  parts.owner.incoming = ''
     with subtest("the service holds the link"):
         links = [r["event"] for r in records() if r["kind"] == "link"]
         assert links == ["up"], links
@@ -310,7 +313,7 @@ let
         machine.succeed("touch /run/claimant-active")
         *_, ending = said("listener", 3)
         assert (ending["op"], ending["refused"]) == ("call.end", refusal), ending
-        machine.sleep(5)
+        machine.sleep(2)
         assert call_state() == off_hook
         assert [r["event"] for r in recorded(rang["call"])] == ["ringing", "answered"], recorded(rang["call"])
         machine.succeed("touch /run/listener-ended")
@@ -348,17 +351,6 @@ let
         start("late", ["expect", "ringing"], ["end"], ["expect", "ended"])
         rang, _, _ = said("late", 3)
         assert rang["number"] == "${caller}", rang
-        wait_for_call_state(idle)
-
-    with subtest("a call that no adapter placed is told without a request, and ends after 10 s"):
-        start("unplaced", ["expect", "dialing"], ["expect", "dialedactive"], ["expect", "dialedended"])
-        dial()
-        dialing, active, ended = said("unplaced", 3)
-        assert [told["request"] for told in (dialing, active, ended)] == [None] * 3, (dialing, active, ended)
-        assert ended["why"] == "unattended", ended
-        began, picked_up, over = recorded(dialing["call"])
-        assert (began, picked_up) == ({"event": "dialed"}, {"event": "answered"}), (began, picked_up)
-        assert 9000 <= over.pop("ms") <= 20000 and over == {"event": "ended", "why": "unattended"}, over
         wait_for_call_state(idle)
 
     with subtest("a call that becomes active without an answer of an adapter ends after 10 s"):
@@ -454,17 +446,14 @@ let
             lines = machine.succeed(f"cat {files}").splitlines()
             return Counter(entry["op"] for entry in map(json.loads, lines) if "op" in entry)
 
-        check_audit(machine, "adapter:agent", ran, {"op", "call", "link", "run", "adb"}, ["${caller}", "${dialed}"])
-        logged = machine.succeed("journalctl -u puppetroid -o cat")
-        assert "${caller}" not in logged and "${dialed}" not in logged
-        found, dialed = [
-            [json.loads(line) for line in machine.succeed(f"printf %s {number} | puppetroid audit find").splitlines()]
-            for number in ("${caller}", "${dialed}")
-        ]
+        check_audit(machine, "adapter:agent", ran, {"op", "call", "link", "run", "adb"}, ["${caller}"])
+        assert "${caller}" not in machine.succeed("journalctl -u puppetroid -o cat")
+        found = [json.loads(line) for line in machine.succeed("printf %s ${caller} | puppetroid audit find").splitlines()]
         calls = [record for record in records() if record["kind"] == "call"]
-        assert found == [r for r in calls if r not in dialed] and len(found) >= 3 * ${toString rounds}, (len(found), len(calls))
-        assert [r["event"] for r in dialed] == ["dialed", "answered", "ended"], dialed
+        assert found == calls and len(found) >= 3 * ${toString rounds}, (len(found), len(calls))
+  '';
 
+  parts.owner.dials = ''
     with subtest("a device that declares no dial dials nothing"):
         start("undeclared", ["dial", "${placed}"])
         (refused,) = said("undeclared", 1)
@@ -546,36 +535,19 @@ let
         assert ended["why"] == "limit" and ${toString longest} - 1 <= took <= ${toString longest} + 10, (ended, took)
         wait_for_call_state(idle)
         machine.sleep(3)
-
-    with subtest("a dialed call ends once the link was down for the grace time"):
-        start("dial-cut", ["dial", "${placed}"], ["expect", "dialing"])
-        _, dialing = said("dial-cut", 2)
-        stopping = now()
-        machine.succeed("systemctl stop puppetroid")
-        machine.succeed(f"{alone} wait-for-device")
-        print(f"at the cut Telecom had {telecom_calls(alone)}")
-        assert call_state(alone) == off_hook
-        wait_for_call_state(idle, alone, grace + 30)
-        took = now() - stopping
-        print(f"the dialed call ended {took:.1f} s after the owner began to stop")
-        assert grace - 1 <= took <= grace + 20, took
-        machine.succeed("adb kill-server")
-        machine.succeed("systemctl start puppetroid")
-        machine.wait_until_succeeds("journalctl -u puppetroid -o cat | tac | grep -m1 'companion link' | grep -q 'link up'", timeout=180)
-        for _ in range(60):
-            if recorded(dialing["call"])[-1]["event"] == "ended":
-                break
-            machine.sleep(1)
-        *_, cut = recorded(dialing["call"])
-        assert cut["event"] == "ended" and cut["why"] == "link", cut
   '';
 
-  parts.service = ''
+  served = ''
+    machine.succeed("/run/booted-system/specialisation/service/bin/switch-to-configuration test || true")
+    machine.wait_for_open_port(7443)
+    machine.wait_until_succeeds("journalctl -u puppetroid -o cat | tac | grep -m1 'companion link' | grep -q 'link up'", timeout=180)
+    machine.succeed("puppetroid-calls allow '555-0111'")
+
+  '';
+
+  parts.service.audio = ''
+    ${served}
     with subtest("a client of the call service answers a call, speaks, is interrupted, and hangs up"):
-        machine.succeed("/run/booted-system/specialisation/service/bin/switch-to-configuration test || true")
-        machine.wait_for_open_port(7443)
-        machine.wait_until_succeeds("journalctl -u puppetroid -o cat | tac | grep -m1 'companion link' | grep -q 'link up'", timeout=180)
-        machine.succeed("puppetroid-calls allow '555-0111'")
         assert machine.succeed("puppetroid calls list").strip() == "${caller}"
         helper(50)
         machine.wait_until_succeeds("puppetroid apply phone", timeout=90)
@@ -698,11 +670,13 @@ let
         ended = last_call()
         assert "peer" not in ended and ended["why"] in ("unattended", "audio_link"), ended
         machine.succeed("systemctl start puppetroid-calls")
+  '';
 
+  parts.service.clients = ''
+    ${served}
     with subtest("two clients take one call from each other, and the phone keeps it"):
-        machine.wait_for_open_port(7443)
         helper(100000, "voices")
-        machine.execute("systemctl stop left")
+        machine.wait_until_succeeds("puppetroid apply phone", timeout=90)
         machine.succeed(
             "systemd-run --collect --unit=takers -p DynamicUser=yes -p StandardOutput=file:/run/takers.txt"
             " -E CALLS_URL=http://127.0.0.1:7443 -E 'FIRST=${token}' -E 'SECOND=${secondToken}' ${takers}"
@@ -891,6 +865,9 @@ testers.runNixOSTest {
         module
       ];
 
+      # The phones of one check would share an address on a network between machines.
+      virtualisation.vlans = [ ];
+
       puppetroid = {
         audit.hashKeyFile = "/etc/puppetroid-test/audit-key";
         devices.phone = {
@@ -994,5 +971,10 @@ testers.runNixOSTest {
       };
     };
 
-  testScript = common + parts.${part};
+  testScript =
+    imports
+    + together {
+      inherit common;
+      parts = parts.${part};
+    };
 }

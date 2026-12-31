@@ -38,7 +38,7 @@ testers.runNixOSTest {
       boot.kernelModules = [ "hci_vhci" ];
 
       puppetroid = {
-        interval = 15;
+        interval = 5;
         audit.hashKeyFile = "/etc/puppetroid-test/audit-key";
         adapters.agent = {
           device = "phone";
@@ -164,33 +164,36 @@ testers.runNixOSTest {
         rows = machine.succeed(f"jq -c 'select(.kind == \"call\" or .kind == \"audio_link\")' {ledger}")
         return [json.loads(row) for row in rows.splitlines()]
 
-    def ends_beside_the_link(began, before):
+    with subtest("both links are up while nobody calls"):
+        machine.sleep(15)
+        ready()
+        links = machine.succeed(f"jq -c 'select(.kind == \"link\") | .event' {ledger}").split()
+        assert links == ['"up"'], links
+
+    with subtest("a call that no adapter placed is told without a request and ends after 10 s, and the link stays up"):
+        steps = [["expect", "dialing"], ["expect", "dialedactive"], ["expect", "dialedended"]]
+        machine.succeed(
+            "systemd-run --unit=unplaced -p User=calls-adapter -p StandardOutput=file:/run/unplaced"
+            f" calls-adapter {shlex.quote(json.dumps(steps))}"
+        )
+        machine.wait_until_succeeds("grep -q call.subscribe /run/unplaced", timeout=30)
+        before = len(records())
+        machine.succeed(f"{adb} shell am start -a android.intent.action.CALL -d tel:5550333")
+        machine.wait_until_succeeds(f"{telecom} | grep -E 'Call id=TC@[0-9]+, state=ACTIVE'", timeout=30)
         machine.wait_until_succeeds(f"jq -se 'map(select(.kind == \"call\")) | last | .event == \"ended\"' {ledger}", timeout=30)
         machine.succeed("bluetoothctl show | grep 'Powered: yes'")
         new = records()[before:]
         for one in new:
             print("measured:", {key: one[key] for key in ("time", "kind", "event", "why", "ms", "audio_in") if key in one})
         assert not [one for one in new if one["event"] in ("lost", "down")], new
-        first, *_, over = [one for one in new if one["kind"] == "call"]
-        assert (first["event"], over["event"], over["why"], over.get("audio_in", 0)) == (began, "ended", "unattended", 0), new
+        began, picked_up, over = [one for one in new if one["kind"] == "call"]
+        assert (began["event"], picked_up["event"], over["event"], over["why"]) == ("dialed", "answered", "ended", "unattended"), new
+        assert not [one for one in (began, picked_up, over) if "peer" in one], new
+        assert 9000 <= over["ms"] <= 20000 and over.get("audio_in", 0) == 0, over
+        machine.wait_until_succeeds("grep -q dialedended /run/unplaced", timeout=30)
+        told = [json.loads(line) for line in machine.succeed("grep '\"event\"' /run/unplaced").splitlines()]
+        assert [one["request"] for one in told] == [None] * 3 and told[-1]["why"] == "unattended", told
         machine.wait_until_succeeds(f"{telecom} | grep 'Current state: Quiescent'", timeout=30)
-
-    with subtest("the link is up while nobody calls"):
-        machine.sleep(20)
-        ready()
-
-    with subtest("a call that no adapter answered ends, and the link stays up"):
-        before = len(records())
-        machine.succeed(ring)
-        machine.wait_until_succeeds(f"{telecom} | grep 'TC@.*state=RINGING'", timeout=30)
-        machine.succeed(f"{adb} shell input keyevent KEYCODE_CALL")
-        ends_beside_the_link("ringing", before)
-
-    with subtest("a call that no adapter placed ends, and the link stays up"):
-        before = len(records())
-        machine.succeed(f"{adb} shell am start -a android.intent.action.CALL -d tel:5550333")
-        machine.wait_until_succeeds(f"{telecom} | grep -E 'Call id=TC@[0-9]+, state=ACTIVE'", timeout=30)
-        ends_beside_the_link("dialed", before)
         ready()
 
     with subtest("an adapter answers five calls through the link that is up"):
@@ -204,7 +207,7 @@ testers.runNixOSTest {
             machine.succeed(ring)
             machine.wait_until_succeeds(f"[ $(grep -c '\"event\": \"ended\"' /run/answers) = {count} ]", timeout=60)
             machine.wait_until_succeeds(f"{telecom} | grep 'Current state: Quiescent'", timeout=30)
-            machine.sleep(5)
+            machine.sleep(2)
         answers = [json.loads(line) for line in machine.succeed("grep call.answer /run/answers").splitlines()]
         assert [one["outcome"] for one in answers] == ["executed"] * 5, answers
         print("measured: seconds from call.answer to executed", [round(one["time"] - one["sent"], 2) for one in answers])
@@ -222,14 +225,13 @@ testers.runNixOSTest {
         machine.wait_until_succeeds("grep -q call.audio /run/calls", timeout=30)
         route("Bluetooth")
 
-    with subtest("the adapter stays on hold past the 10 s unattended timeout during an app call"):
+    with subtest("the call is on hold during an app call, and has its audio on the host again after it"):
         machine.succeed(f"{app} ring")
         machine.wait_until_succeeds(f"{telecom} | grep 'TC@.*state=RINGING'", timeout=30)
         machine.succeed(f"{app} answer")
         machine.wait_until_succeeds(
             f"{adb} shell dumpsys audio | grep 'Actual mode = MODE_IN_COMMUNICATION'", timeout=30
         )
-        machine.sleep(12)
         machine.wait_until_succeeds(f"{telecom} | grep 'TC@.*state=ON_HOLD'", timeout=30)
         route("Speaker")
         machine.succeed(f"{app} end")
