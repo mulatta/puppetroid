@@ -145,29 +145,11 @@ with these effects:
 - **The phone has to be awake and unlocked.** Otherwise the file waits, like a text
   that cannot leave, and fails with the reason `expired` in the end.
 
-To turn files on, tell the adapter by which node of the screen it knows a file that
-KakaoTalk just sent. This page names none, because an update of KakaoTalk can change
-it. Find one on your phone:
+To turn files on, add this line to the configuration, and deploy the host:
 
-1. Send a picture and a document by hand in a chat of your own, and leave the chat
-   open.
-2. As root on the host, print the nodes of the screen:
-
-   ```sh
-   puppetroid run -c 'for node in d.nodes(): print(node["res_id"], node["desc"], node["text"])'
-   ```
-
-3. Pick a node that shows for a file which the phone just sent. Prefer one that does
-   not show for an older file. Otherwise a file can count as sent when KakaoTalk only read
-   it and then asked something. When pictures and documents have different nodes, pick
-   one for each.
-4. Add the nodes to the configuration, and deploy the host:
-
-   ```nix
-   puppetroid.adapters.kakaotalk.chat.sentFileShown = [
-     { res_id = "<the resource ID>"; }
-   ];
-   ```
+```nix
+puppetroid.adapters.kakaotalk.chat.sendFiles = true;
+```
 
 The module then also gives the adapter the right to share a file to KakaoTalk. The
 adapter still gets no right to tap or type there.
@@ -176,8 +158,8 @@ The outcome of a file is one of these:
 
 | State | What happened |
 | --- | --- |
-| `executed` | KakaoTalk read the whole file, and one of your nodes was on the screen after that. KakaoTalk may still upload the file, or fail to |
-| `unknown` | The adapter saw no proof that the file was sent. For example, KakaoTalk asked something first, or an update changed the node. The adapter never sends the file again. Look at the chat before you do |
+| `executed` | KakaoTalk read the whole file, and the chat showed a file after that. KakaoTalk may still upload the file, or fail to |
+| `unknown` | The adapter saw no proof that the file was sent. For example, KakaoTalk asked something first. The adapter never sends the file again. Look at the chat before you do |
 | `failed` | Nothing was sent, for the reason that the item names |
 
 KakaoTalk refuses programs, so the adapter refuses a file whose name ends in `.exe`
@@ -186,10 +168,15 @@ or `.apk` with `unsupported_type`. The largest file is the device's
 [How the channel knows that a file was sent](../../../../docs/design/chat.md#how-the-channel-knows-that-a-file-was-sent)
 gives the reasons.
 
+The adapter knows how KakaoTalk shows a sent file. When an update of KakaoTalk changes
+its screen, files are told as `unknown` until the adapter is updated. It cannot tell a new
+file from an older one on the screen, so a file that KakaoTalk read and did not send can
+count as `executed`.
+
 ## What it cannot do
 
 The adapter reads the chats from the notifications alone. With files on, it also looks
-on the screen for the nodes that you named. These limits follow:
+at the screen for the file that it sent. These limits follow:
 
 - **It cannot start a conversation.** It answers a chat only after the chat
   posted a notification. After puppetroid's companion app on the phone restarts,

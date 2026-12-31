@@ -10,7 +10,7 @@ from pathlib import Path
 from unittest import mock
 from urllib.parse import urlencode
 
-from invented import APP, SHOWN, posted
+from invented import APP, posted
 from test_live import TOKEN, WAIT, LiveCase
 
 from puppetroid.adapter.chat.cli import main
@@ -47,8 +47,7 @@ class Designed(LiveCase):
         await self.adapter.wait()
 
     async def start(self):
-        shown = json.dumps(SHOWN)
-        self.adapter = await self.start_adapter("--sent-file-shown", shown)
+        self.adapter = await self.start_adapter("--send-files")
 
     def post_file(self, key):
         given = {"chat_id": "2002", "client_key": key, "name": "a.png"}

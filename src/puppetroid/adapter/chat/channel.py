@@ -1,5 +1,5 @@
 import threading
-from collections.abc import AsyncGenerator, Awaitable, Callable, Sequence
+from collections.abc import AsyncGenerator, Awaitable, Callable
 from dataclasses import dataclass
 from pathlib import Path
 from typing import BinaryIO, Protocol, runtime_checkable
@@ -7,7 +7,6 @@ from typing import BinaryIO, Protocol, runtime_checkable
 from puppetroid.adapter.chat.model import Missing, Offered, Parsed, ParseFailure
 from puppetroid.adapter.chat.status import Finding
 from puppetroid.adapter.chat.store import Schema, Store, Write
-from puppetroid.adapter.screen import Selector
 
 type Claim = Callable[[], bool]
 type Read = Callable[[Offered], Awaitable[bytes | Missing]]
@@ -141,6 +140,3 @@ class FileAdapter(Adapter, Protocol):
     def refuses(self) -> Callable[[str], bool]: ...
 
     def channel(self, link: Link) -> FileChannel: ...
-
-
-type Sharing = Callable[[Sequence[Selector]], FileAdapter]

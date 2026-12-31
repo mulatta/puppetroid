@@ -1184,6 +1184,41 @@ positive integer, meaning >0
 
 
 
+## puppetroid\.adapters\.\<name>\.chat\.sendFiles
+
+
+
+Whether clients can send files\. Each file brings the app to the
+front and opens the conversation, so a host turns this on itself\.
+The adapter tells a file as ` executed ` when the app has read it to
+its end and a sent file is on the screen, and otherwise as
+` unknown `\. An older file on the screen can stand for one that the
+app read and did not send\.
+The adapter shares to the app of the grant ` share ` in
+` grants `, and evaluation fails without it\.
+` nixosModules.kakaotalk ` sets that grant itself\. The adapter of
+` nixosModules.sms ` takes no files, and does not start with this
+option\. See
+[An app that takes files](\.\./design/chat\.md\#an-app-that-takes-files)\.
+
+
+
+*Type:*
+boolean
+
+
+
+*Default:*
+
+```nix
+false
+```
+
+*Declared by:*
+ - [nix/modules/adapters/chat\.nix](../../nix/modules/adapters/chat.nix)
+
+
+
 ## puppetroid\.adapters\.\<name>\.chat\.sendsPerMinute
 
 
@@ -1226,176 +1261,6 @@ null
 
 ```nix
 20
-```
-
-*Declared by:*
- - [nix/modules/adapters/chat\.nix](../../nix/modules/adapters/chat.nix)
-
-
-
-## puppetroid\.adapters\.\<name>\.chat\.sentFileShown
-
-
-
-The nodes that the app shows in a conversation for a file that
-the phone just sent, each as one step of a selector\. The
-adapter tells a file as ` executed ` when the app has read it to
-its end and one of these nodes is on the screen, and otherwise
-as ` unknown `\. With ` [ ] `, the default, clients can send no
-files\. Each file brings the app to the front and opens the
-conversation, so a host turns that on itself, and without a
-node no file could be told as sent\. A node that the app also
-shows for an older file can stand for a file that the app read
-and did not send\. The adapter shares to the app of the grant
-` share ` in ` grants `, and evaluation fails without it\.
-` nixosModules.kakaotalk ` sets that grant itself\. The adapter of
-` nixosModules.sms ` takes no files, and does not start with a
-node\. See
-[An app that takes files](\.\./design/chat\.md\#an-app-that-takes-files)\.
-
-
-
-*Type:*
-list of (submodule)
-
-
-
-*Default:*
-
-```nix
-[ ]
-```
-
-
-
-*Example:*
-
-```nix
-[
-  {
-    res_id = "com.example.messenger:id/sent_file";
-  }
-]
-```
-
-*Declared by:*
- - [nix/modules/adapters/chat\.nix](../../nix/modules/adapters/chat.nix)
-
-
-
-## puppetroid\.adapters\.\<name>\.chat\.sentFileShown\.\*\.class
-
-
-
-The node’s ` class `, as ` screen.read ` names it\.
-
-
-
-*Type:*
-null or non-empty string
-
-
-
-*Default:*
-
-```nix
-null
-```
-
-*Declared by:*
- - [nix/modules/adapters/chat\.nix](../../nix/modules/adapters/chat.nix)
-
-
-
-## puppetroid\.adapters\.\<name>\.chat\.sentFileShown\.\*\.desc
-
-
-
-The node’s ` desc `, as ` screen.read ` names it\.
-
-
-
-*Type:*
-null or non-empty string
-
-
-
-*Default:*
-
-```nix
-null
-```
-
-*Declared by:*
- - [nix/modules/adapters/chat\.nix](../../nix/modules/adapters/chat.nix)
-
-
-
-## puppetroid\.adapters\.\<name>\.chat\.sentFileShown\.\*\.index
-
-
-
-Which match in document order, from 0\.
-
-
-
-*Type:*
-null or (unsigned integer, meaning >=0)
-
-
-
-*Default:*
-
-```nix
-null
-```
-
-*Declared by:*
- - [nix/modules/adapters/chat\.nix](../../nix/modules/adapters/chat.nix)
-
-
-
-## puppetroid\.adapters\.\<name>\.chat\.sentFileShown\.\*\.res_id
-
-
-
-The node’s ` res_id `, as ` screen.read ` names it\.
-
-
-
-*Type:*
-null or non-empty string
-
-
-
-*Default:*
-
-```nix
-null
-```
-
-*Declared by:*
- - [nix/modules/adapters/chat\.nix](../../nix/modules/adapters/chat.nix)
-
-
-
-## puppetroid\.adapters\.\<name>\.chat\.sentFileShown\.\*\.text
-
-
-
-The node’s ` text `, as ` screen.read ` names it\.
-
-
-
-*Type:*
-null or non-empty string
-
-
-
-*Default:*
-
-```nix
-null
 ```
 
 *Declared by:*
@@ -3187,6 +3052,8 @@ null
 
 ## puppetroid\.devices\.\<name>\.keepApps
 
+
+
 Patterns of third-party apps that ` unlistedApps = "remove" ` leaves
 on the phone, such as apps that a person installs from the store\. A
 pattern is a package name, or a package name and ` .* ` for every
@@ -3351,8 +3218,6 @@ unsigned integer, meaning >=0
 
 
 ## puppetroid\.devices\.\<name>\.media\.maxTotalBytes
-
-
 
 The bytes of such files that the companion keeps on the phone, and
 that the owner keeps in memory, until adapters acknowledge their

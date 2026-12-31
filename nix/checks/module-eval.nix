@@ -1575,12 +1575,12 @@ assert expect "the KakaoTalk adapter without and with files"
   (map
     (config: {
       grants = (json config).adapters.kakaotalk.grants or null;
-      told = lib.hasInfix "--sent-file-shown" config.systemd.services.puppetroid-kakaotalk.serviceConfig.ExecStart;
+      told = lib.hasInfix "--send-files" config.systemd.services.puppetroid-kakaotalk.serviceConfig.ExecStart;
       failed = failed config;
     })
     [
       kakaotalk
-      (kakaotalkWith { sentFileShown = [ { text = "invented"; } ]; })
+      (kakaotalkWith { sendFiles = true; })
     ]
   )
   [
@@ -1599,31 +1599,12 @@ assert expect "the KakaoTalk adapter without and with files"
       failed = [ ];
     }
   ];
-assert expect "the nodes of a sent file on the command line" (lib.hasInfix
-  (lib.concatMapStringsSep " " builtins.toJSON [
-    "--sent-file-shown"
-    ''{"res_id":"com.example.messenger:id/sent"}''
-    "--sent-file-shown"
-    ''{"index":0,"text":"sent"}''
-  ])
-  (sharing {
-    grants.share.app = "com.example.messenger";
-    chat.sentFileShown = [
-      { res_id = "com.example.messenger:id/sent"; }
-      {
-        text = "sent";
-        index = 0;
-      }
-    ];
-  }).systemd.services.puppetroid-invented.serviceConfig.ExecStart
-) true;
-assert expect "files without a grant, and a node that names nothing"
+assert expect "files without a grant"
   (failed (sharing {
-    chat.sentFileShown = [ { index = 0; } ];
+    chat.sendFiles = true;
   }))
   [
-    "puppetroid.adapters.invented.chat.sentFileShown: the adapter shares a file to the app of grants.share, which is not set."
-    "puppetroid.adapters.invented.chat.sentFileShown: a node needs a text, a desc, a res_id or a class."
+    "puppetroid.adapters.invented.chat.sendFiles: the adapter shares a file to the app of grants.share, which is not set."
   ];
 assert expect "an adapter named like a command of the CLI"
   (failed (machine {

@@ -78,7 +78,7 @@ testers.runNixOSTest {
           };
           chat = {
             enable = true;
-            sentFileShown = [ { res_id = "${testPackage}:id/shown"; } ];
+            sendFiles = true;
             clients = lib.mapAttrs (name: token: {
               tokenHash = "sha256:${builtins.hashString "sha256" token}";
               send = if name == "third" then "none" else "listed";

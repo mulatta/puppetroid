@@ -4,7 +4,7 @@ import threading
 import unittest
 from unittest import mock
 
-from invented import SHOWN, sharing
+from invented import SHOWN, TEXTS_ONLY, refuses
 from test_service import WAIT, ServiceCase
 
 from puppetroid.adapter import connect
@@ -123,8 +123,8 @@ class Shared(SharingCase):
         await self.ended(self.file(), UNKNOWN)
         self.assertEqual(self.owner.done, [SHARED, HOME])
 
-    async def test_any_of_the_nodes_that_the_host_names_shows_the_file(self):
-        app = sharing([{"text": "invented bubble"}, SHOWN])
+    async def test_any_of_the_nodes_that_the_app_names_shows_the_file(self):
+        app = TEXTS_ONLY.sharing(refuses, [{"text": "invented bubble"}, SHOWN])
         self.serve(app=app)
         await self.live()
         await self.ended(self.file(), EXECUTED)

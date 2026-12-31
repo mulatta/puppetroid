@@ -12,10 +12,6 @@ let
   program = name: a: lib.getExe' a.package "puppetroid-${name}";
 
   checkClients = import ./clients.nix { inherit lib; };
-
-  selectorStep = import ../selector-step.nix { inherit lib; };
-
-  given = lib.filterAttrs (_: value: value != null);
 in
 {
   options.puppetroid.adapters = mkOption {
@@ -103,25 +99,21 @@ in
                 files go, and their messages say `evicted`.
               '';
             };
-            sentFileShown = mkOption {
-              type = types.listOf selectorStep;
-              default = [ ];
-              example = [ { res_id = "com.example.messenger:id/sent_file"; } ];
+            sendFiles = mkOption {
+              type = types.bool;
+              default = false;
               description = ''
-                The nodes that the app shows in a conversation for a file that
-                the phone just sent, each as one step of a selector. The
-                adapter tells a file as `executed` when the app has read it to
-                its end and one of these nodes is on the screen, and otherwise
-                as `unknown`. With `[ ]`, the default, clients can send no
-                files. Each file brings the app to the front and opens the
-                conversation, so a host turns that on itself, and without a
-                node no file could be told as sent. A node that the app also
-                shows for an older file can stand for a file that the app read
-                and did not send. The adapter shares to the app of the grant
-                `share` in {option}`grants`, and evaluation fails without it.
+                Whether clients can send files. Each file brings the app to the
+                front and opens the conversation, so a host turns this on itself.
+                The adapter tells a file as `executed` when the app has read it to
+                its end and a sent file is on the screen, and otherwise as
+                `unknown`. An older file on the screen can stand for one that the
+                app read and did not send.
+                The adapter shares to the app of the grant `share` in
+                {option}`grants`, and evaluation fails without it.
                 `nixosModules.kakaotalk` sets that grant itself. The adapter of
-                `nixosModules.sms` takes no files, and does not start with a
-                node. See
+                `nixosModules.sms` takes no files, and does not start with this
+                option. See
                 [An app that takes files](../design/chat.md#an-app-that-takes-files).
               '';
             };
@@ -222,12 +214,8 @@ in
               message = "${at}.chat.maxFileBytes is above maxTotalBytes, so the adapter would not start.";
             }
             {
-              assertion = a.chat.sentFileShown != [ ] -> a.grants ? share;
-              message = "${at}.chat.sentFileShown: the adapter shares a file to the app of grants.share, which is not set.";
-            }
-            {
-              assertion = lib.all (node: given (removeAttrs node [ "index" ]) != { }) a.chat.sentFileShown;
-              message = "${at}.chat.sentFileShown: a node needs a text, a desc, a res_id or a class.";
+              assertion = a.chat.sendFiles -> a.grants ? share;
+              message = "${at}.chat.sendFiles: the adapter shares a file to the app of grants.share, which is not set.";
             }
           ]
           ++ checkClients "${at}.chat" a.chat.clients
@@ -272,10 +260,7 @@ in
                 "--max-sent-file-bytes"
                 (toString cfg.devices.${a.device}.share.maxBytes)
               ]
-              ++ lib.concatMap (node: [
-                "--sent-file-shown"
-                (builtins.toJSON (given node))
-              ]) a.chat.sentFileShown
+              ++ lib.optional a.chat.sendFiles "--send-files"
               ++ lib.optionals (a.chat.sendsPerMinute != null) [
                 "--sends-per-minute"
                 (toString a.chat.sendsPerMinute)

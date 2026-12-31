@@ -1,7 +1,6 @@
 import argparse
 import contextlib
 import io
-import json
 import os
 import tempfile
 import unittest
@@ -859,41 +858,17 @@ class Defaults(unittest.TestCase):
         args = parser(APP).parse_args([*SERVE, "--max-sent-file-bytes", "0"])
         self.assertEqual(args.max_sent_file_bytes, 0)
 
-    def test_app_that_takes_files_is_told_each_node_that_shows_a_sent_one(self):
-        self.assertEqual(parser(APP, files=True).parse_args(SERVE).sent_file_shown, [])
-        nodes = [{"res_id": "invented.app:id/sent"}, {"text": "invented", "index": 0}]
-        told = [
-            word for node in nodes for word in ("--sent-file-shown", json.dumps(node))
-        ]
-        args = parser(APP, files=True).parse_args([*SERVE, *told])
-        self.assertEqual(args.sent_file_shown, nodes)
-
-    def test_node_of_a_sent_file_that_is_no_step_of_a_selector_is_refused(self):
-        within = {"text": "invented", "within": {"desc": "invented"}}
-        for value, why in (
-            ("invented", "is not JSON"),
-            ('"invented"', "is not a selector"),
-            ("{}", "names no field"),
-            ('{"id": "sent"}', "has no field 'id'"),
-            ('{"text": ""}', "text is empty"),
-            (json.dumps(within), "has no field 'within'"),
-        ):
-            with (
-                self.subTest(value=value),
-                contextlib.redirect_stderr(io.StringIO()) as err,
-                self.assertRaises(SystemExit),
-            ):
-                root = parser(APP, files=True)
-                root.parse_args([*SERVE, "--sent-file-shown", value])
-            self.assertIn(why, err.getvalue())
+    def test_app_that_takes_files_sends_them_only_when_serve_is_told_to(self):
+        root = parser(APP, files=True)
+        self.assertFalse(root.parse_args(SERVE).send_files)
+        self.assertTrue(root.parse_args([*SERVE, "--send-files"]).send_files)
 
     def test_app_that_never_takes_files_has_no_option_for_them(self):
-        shown = ["--sent-file-shown", '{"text": "invented"}']
         with (
             contextlib.redirect_stderr(io.StringIO()),
             self.assertRaises(SystemExit) as exit,
         ):
-            parser(APP).parse_args([*SERVE, *shown])
+            parser(APP).parse_args([*SERVE, "--send-files"])
         self.assertEqual(exit.exception.code, 2)
 
     def test_serve_refuses_a_file_limit_above_the_total(self):

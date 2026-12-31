@@ -15,7 +15,6 @@ from invented import (
     APP,
     ID,
     RIGHTS,
-    SHOWN,
     picture,
     posted,
     ready,
@@ -224,11 +223,10 @@ class Largest(LiveCase):
                 await asyncio.sleep(0.01)
 
     async def test_service_refuses_a_file_over_the_size_that_it_is_told(self):
-        shown = ("--sent-file-shown", json.dumps(SHOWN))
-        await self.start_adapter(*shown, "--max-sent-file-bytes", "10")
+        await self.start_adapter("--send-files", "--max-sent-file-bytes", "10")
         self.assertEqual(await self.statuses(11, 10), [413, 202])
 
-    async def test_service_that_is_told_no_sign_of_a_sent_file_takes_none(self):
+    async def test_service_that_is_not_told_to_send_files_takes_none(self):
         await self.start_adapter()
         self.assertEqual(await self.statuses(10), [415])
 

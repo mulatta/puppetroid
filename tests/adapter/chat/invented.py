@@ -1,6 +1,5 @@
 import hashlib
 from collections.abc import Iterable, Mapping
-from functools import partial
 from pathlib import Path
 from typing import Any
 
@@ -109,9 +108,9 @@ def refuses(name: str) -> bool:
 
 
 SHOWN = {"res_id": "invented.app:id/shown"}
+SHOWN_IN_TESTAPP = {"res_id": "puppetroid.testapp:id/shown"}
 TEXTS_ONLY = App("invented", "Sample", parse, kind, truncated)
-sharing = partial(TEXTS_ONLY.sharing, refuses)
-APP = sharing([SHOWN])
+APP = TEXTS_ONLY.sharing(refuses, [SHOWN, SHOWN_IN_TESTAPP])
 
 
 SCHEMA = APP.schema

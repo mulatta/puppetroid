@@ -1,12 +1,10 @@
-import contextlib
-import io
 import unittest
 from pathlib import Path
 
 from puppetroid.adapter.chat.channel import FileAdapter
 from puppetroid.adapter.chat.cli import parser
 from puppetroid.adapter.chat.status import Down, Status
-from puppetroid.adapter.kakaotalk.app import KAKAOTALK, main, refuses, truncated
+from puppetroid.adapter.kakaotalk.app import KAKAOTALK, WITH_FILES, truncated
 from puppetroid.adapter.kakaotalk.phrases import Kind, kind
 
 PHOTO = "사진을 보냈습니다."
@@ -83,21 +81,17 @@ class Wiring(unittest.TestCase):
         self.assertTrue(KAKAOTALK.truncated("가" * 500))
         self.assertFalse(KAKAOTALK.truncated("invented text"))
 
-    def test_app_takes_no_files_until_the_host_says_how_a_sent_one_shows(self):
+    def test_only_the_app_with_files_takes_them(self):
         self.assertNotIsInstance(KAKAOTALK, FileAdapter)
-        err = io.StringIO()
-        serve = ["serve", "--listen", "127.0.0.1:1", "--sent-file-shown", "{}"]
-        with contextlib.redirect_stderr(err), self.assertRaises(SystemExit):
-            main(serve)
-        self.assertIn("names no field", err.getvalue())
+        self.assertIsInstance(WITH_FILES, FileAdapter)
 
     def test_app_never_takes_a_program(self):
         for name in ("a.exe", "a.apk", "A.EXE", "invented.pdf.apk"):
             with self.subTest(name=name):
-                self.assertTrue(refuses(name))
+                self.assertTrue(WITH_FILES.refuses(name))
         for name in ("a.png", "a.pdf", "apk", "a.apk.zip"):
             with self.subTest(name=name):
-                self.assertFalse(refuses(name))
+                self.assertFalse(WITH_FILES.refuses(name))
 
 
 if __name__ == "__main__":
