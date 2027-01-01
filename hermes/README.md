@@ -404,6 +404,18 @@ tells the model of `MEDIA:`. The SMS plugin sends no file, so its hint does not.
   [reads it at its next turn](#a-file-that-did-not-arrive).
 - `puppetroid-sms` takes no files, so the model reads `no_files` for each one.
 
+### A text from outside the running adapter
+
+Hermes can send a text without the running adapter: for a scheduled job in a process of its
+own, for `hermes send` without a gateway, and for a plugin that asks for it, such as
+[`puppetroid-call`](call/README.md#what-reaches-the-chat). The plugin gives Hermes the
+function `standalone_sender_fn` for this.
+
+- The text takes [the pieces](#a-long-reply) and [the name of the chat](#the-name-of-a-chat)
+  as an answer does.
+- It takes no file. A text with a file is refused whole, and the error says so.
+- The model of the chat does not hear when such a text did not arrive.
+
 ### The store of a reply
 
 The chat IDs of an adapter count in one store. After `account reset` the adapter has

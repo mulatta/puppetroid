@@ -89,6 +89,7 @@ log = logging.getLogger(__name__)
 
 NO_ANSWER = "the {label} adapter did not answer: timed out"
 REFUSED = "the {label} adapter refused the message: {error}"
+ONLY_TEXT = "{label} takes only text from outside the running gateway, and no file"
 FILE_NOT_TAKEN = "the {label} adapter did not take the file: {error}"
 HERMES_POSTS_NO_NOTICE = {"failure_notice_sent": True}
 NOTICES = {
@@ -227,17 +228,13 @@ class ChatAdapter(BasePlatformAdapter):
         self._outbound = Outbound(
             self._client,
             (RECONNECTED_MARKER, FLOOD_MARKER, RECOVERED_MARKER),
-            self._pieces,
+            _cutting(config),
             _quote,
             self._cursor.read().generation,
         )
         self._replies = Replies(data / "replies", self._client)
         self._notices = {key: _notice(config, key) for key in NOTICES}
         self._names = Names(data / "names")
-        self._length = read_length(
-            _setting(config, "max_message_length"), CHANNEL.max_message_length
-        )
-        self._strips_markdown = is_on(_setting(config, "strip_markdown"))
         self._gate = read_gate(
             _setting(config, "require_mention"),
             _setting(config, "mention_patterns"),
@@ -284,13 +281,8 @@ class ChatAdapter(BasePlatformAdapter):
             store = _store_of_question(chat_id, reply_to)
             asked = self._final_answer_to(reply_to, metadata)
             reply = await self._outbound.deliver(room, content, store)
-        except Unreachable:
-            return SendResult(
-                success=False, error=NO_ANSWER.format(label=CHANNEL.label)
-            )
-        except Refused as e:
-            error = REFUSED.format(label=CHANNEL.label, error=e)
-            return SendResult(success=False, error=error)
+        except (Unreachable, Refused) as e:
+            return SendResult(success=False, error=_not_sent(e))
         await self._note(partial(self._replies.note, reply))
         if asked is not None:
             pieces = dict(zip(map(str, reply.items), reply.texts, strict=True))
@@ -378,11 +370,6 @@ class ChatAdapter(BasePlatformAdapter):
             return _file_not_sent(sent.item.reason or sent.item.state)
         return SendResult(success=True, message_id=str(sent.item))
 
-    def _pieces(self, text: str) -> list[str]:
-        if self._strips_markdown:
-            text = plain(text)
-        return split(text, min(self._length or LONGEST, LONGEST)) or [text]
-
     async def get_chat_info(self, chat_id: str) -> dict[str, Any]:
         try:
             chat = await self._client.chat(await self._room(chat_id))
@@ -394,10 +381,7 @@ class ChatAdapter(BasePlatformAdapter):
 
     async def _room(self, name: str) -> str:
         await self._fix_names()
-        room = self._names.rooms.get(name, name)
-        if room is None:
-            raise Refused(404, "no_chat_has_the_alias")
-        return room
+        return self._names.room(name)
 
     async def _name(self, message: Inbound) -> str:
         await self._fix_names()
@@ -663,6 +647,26 @@ class ChatAdapter(BasePlatformAdapter):
             return None
 
 
+async def send_standalone(
+    config: PlatformConfig,
+    chat_id: str,
+    message: str,
+    *,
+    thread_id: str | None = None,
+    media_files: Sequence[tuple[str, bool]] | None = None,
+    force_document: bool = False,
+) -> dict[str, Any]:
+    if media_files:
+        return {"error": ONLY_TEXT.format(label=CHANNEL.label)}
+    names = Names(plugin_data_dir(CHANNEL.name) / "names")
+    outbound = Outbound(Client(_url(config), _token(config)), cut=_cutting(config))
+    try:
+        reply = await outbound.deliver(names.room(chat_id), message)
+    except (Unreachable, Refused) as e:
+        return {"error": _not_sent(e)}
+    return {"success": True, "message_id": str(reply.items[-1])}
+
+
 class Told:
     def __init__(self, ctx: Any) -> None:
         self._ctx = ctx
@@ -733,6 +737,7 @@ def register(ctx: Any) -> None:
         allow_all_env=CHANNEL.variable("allow_all_users"),
         allow_update_command=False,
         platform_hint=CHANNEL.hint,
+        standalone_sender_fn=send_standalone,
     )
     told = Told(ctx)
     ctx.register_hook("pre_llm_call", told.give)
@@ -753,6 +758,26 @@ def _store_of_question(chat: str, reply_to: str | None) -> str:
         ASKED.set((chat, question[1]))
     asked_in, store = ASKED.get()
     return store if asked_in == chat else ""
+
+
+def _cutting(config: PlatformConfig) -> Callable[[str], list[str]]:
+    length = read_length(
+        _setting(config, "max_message_length"), CHANNEL.max_message_length
+    )
+    strips_markdown = is_on(_setting(config, "strip_markdown"))
+
+    def cut(text: str) -> list[str]:
+        if strips_markdown:
+            text = plain(text)
+        return split(text, min(length or LONGEST, LONGEST)) or [text]
+
+    return cut
+
+
+def _not_sent(failure: Unreachable | Refused) -> str:
+    if isinstance(failure, Unreachable):
+        return NO_ANSWER.format(label=CHANNEL.label)
+    return REFUSED.format(label=CHANNEL.label, error=failure)
 
 
 def _file_not_sent(error: str) -> SendResult:
