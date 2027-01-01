@@ -15,6 +15,7 @@ from hermes_constants import get_hermes_home
 
 ANSWER_S = 30
 STOP_S = 10
+REPLY_S = 120
 
 
 class Hermes:
@@ -54,6 +55,7 @@ class Session:
         self._submission = ""
         self._admission: str | None = None
         self._generation = 0
+        self._final: dict[str, Any] = {}
         self._started = asyncio.Event()
         self._idle = asyncio.Event()
         self._idle.set()
@@ -70,6 +72,7 @@ class Session:
         if self._admission is None or event.get("admission_id") != self._admission:
             return
         if kind == "message.complete":
+            self._final = payload
             self._idle.set()
         self.on_event(kind, payload)
 
@@ -87,6 +90,13 @@ class Session:
             text=_inert(text),
         )
 
+    async def reply(self, name: str, text: str) -> str:
+        await self.submit(name, text)
+        async with asyncio.timeout(REPLY_S):
+            await self._idle.wait()
+        final = self._final
+        return final.get("text", "") if final.get("status") == "complete" else ""
+
     async def stop(self) -> None:
         async with asyncio.timeout(STOP_S):
             if self._idle.is_set():
@@ -103,7 +113,7 @@ class Session:
 def _inert(text: str) -> str:
     # Hermes reads the file that an @ names, and runs a text that begins with a slash.
     text = inert_references(text).lstrip()
-    return "\uff0f" + text[1:] if text.startswith("/") else text
+    return "／" + text[1:] if text.startswith("/") else text
 
 
 async def admitted(profile: str | None) -> dict[str, Any]:

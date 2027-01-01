@@ -4,16 +4,18 @@ import json
 import logging
 import threading
 import uuid
-from concurrent.futures import Future
+from concurrent.futures import CancelledError, Future
+from contextlib import nullcontext
 from dataclasses import dataclass
 from functools import partial
 from typing import Any
 
-from agent.secret_scope import get_secret
 from gateway.session_context import get_session_env
 
+from .adapter import NAME, CallAdapter, Missing, read_keys, resident_at
 from .call import LINE, Outcome, Talk, carry
 from .line import Feed, line_of_one_call
+from .resident import Resident
 from .settings import Settings, Unset, read
 from .voice import reason
 
@@ -52,28 +54,46 @@ class Desk:
         return {"action": "approve", "message": message, "rule_key": rule}
 
     def place(self, args: dict[str, Any], **_: Any) -> str:
-        keys = {}
-        for vendor, variable in self._settings.keys.items():
-            if not (key := get_secret(variable)):
-                return _failed(f"the environment has no {variable}")
-            keys[vendor] = key
         chat = get_session_env("HERMES_SESSION_KEY")
         job = Job(args["number"], args["purpose"], args["first"], chat)
         placed: Future[None] = Future()
-        context = contextvars.copy_context()
-        work = partial(asyncio.run, self._work(job, keys, placed))
-        threading.Thread(target=context.run, args=(work,), daemon=True).start()
-        if (failure := placed.exception()) is not None:
+        if (here := resident_at(self._settings.socket)) is not None:
+            working = self._work(job, {}, here, placed)
+            asyncio.run_coroutine_threadsafe(working, here.loop)
+        else:
+            try:
+                keys = read_keys(self._settings)
+            except Missing as missing:
+                return _failed(str(missing))
+            context = contextvars.copy_context()
+            work = partial(asyncio.run, self._work(job, keys, None, placed))
+            threading.Thread(target=context.run, args=(work,), daemon=True).start()
+        try:
+            failure = placed.exception()
+        except CancelledError:
+            return _failed("the gateway stopped")
+        if failure is not None:
             return _failed(reason(failure))
         return json.dumps({"status": "dialing"})
 
     def end(self, args: dict[str, Any], **_: Any) -> str:
         return json.dumps({"status": "hanging up"})
 
-    async def _work(self, job: Job, keys: dict[str, str], placed: Future[None]) -> None:
+    async def _work(
+        self,
+        job: Job,
+        keys: dict[str, str],
+        here: Resident | None,
+        placed: Future[None],
+    ) -> None:
         settings = self._settings
         try:
-            async with line_of_one_call(settings.socket, keys) as line:
+            async with (
+                line_of_one_call(settings.socket, keys)
+                if here is None
+                else nullcontext(here.line)
+            ) as line:
+                line.takes_a_call()
 
                 async def begin() -> tuple[str, Feed]:
                     key, brief = str(uuid.uuid4()), settings.brief(job.first)
@@ -87,6 +107,8 @@ class Desk:
                 placed.set_exception(failure)
                 return
             outcome = Outcome("lost", reason(failure), [])
+        finally:
+            placed.cancel()
         await self._tells(job, outcome)
 
     def _talk(self, job: Job) -> Talk:
@@ -98,6 +120,7 @@ class Desk:
                 number=job.number, purpose=job.purpose, first=job.first
             ),
             texts=settings.texts,
+            wants_account=False,
         )
 
     async def _tells(self, job: Job, outcome: Outcome) -> None:
@@ -146,3 +169,14 @@ def register(ctx: Any) -> None:
         default_platforms=("nowhere",),
     )
     ctx.register_hook("pre_tool_call", desk.confirm)
+    if (incoming := settings.incoming) is not None:
+        ctx.register_platform(
+            name=NAME,
+            label="Phone calls",
+            adapter_factory=lambda config: CallAdapter(
+                config, ctx.state, settings, incoming
+            ),
+            check_fn=lambda: True,
+            is_connected=lambda config: True,
+            allow_update_command=False,
+        )

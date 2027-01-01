@@ -1,22 +1,29 @@
 import asyncio
+import logging
 from collections import deque
-from collections.abc import AsyncGenerator, Awaitable, Callable, Mapping
+from collections.abc import AsyncGenerator, Awaitable, Callable, Iterable, Mapping
 from contextlib import asynccontextmanager, suppress
 from dataclasses import dataclass
-from typing import Any
+from typing import Any, NoReturn
 
 from .voice import BROKEN, Place, Refused, Then, Voice, connected, reason
 
 AGAIN_S = 0.5
+LONGEST_S = 5
+CALM_S = 10
 IN_A_CALL = "another call is on, so place this one when it is over"
+
+log = logging.getLogger(__name__)
 
 type Record = list[dict[str, str]]
 
 
 class Feed:
-    def __init__(self) -> None:
-        self.record: Record = []
-        self.ended: dict[str, Any] | None = None
+    def __init__(
+        self, record: Iterable[dict[str, str]] = (), ended: dict[str, Any] | None = None
+    ) -> None:
+        self.record: Record = list(record)
+        self.ended = ended
         self._events: deque[tuple[str, dict[str, Any]]] = deque()
         self._news = asyncio.Event()
 
@@ -44,6 +51,11 @@ class Feed:
             await self._news.wait()
         return self._events.popleft()
 
+    def is_past(self, turn: int) -> bool:
+        return self.ended is not None or any(
+            name == "heard" and told["turn"] == turn for name, told in self._events
+        )
+
     def _adds(self, who: str, text: str) -> None:
         if text.strip():
             self.record.append({"who": who, "text": text})
@@ -69,18 +81,44 @@ class Line:
         self,
         socket: str,
         keys: Mapping[str, str],
+        incoming: Mapping[str, Any] | None = None,
+        comes_in: Callable[[dict[str, Any]], Feed | None] = lambda told: None,
+        moved: Callable[[], None] = lambda: None,
     ) -> None:
         self.socket = socket
         self.state: Starting | There | Away = Starting()
         self.place: Place | None = None
         self._keys = keys
-        # A call that nobody follows any more stays as None, so that its events begin no second one.
+        self._incoming = incoming
+        self._comes_in = comes_in
+        self._moved = moved
         self._feeds: dict[str, Feed | None] = {}
         self._dialed: dict[str, Feed] = {}
         self._news = asyncio.Event()
 
+    def expects(self, id: str, feed: Feed) -> None:
+        self._feeds[id] = feed
+
+    async def stay(self) -> NoReturn:
+        now = asyncio.get_running_loop().time
+        wait, logged = float(AGAIN_S), ""
+        while True:
+            began = now()
+            why = await self._hold()
+            if now() - began > CALM_S:
+                wait, logged = AGAIN_S, ""
+            if why != logged:
+                log.warning("no calls until the voice program is back: %s", why)
+                logged = why
+            await asyncio.sleep(wait)
+            wait = min(2 * wait, LONGEST_S)
+
     async def stay_once(self) -> None:
         self._breaks_off(await self._hold())
+
+    def leaves(self, why: str) -> None:
+        self._is(Away(why))
+        self._breaks_off(why)
 
     async def arrives(self) -> None:
         while isinstance(self.state, Starting):
@@ -144,14 +182,13 @@ class Line:
             async with connected(self.socket) as voice:
                 await self._reads(voice)
             why = "the voice program closed the events"
-        # An event that cannot be read must not leave the phone without an agent.
         except Exception as failure:  # noqa: BLE001
             why = reason(failure)
         self._is(Away(why))
         return why
 
     async def _reads(self, voice: Voice) -> None:
-        begins = await voice.register(self._keys)
+        begins = await voice.register(self._keys, self._incoming)
         if self.place is None or self.place.run != begins.run:
             self._breaks_off("the voice program started again")
             self.place = begins
@@ -161,6 +198,7 @@ class Line:
                 async for name, told in events:
                     await self._tells(voice, name, told)
                     self.place = Place(begins.run, told["seq"])
+                    self._moved()
         except Refused as no:
             if no.error == "lost_place":
                 for id in [id for id, feed in self._feeds.items() if feed]:
@@ -183,6 +221,8 @@ class Line:
                 self._feeds[id] = None
 
     def _meets(self, told: dict[str, Any]) -> Feed | None:
+        if told["direction"] == "incoming":
+            return self._comes_in(told)
         return self._dialed.get(told["client_key"])
 
     def _breaks_off(self, why: str) -> None:
@@ -190,6 +230,7 @@ class Line:
             if feed is not None:
                 feed.breaks_off(why)
                 self._feeds[id] = None
+        self._moved()
 
     def _is(self, state: There | Away) -> None:
         self.state = state

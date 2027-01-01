@@ -33,8 +33,10 @@ class Voice:
     def __init__(self, http: aiohttp.ClientSession) -> None:
         self._http = http
 
-    async def register(self, keys: Mapping[str, str]) -> Place:
-        body = {"version": VERSION, "keys": keys, "incoming": None}
+    async def register(
+        self, keys: Mapping[str, str], incoming: Mapping[str, Any] | None
+    ) -> Place:
+        body = {"version": VERSION, "keys": keys, "incoming": incoming}
         welcome = await self._ask("PUT", "/v1/agent", body)
         return Place(welcome["run"], welcome["seq"])
 

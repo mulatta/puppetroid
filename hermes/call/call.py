@@ -6,7 +6,7 @@ from typing import Any, Literal
 
 from .gateway import Session, opened
 from .line import Feed, Line, Record
-from .voice import BROKEN, Then, reason
+from .voice import BROKEN, Refused, Then, reason
 
 LINE = "puppetroid-call-line"
 REST_S = 10
@@ -18,6 +18,7 @@ class Talk:
     toolsets: tuple[str, ...]
     prompt: str
     texts: Mapping[str, str]
+    wants_account: bool
 
 
 @dataclass(frozen=True, slots=True)
@@ -25,6 +26,7 @@ class Outcome:
     why: str
     detail: str
     record: Record
+    account: str = ""
 
 
 @dataclass(slots=True)
@@ -89,9 +91,7 @@ class Call:
             at, text, then = answer.at, answer.unsent, answer.then
             answer.at, answer.unsent = at + len(text), ""
             hangs_up = then == "hang_up"
-            await self._line.say(
-                self._id, answer.turn, at, text, "end" if hangs_up else then
-            )
+            await self._say(answer, at, text, "end" if hangs_up else then)
             if hangs_up:
                 await self._line.end(self._id)
 
@@ -106,12 +106,28 @@ class Call:
                     one["text"] for one in told["record"] if one["who"] == "person"
                 ]
             elif name == "turn":
-                await self._ask(told["turn"], told["text"])
+                if self._feed.is_past(told["turn"]):
+                    self._before.append(told["text"])
+                else:
+                    await self._ask(told["turn"], told["text"])
             elif told["turn"] == 0:
                 if not told["whole"]:
                     self._before.append(self._texts["heard"].format(heard=told["text"]))
-            elif self._answer is not None:
+            elif self._answer is None:
+                if told["text"]:
+                    self._before.append(self._texts["said"].format(said=told["text"]))
+            else:
                 await self._hear(self._answer, told["text"], told["whole"])
+
+    async def _say(self, answer: Answer, at: int, text: str, then: Then) -> None:
+        try:
+            await self._line.say(self._id, answer.turn, at, text, then)
+        except Refused as no:
+            # The voice program keeps what a session that was lost had said of this answer.
+            if at or no.at is None:
+                raise
+            answer.at += no.at
+            await self._line.say(self._id, answer.turn, no.at, text, then)
 
     async def _ask(self, turn: int, text: str) -> None:
         asked = "\n".join(filter(None, (*self._before, text)))
@@ -145,9 +161,8 @@ async def carry(
             writing = group.create_task(call.write())
             ended = await call.follow()
             writing.cancel()
-            with suppress(*BROKEN):
-                await session.stop()
-            return _outcome(ended)
+            account = await _settled(talk, session, ended["record"])
+            return _outcome(ended, account)
     except Exception as failure:
         if feed is None:
             raise
@@ -166,5 +181,33 @@ async def given_up(line: Line, id: str, feed: Feed, failure: Exception) -> Outco
     return Outcome("lost", reason(failure), feed.record)
 
 
-def _outcome(ended: dict[str, Any]) -> Outcome:
-    return Outcome(ended["why"], ended["detail"] or "", ended["record"])
+async def told_again(talk: Talk, record: Record) -> str:
+    async with opened(talk.profile, talk.toolsets, talk.prompt) as session:
+        return await _account(talk, session, record)
+
+
+async def _settled(talk: Talk, session: Session, record: Record) -> str:
+    with suppress(*BROKEN):
+        await session.stop()
+        if talk.wants_account:
+            return await _account(talk, session, record)
+    return ""
+
+
+def _outcome(ended: dict[str, Any], account: str = "") -> Outcome:
+    return Outcome(ended["why"], ended["detail"] or "", ended["record"], account)
+
+
+async def _account(talk: Talk, session: Session, record: Record) -> str:
+    if not said_by("person", record):
+        return ""
+    lines = "\n".join(f"{one['who']}: {_one_line(one['text'])}" for one in record)
+    return await session.reply("account", talk.texts["account"].format(record=lines))
+
+
+def said_by(who: str, record: Record) -> list[str]:
+    return [_one_line(one["text"]) for one in record if one["who"] == who]
+
+
+def _one_line(text: str) -> str:
+    return " ".join(text.split())
