@@ -380,9 +380,9 @@ U4 to U6 give the link to the owner.
       call from a number that is not allowed reaches no client.
 - [x] Builds: the longest time of a call as a host option, 3 minutes by default.
 - [x] Builds, in the owner: the end of a call that has no audio connection, as
-      [the WebSocket](../plan/call-api.md#the-websocket) says, with a `why` of its own, and in
+      [the WebSocket](../guide/call-service.md#the-websocket) says, with a `why` of its own, and in
       `spec/call.qnt`.
-- [x] Builds: the WebSocket, with every message of [the table](../plan/call-api.md#the-websocket).
+- [x] Builds: the WebSocket, with every message of [the table](../reference/calls-api.md#messages).
 - [x] Decides: which WebSocket library the service depends on. It is `aiohttp`,
       for the reasons in [The library](call-service.md#the-library). The owner and the chat
       adapters stay without a dependency.

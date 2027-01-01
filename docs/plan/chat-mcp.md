@@ -2,12 +2,12 @@
 
 Every chat service serves its chats to agents at `/mcp`.
 [MCP](../design/chat.md#mcp) in the chat core's documentation describes the tools, who may
-use them, and why. No agent has a token for it yet. This plan holds the task that
-turns it on. See [the roadmap](roadmap.md) for its place among the others.
+use them, and why. This plan holds the task that turns it on for an agent. See
+[the roadmap](roadmap.md) for its place among the others.
 
-## M4: turn it on
+## Turn it on for an agent
 
-M4 changes the host's configuration and nothing in this repository. The operator
+This task changes the host's configuration and nothing in this repository. The operator
 deploys it and gives the agent its chats with `chats allow`.
 
 - [ ] Builds: a token for the agent as a secret of the host, its hash in the

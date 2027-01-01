@@ -257,7 +257,7 @@ events keep the states apart. **Whether `active` is the moment at which the
 other party picks up is not proved.** On the Android 14 emulator `active`
 came by itself 2 seconds after the dial, also for a call that nobody picked
 up. AOSP's IMS code reports `active` when the network says that the call
-started. [The trial on the real phone](../plan/call-api.md) has to show it.
+started. [A call on the real phone](../plan/call-api.md#place-a-call-on-the-real-phone) has to show it.
 Until then an adapter must not take `active` for somebody who listens.
 
 The owner carries the audio of a held outgoing call from `active` on, as for an
@@ -865,8 +865,8 @@ The operator made these. [The plan for calls](../plan/calls.md) does not reopen 
   K3.
 - **What an agent says is not decided here.** What it says, asks, notes and announces
   is a matter of the agent's own settings. This repository ends at the API of the call
-  service. [K6](../plan/calls.md#k6-taking-a-call-over) plans how one client takes a
-  call over from another.
+  service, where one client can
+  [take a call over](../guide/call-service.md#taking-a-call-over) from another.
 
 The plan adds these, and the operator has not confirmed them.
 
@@ -882,7 +882,7 @@ The plan adds these, and the operator has not confirmed them.
   to every adapter but the one that claims `calls`. Nix evaluation fails
   when two adapters of one device claim it, so a device has one claimant.
 - **No op of the plan for calls dials.** The operator asked for outgoing calls later.
-  `call.dial` came with [the plan for the call API](../plan/call-api.md). It goes over
+  `call.dial` came after that plan. It goes over
   USB through the companion. The owner knows no list of numbers, and the adapter that
   dials decides whom it calls, see [Dialing](#dialing).
 - **A call does not outlive the companion link either.** When USB is lost,

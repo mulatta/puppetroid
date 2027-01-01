@@ -168,6 +168,55 @@ The line of the log about [the audio of a call](../guide/call-service.md#calls-o
 counts the samples that arrived after the end. After `owner` that count is 0. Any other
 number there means that audio passed while the service did not control the call.
 
+### A conversation
+
+`(BT)` marks what goes over Bluetooth. `voice` and `reply` flow at the same time
+for the whole call, and the picture shows each once.
+
+```text
+client                service            owner             phone          callee
+   |--- POST /v1/dials ->|                 |                 |               |
+   |                     |--- call.dial -->|                 |               |
+   |                     |                 |--- dial (USB) ->|               |
+   |                     |                 |<--- dialing ----|               |
+   |                     |<--- dialing ----|                 |               |
+   |<-- event: dialing --|                 |                 |               |
+   |                     |                 |                 |----- ring --->|
+   |                     |                 |                 |<-- pick up ---|
+   |                     |                 |<---- active ----|               |
+   |                     |<---- active ----|                 |               |
+   |<-- event: active ---|                 |                 |               |
+   |---- WS .../audio -->|                 |                 |               |
+   |                     |--- call.audio ->|                 |               |
+   |<------ start -------|                 |                 |               |
+   |                     |                 |                 |               |
+   |                     |                 |                 |<--- voice ----|
+   |                     |                 |<-- voice (BT) --|               |
+   |                     |<---- voice -----|                 |               |
+   |<------ voice -------|                 |                 |               |
+   |------- reply ------>|                 |                 |               |
+   |                     |----- reply ---->|                 |               |
+   |                     |                 |--- reply (BT) ->|               |
+   |                     |                 |                 |---- reply --->|
+   |                     |                 |                 |               |
+   |                     |                 |                 |<- interrupts -|
+   |                     |                 |<-- voice (BT) --|               |
+   |                     |<---- voice -----|                 |               |
+   |<------ voice -------|                 |                 |               |
+   |------- clear ------>|                 |                 |               |
+   |                     |----- clear ---->|                 |               |
+   |                     |                 |                 |               |
+   |-------- end ------->|                 |                 |               |
+   |                     |---- call.end -->|                 |               |
+   |                     |                 |--- end (USB) -->|               |
+   |                     |                 |                 |--- hang up -->|
+   |<------ ended -------|                 |                 |               |
+```
+
+An incoming call starts with a `ringing` event. The client then sends
+`POST /v1/calls/{id}/answer` and opens the WebSocket. From `start` on, the two
+are the same.
+
 ### Order and identity
 
 A client learns of a call from events, from replies and from the WebSocket, each
