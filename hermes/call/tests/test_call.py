@@ -125,6 +125,7 @@ class Talk(CallCase):
     async def test_the_gateway_closes_the_connection(self):
         await self.gateway.socket.close()
         await soon(self.voice.hung_up.wait())
+        await self.voice.ended("agent")
         _, result = await self.result()
         self.assertIn(": lost ", result)
 

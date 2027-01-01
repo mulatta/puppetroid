@@ -5,19 +5,31 @@ import logging
 import threading
 import uuid
 from concurrent.futures import Future
+from dataclasses import dataclass
+from functools import partial
 from typing import Any
 
 from agent.secret_scope import get_secret
 from gateway.session_context import get_session_env
 
-from .call import LINE, Job, hold
+from .call import LINE, Outcome, Talk, carry
+from .line import Feed, line_of_one_call
 from .settings import Settings, Unset, read
+from .voice import reason
 
 __all__ = ["register"]
 
 log = logging.getLogger(__name__)
 
 TOOLSET = "puppetroid-call"
+
+
+@dataclass(frozen=True, slots=True)
+class Job:
+    number: str
+    purpose: str
+    first: str
+    chat: str
 
 
 class Desk:
@@ -46,44 +58,59 @@ class Desk:
                 return _failed(f"the environment has no {variable}")
             keys[vendor] = key
         chat = get_session_env("HERMES_SESSION_KEY")
-        job = Job(
-            str(uuid.uuid4()), args["number"], args["purpose"], args["first"], chat
-        )
+        job = Job(args["number"], args["purpose"], args["first"], chat)
         placed: Future[None] = Future()
         context = contextvars.copy_context()
-        threading.Thread(
-            target=context.run, args=(self._work, job, keys, placed), daemon=True
-        ).start()
+        work = partial(asyncio.run, self._work(job, keys, placed))
+        threading.Thread(target=context.run, args=(work,), daemon=True).start()
         if (failure := placed.exception()) is not None:
-            return _failed(_why(failure))
+            return _failed(reason(failure))
         return json.dumps({"status": "dialing"})
 
     def end(self, args: dict[str, Any], **_: Any) -> str:
         return json.dumps({"status": "hanging up"})
 
-    def _work(self, job: Job, keys: dict[str, str], placed: Future[None]) -> None:
+    async def _work(self, job: Job, keys: dict[str, str], placed: Future[None]) -> None:
+        settings = self._settings
         try:
-            ended = asyncio.run(hold(job, self._settings, keys, placed))
+            async with line_of_one_call(settings.socket, keys) as line:
+
+                async def begin() -> tuple[str, Feed]:
+                    key, brief = str(uuid.uuid4()), settings.brief(job.first)
+                    call = await line.dial(key, job.number, brief)
+                    placed.set_result(None)
+                    return call
+
+                outcome = await carry(self._talk(job), line, begin)
         except Exception as failure:  # noqa: BLE001
             if not placed.done():
                 placed.set_exception(failure)
                 return
-            ended = {"why": "lost", "detail": _why(failure), "record": []}
+            outcome = Outcome("lost", reason(failure), [])
+        await self._tells(job, outcome)
+
+    def _talk(self, job: Job) -> Talk:
+        settings = self._settings
+        return Talk(
+            profile=settings.profile,
+            toolsets=(LINE, *settings.toolsets),
+            prompt=settings.texts["brief"].format(
+                number=job.number, purpose=job.purpose, first=job.first
+            ),
+            texts=settings.texts,
+        )
+
+    async def _tells(self, job: Job, outcome: Outcome) -> None:
         result = self._settings.texts["result"].format(
             number=job.number,
             purpose=job.purpose,
-            why=ended["why"],
-            detail=ended["detail"] or "",
-            record="\n".join(f"{one['who']}: {one['text']}" for one in ended["record"]),
+            why=outcome.why,
+            detail=outcome.detail,
+            record="\n".join(f"{one['who']}: {one['text']}" for one in outcome.record),
         )
-        if not self._ctx.inject_message(result, session_key=job.chat):
+        injects = partial(self._ctx.inject_message, result, session_key=job.chat)
+        if not await asyncio.to_thread(injects):
             log.error("the chat that asked for a call did not take its result")
-
-
-def _why(failure: BaseException) -> str:
-    while isinstance(failure, BaseExceptionGroup):
-        failure = failure.exceptions[0]
-    return str(failure) or type(failure).__name__
 
 
 def _failed(why: str) -> str:
