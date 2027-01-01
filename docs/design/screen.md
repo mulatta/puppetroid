@@ -66,7 +66,8 @@ answers its outcome, without `screen`, and the next op starts the server anew,
 as after `unknown`. A `screen` too large for the response is left out with
 `unread` `too_large`, see above. The `screen` of an app that the adapter may not
 use is left out with `unread` `outside_grant`, see [The apps of an
-adapter](#the-apps-of-an-adapter). `rest` without `then` is an error.
+adapter](#the-apps-of-an-adapter). A `screen` that the audit could not take is left out
+with `unread` `not_recorded`. `rest` without `then` is an error.
 
 The wait ends with a quiet second, so five seconds fit a screen that draws for
 about four. A web view on a real phone showed all but two of its nodes 4.4
@@ -507,10 +508,11 @@ forbids screenshots. Then the answer is `capture_blocked`, and the owner tries n
 way. The method that says so is not part of Android's public interface. It was checked on
 Android 14 only, and on a version that lacks it the op is an error.
 
-The owner keeps no picture, on disk or in memory. For a later tap it keeps the ID, the
+The owner keeps the picture in
+[the content of the audit](audit.md#the-content-of-a-screen-op), as the adapter got it.
+For a later tap it keeps the ID, the
 version, the window in front, and the cut and the size of the picture, for the newest
-capture of each adapter. The audit holds the keyed hash of the picture and its size, see
-[the audit](audit.md#the-audit).
+capture of each adapter.
 
 ### A tap at a point of a picture
 

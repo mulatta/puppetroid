@@ -27,6 +27,7 @@ from .config import (
     parse_rights,
     rights_json,
 )
+from .drawing import drawing
 from .hosts import Host, hosts_path, load_hosts, over_ssh
 from .mcp import serve as serve_mcp
 from .model import Desired, Finding, Package
@@ -352,17 +353,39 @@ def _find(args: argparse.Namespace) -> int:
 
 
 def _show(args: argparse.Namespace) -> int:
-    request = _request("audit.content", {"record": args.id})
+    record, result = _content(args.socket, args.id)
+    if args.picture:
+        print(_drawn(args, record, result))
+        return NO_DIFF
+    shown = {"record": record, "content": result["content"]}
+    print(json.dumps(shown, ensure_ascii=False, indent=2))
+    return NO_DIFF
+
+
+def _content(path: Path, id: int) -> tuple[dict[str, Any], dict[str, Any]]:
     records: list[dict[str, Any]] = []
-    response = _exchange(args.socket, request, lambda e: records.append(e["record"]))
+    request = _request("audit.content", {"record": id})
+    response = _exchange(path, request, lambda e: records.append(e["record"]))
     if not response["ok"]:
         raise Refused(response["error"])
     result = response["result"]
     if not result["found"]:
-        raise Refused(f"audit: id {args.id}: {result['why']}")
-    shown = {"record": records[0], "content": result["content"]}
-    print(json.dumps(shown, ensure_ascii=False, indent=2))
-    return NO_DIFF
+        raise Refused(f"audit: id {id}: {result['why']}")
+    return records[0], result
+
+
+def _drawn(
+    args: argparse.Namespace, record: dict[str, Any], result: dict[str, Any]
+) -> str:
+    id, touch = args.id, {}
+    if "picture" not in result["content"] and "saw" in record:
+        id, touch = record["saw"], result["content"]
+        _, result = _content(args.socket, id)
+    if "lost" in result:
+        raise Refused(f"audit: id {id}: {result['lost']}")
+    if "picture" not in result:
+        raise Refused(f"audit: id {id}: the record has no picture, only nodes or text")
+    return drawing(result["content"]["picture"], result["picture"], touch)
 
 
 def relay(
@@ -671,10 +694,16 @@ def _parser() -> tuple[argparse.ArgumentParser, frozenset[str], list[str]]:
     )
     show = audit.add_parser(
         "show",
-        help="print the record of a screen op and what the adapter sent, touched"
+        help="print the record of a screen op and what its caller sent, touched"
         " and read",
     )
     show.add_argument("id", type=int, help="the id of the record")
+    show.add_argument(
+        "--picture",
+        action="store_true",
+        help="print an SVG of the picture that the record gave, or that it acted on"
+        " with the touch drawn over it",
+    )
     for sub, run in ((verify, _verify), (find, _find), (show, _show)):
         sub.add_argument("--socket", type=Path, default=OWNER_SOCKET, help=socket_help)
         sub.set_defaults(run=run)

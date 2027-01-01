@@ -588,7 +588,7 @@ class Front(Granted):
         self.assertEqual(
             await adapter.call("input.key", key="home"), {"outcome": "done"}
         )
-        self.assertEqual(self.phone.calls, [("pressKeyCode", [3])])
+        self.assertEqual(self.written(), ["pressKeyCode"])
 
     async def test_an_unanswered_look_at_the_front_is_an_error_and_no_write(self):
         adapter = await self.macro()

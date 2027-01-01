@@ -135,6 +135,10 @@ AUDITS = {
         "`res_id`, `class`, `package` and `index` as given, and a keyed hash of"
         " `text` and `desc`"
     ),
+    "place": (
+        "nothing, because the places on a keypad give a password away. The place is"
+        " in [the content](../design/audit.md#the-content-of-a-screen-op)"
+    ),
     "count": "the number of entries of the list",
     "digest": (
         "the value as given when it is `sha256:` and 64 hex digits in lower case,"

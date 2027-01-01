@@ -4,8 +4,8 @@ The owner records who did what to which phone, when, and with which result.
 A record holds no message text and no phone number, because the hosts' log
 stack is readable by every member of the monitoring group. What was sent
 where stays in the store of the adapter that sent it, and `ref` points there.
-What an adapter with the screen read, touched and typed is in a file of its
-own, see [The content of a screen op](#the-content-of-a-screen-op).
+What anybody who works on the screen through the owner got to see, touched and
+typed is in files of its own, see [The content of a screen op](#the-content-of-a-screen-op).
 
 Each record is one JSON object on one line:
 
@@ -18,7 +18,7 @@ Each record is one JSON object on one line:
 | `id` | Counts up by one for each record. When the owner starts, it continues from the last record in the newest file |
 | `time` | Seconds since the epoch, to the millisecond |
 | `prev` | `sha256:` and the SHA-256 of the line of the record before, without its newline. `null` in the first record |
-| `kind` | `op`, `maintenance`, `lease`, `hold`, `link`, `call`, `run`, `popup`, `server`, `adb`, `audio_link`, or `pairing` |
+| `kind` | `op`, `maintenance`, `lease`, `hold`, `link`, `call`, `run`, `popup`, `pictures`, `server`, `adb`, `audio_link`, or `pairing` |
 
 A field that has no value is left out, except `call` in an `audio_link` record
 with `event` `audio`, which is null without a call. The other fields depend on
@@ -34,6 +34,7 @@ with `event` `audio`, which is null without a call. The other fields depend on
 | `call` | A call of the phone rings or is dialed, becomes active, and ends, as the companion reports it. A call of an app has no record | `device`, `event` (`ringing`, `dialed`, `answered`, or `ended`), `call`, `number`, `peer`, `why` and `ms` when it ended, `audio_in` and `audio_out` when an audio link was declared. See below |
 | `run` | A reconcile run starts and ends | `device`, `event` (`start` or `end`), `findings` (their count) and `ms` at the end. An end without `findings` is a run that the owner stopped, or one whose device left the config before its turn |
 | `popup` | The owner tapped a [known popup](screen.md#known-popups) before a write | `device`, `app`, `popup` (the rule's name), `result` (`done`, `failed: <reason>`, or `unknown`), `ms` |
+| `pictures` | The pictures of [the content](#the-content-of-a-screen-op) took more bytes than `puppetroid.audit.pictureBytes`, and the owner deleted the oldest | `event` (`deleted`), `count`, and `bytes` |
 | `server` | The owner stops a warm uiautomator server, one that stayed after a phone op outside a lease | `device`, `event` (`stopped`), `why` (`idle` when `serverIdle` ran out, `stopping` when the owner stops). The `adb` records of the stop name it as their `parent` |
 | `adb` | An adb command that the owner ran ends, or a long-running one starts. Repeats of a command are counted on one record | `device`, `argv`, `status`, `ms`, `parent`, and `count`, `first`, `last` on a record of repeats |
 | `audio_link`, `pairing` | The audio link changes, and a pairing starts or ends | See [the audio link](audio-link.md#what-the-audit-holds) |
@@ -98,42 +99,56 @@ The fields of an `op` record:
   refused. The package is recorded in clear, as `app.start` records its
   package, because it names an app and not a person. An op for which the
   owner named no package, such as one with a stale session, has no `claim`.
-- `app` is the package of the window in front, for a phone op of an adapter
-  that has the whole screen or a list of apps. It is the answer to the owner's
+- `app` is the package of the window in front, for a phone op. It is the answer to the owner's
   last question before the op touched the phone, or the app that a read showed.
   An op that ended with `outside_grant` names the app that was in its way,
   which the adapter does not learn. An op that asked the phone nothing, such as
   one that the gate refused, has none, and so has one whose question failed.
 - `capture` is there when `screen.capture` answered a picture: its `id`, which `at` of a
-  later `input.tap` names, the keyed `hash` of its base64, and its size in `bytes`. No
-  file holds the picture itself.
+  later `input.tap` names, the keyed `hash` of its base64, and its size in `bytes`. The
+  picture is part of [the content](#the-content-of-a-screen-op).
+- `saw` is there for a write on the screen. It is the `id` of the record whose answer
+  gave the caller the screen that it acted on: the picture that `at` names, and
+  otherwise the last nodes or picture that the connection got of the device. A write
+  without `saw` came from a connection that had got none.
 - `content` is the hash of [the content](#the-content-of-a-screen-op) of the
   same op.
 
 ### The content of a screen op
 
-A selector, a link and a typed text are keyed hashes in the record. For a phone
-op of an adapter that has the whole screen or a list of apps, such as the MCP
-adapter, the owner also keeps them in clear, with what the adapter got to see:
+A person must be able to see what a program saw. So the owner keeps what each
+phone op gave its caller, in the form that the caller got: nodes as nodes, and a
+picture as the same picture. The rule has no exception by caller. It holds for an
+adapter with the screen, for a macro, and for the CLI alike.
+
+A selector, a link and a typed text are keyed hashes in the record, and the place of
+a touch is not in it at all. The owner keeps them in clear beside what it showed:
 
 ```json
-{"id":1042,"salt":"9f…","content":{"args":{"selector":{"text":"보내기"}},"touched":{"text":"보내기"},"read":{"app":"org.example.notes","nodes":[{"text":"장보기","class":"android.widget.TextView"}]}}}
+{"id":1042,"salt":"9f…","content":{"args":{"selector":{"text":"보내기"}},"touched":{"text":"보내기","bounds":[900,2200,1040,2300]},"read":{"app":"org.example.notes","nodes":[{"text":"장보기","class":"android.widget.TextView","bounds":[40,300,1040,380],"enabled":true}]}}}
 ```
 
 | Field | Content |
 | --- | --- |
 | `id` | The `id` of the record |
 | `salt` | 16 random bytes. The hash of a short text would otherwise give it away |
-| `args` | The arguments that the record holds as keyed hashes. The text of `input.text` is here only when the owner saw that its field is no password field. A step of a selector has no `text` when its `class` is an input field or its whole text is the `•••` that Android shows for a password, with or without the last letter, since the length of a password is in it |
-| `touched` | The text and the description of the node that a tap, a swipe or a typed text went to. The text of an input field and a text of `•••` are left out, for the same reason. An op that names a point has none |
+| `args` | The arguments that the record holds as keyed hashes, and the places `x` and `y`, `at`, `from` and `to`. The text of `input.text` is here only when the owner saw that its field is no password field. A step of a selector has no `text` when its `class` is an input field or its whole text is the `•••` that Android shows for a password, with or without the last letter, since the length of a password is in it |
+| `touched` | The text, the description and the `bounds` of the node that a tap, a swipe or a typed text went to. The text of an input field and a text of `•••` are left out, for the same reason. An op that names a point has none |
 | `password` | `true` when the text went to a password field |
-| `read` | The `app` and the nodes that the answer held and that have a text, a description or a resource ID. A node of another app names its `package`. A password field has no text |
+| `read` | The `app` and the nodes that the answer held, with each field that is not empty or false. A node of another app names its `package`. A password field has no text, and `password` is `true` |
 | `matches` | The nodes of an `ambiguous` or a `disabled` answer, like `read` |
+| `picture` | For `screen.capture`, the `sha256` of the JPEG, its size in `bytes`, its `width` and `height`, and the `top` and the `screen` of the phone that it shows, in the phone's pixels |
 | `toast` | The text of `screen.toast` |
 
-A field without a value is left out. An op without any of them has no content,
-and neither has an op of a macro or of the CLI. The grant of a macro names what
-it touches, and the record of `lease.open` holds the script of an operator.
+A field without a value is left out. An op without any of them has no content.
+
+**What the owner cannot keep, it does not give.** It answers an op after the record and
+its content are on the disk. When they are not, a read, a capture or a toast is the
+error `audit unavailable:`. A write that ran keeps its outcome, and its screen is left
+out with `unread` `not_recorded`.
+
+The output of `device.shell` is not kept, so a screenshot or a dump that an operator
+takes through it is not either. The record holds the command.
 
 - The line goes to `/var/lib/puppetroid/audit/content-YYYY-MM-DD.jsonl`, by the
   day of the record in UTC. Only the owner's user can read it. It never goes to
@@ -142,16 +157,27 @@ it touches, and the record of `lease.open` holds the script of an operator.
   of the records also shows a change of a line.
 - The thread that writes the records writes the line first. When it cannot,
   the audit is unavailable, as when a record cannot be written.
-- `puppetroid.audit.contentDays` says for how many days the owner keeps a line,
+- A picture goes to `pictures-YYYY-MM-DD/<sha256>.jpg` beside the line, as the bytes
+  that the caller got. The same picture of a day is kept once. The line names its hash,
+  so the chain of the records also shows a change of a picture.
+- `puppetroid.audit.pictureBytes` says how many bytes all pictures may take together,
+  2 GB without it. Once a minute the owner deletes the oldest over it and leaves a
+  `pictures` record. The lines stay.
+- `puppetroid.audit.contentDays` says for how many days the owner keeps a line and a picture,
   30 without it. The owner deletes the file of a day when more days than that have
   passed. The record stays. When the owner cannot delete a file, it logs so once and tries
   again each minute.
+- `puppetroid audit show <id> --picture` prints an SVG of the picture. For a touch it is
+  the picture of `saw`, with the place of the touch drawn over it: a circle, a line for a
+  swipe, or a box around the node that a selector named. The file of the picture stays
+  as it was. The place is the one that the caller asked for, and `result` says whether
+  the phone took it.
 - `puppetroid audit show <id>` prints a record with its content, for root and the
   operators. It asks the owner with `audit.content`, which checks the hash and
   leaves a record of its own. When there is no content, it says whether the record
   has none, the days are over, or the line was changed or is missing.
 
-Before it types for such an adapter, the owner reads the screen once more to
+Before it types, the owner reads the screen once more to
 learn whether the field is a password field. When it cannot tell, because no
 node or several nodes match, it keeps neither the text nor its keyed hash and its
 length. It relies on the app here: an app that does not mark its field as a

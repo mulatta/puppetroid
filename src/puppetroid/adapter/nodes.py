@@ -144,20 +144,22 @@ def screen_json(nodes: Sequence[Node]) -> dict[str, Any]:
 def kept_json(nodes: Sequence[Node]) -> dict[str, Any]:
     app = nodes[0].package if nodes else ""
     kept = [
-        {
+        node_json(node)
+        | {
             "text": "" if node.password else node.text,
-            "desc": node.desc,
-            "res_id": node.res_id,
-            "class": node.class_name,
             "package": "" if node.package == app else node.package,
-            "checked": node.checked,
-            "selected": node.selected,
             "password": node.password,
         }
         for node in nodes
-        if node.text or node.desc or node.res_id
     ]
-    shown = [{name: value for name, value in node.items() if value} for node in kept]
+    shown = [
+        {
+            name: value
+            for name, value in node.items()
+            if value is not None and value is not False and value != ""
+        }
+        for node in kept
+    ]
     return {"app": app, "nodes": shown}
 
 

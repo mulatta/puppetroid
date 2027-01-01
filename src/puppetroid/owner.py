@@ -319,7 +319,7 @@ class Owner:
         self.server_idle = config.server_idle
         self.hold_idle = config.hold_idle
         self.hold_timeouts = config.hold_timeouts
-        self.audit.keep(config.content_days)
+        self.audit.keep(config.content_days, config.picture_bytes)
         self.config_hash = hashlib.sha256(data).hexdigest()
         self.config_error = None
         for name in self.devices.keys() - self.turns.keys():

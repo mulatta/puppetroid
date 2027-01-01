@@ -118,7 +118,7 @@ class LeaseOps(Ops):
         await adapter.call("lease.open")
         for op, args in (
             ("input.key", {"key": NUMBER}),
-            ("input.tap", {"x": NUMBER, "y": 5}),
+            ("input.tap", {"x": 4, "long": NUMBER}),
             ("screen.read", {"all": NUMBER}),
         ):
             with self.subTest(op=op):
@@ -126,7 +126,7 @@ class LeaseOps(Ops):
                 kept = self.records("op")[-1]["args"]
                 hashed = self.recorded.audit.hash(NUMBER)
                 self.assertEqual(
-                    kept, {n: hashed if v == NUMBER else v for n, v in args.items()}
+                    kept, {n: hashed for n, v in args.items() if v == NUMBER}
                 )
 
     async def test_a_failed_command_is_recorded_without_the_private_argument(self):

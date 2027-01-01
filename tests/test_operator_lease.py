@@ -53,7 +53,7 @@ class Lease(Operated):
         await alice.call("lease.close")
         await self.owner.settle()
         self.assertEqual(
-            [self.phone.calls[0], self.phone.calls[-1]],
+            [call for call in self.phone.calls if call[0] in ("am start", "click")],
             [("am start", [PACKAGE]), ("click", [120, 80, 100])],
         )
         self.assertEqual(self.phone.log[-2:], ["stop", "home"])

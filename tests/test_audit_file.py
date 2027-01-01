@@ -264,7 +264,9 @@ class Unavailable(AuditFile):
         self.assertEqual(self.ran, [])
         self.assertNotIn("click", [method for method, _ in self.phone.calls])
         self.assertEqual(await messenger.call("notifications.subscribe"), {})
-        self.assertIn("nodes", await leaser.call("screen.read"))
+        self.assertRegex(
+            await self.refused(leaser, "screen.read"), r"^audit unavailable: "
+        )
         self.assertEqual(await leaser.call("lease.close"), {})
         self.assertFalse((await cli.call("audit.verify"))["intact"])
         refusals = [

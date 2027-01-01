@@ -499,6 +499,16 @@ let
         assert touches() == ["the pin"], touches()
         print(f"a capture took {shown['took']:.2f} s, and the tap with the screen after it {tapped['took']:.2f} s")
 
+        taken = [r for r in calls("adapter:agent") if "capture" in r][-1]
+        touched = [r for r in calls("adapter:agent") if r["op"] == "input.tap" and r["result"] == "done"][-1]
+        assert touched["saw"] == taken["id"] and "at" not in touched["args"], (touched, taken)
+        kept = json.loads(machine.succeed(f"puppetroid audit show {taken['id']}"))["content"]["picture"]
+        file = machine.succeed("ls /var/lib/puppetroid/audit/pictures-*/*.jpg").split()
+        assert [path.rsplit("/", 1)[1] for path in file] == [f"{kept['sha256']}.jpg"], (file, kept)
+        machine.succeed(f"echo {kept['sha256']} {file[0]} | sha256sum -c")
+        drawn = machine.succeed(f"puppetroid audit show {touched['id']} --picture")
+        assert f'viewBox="0 0 {width} {height}"' in drawn and f'cx="{x}" cy="{y}"' in drawn, drawn[-300:]
+
     with subtest("an agent with a list of apps uses the one on it, and gets nothing of another that comes to the front"):
         settings = "com.android.settings"
         hidden = "an app is in front that you may not use, so nothing of it is shown."

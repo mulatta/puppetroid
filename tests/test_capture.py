@@ -201,7 +201,6 @@ class Taps(Capturing):
         tap = await self.captured(adapter)
         self.assertEqual(await adapter.call("input.tap", **tap), {"outcome": "done"})
         self.assertEqual(self.clicks(), [TOUCH])
-        self.assertEqual(self.last()["args"]["at"], tap["at"])
 
     async def test_a_tap_answers_the_screen_after_it_as_other_writes_do(self):
         adapter = await self.named("test")

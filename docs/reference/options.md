@@ -1916,7 +1916,7 @@ puppetroid.packages.x86_64-linux.puppetroid-audio
 
 
 For how many days the owner keeps
-[what an adapter with the screen read, touched and typed](\.\./design/audit\.md\#the-content-of-a-screen-op)\.
+[what a caller got to see of a screen, touched and typed](\.\./design/audit\.md\#the-content-of-a-screen-op)\.
 The records themselves stay for as long as the audit keeps its months\.
 
 
@@ -1967,6 +1967,34 @@ null
 
 ```nix
 "/run/secrets/puppetroid-audit-hash-key"
+```
+
+*Declared by:*
+ - [nix/modules/default\.nix](../../nix/modules/default.nix)
+
+
+
+## puppetroid\.audit\.pictureBytes
+
+
+
+How many bytes the pictures of
+[the content](\.\./design/audit\.md\#the-content-of-a-screen-op) may take
+together\. Over it, the owner deletes the oldest pictures, also before
+` contentDays ` have passed, and leaves a record of how many\. One picture
+takes at most 300 kB\.
+
+
+
+*Type:*
+integer of at least 10000000
+
+
+
+*Default:*
+
+```nix
+2000000000
 ```
 
 *Declared by:*
@@ -3202,8 +3230,6 @@ false
 
 ## puppetroid\.devices\.\<name>\.media\.maxAge
 
-
-
 The most seconds that the owner keeps a file while an adapter that
 reads it has not acknowledged its notification\. An adapter that
 sets it in ` requires ` fails evaluation and parsing, as with
@@ -3228,6 +3254,8 @@ integer between 1 and 86400 (both inclusive)
 
 
 ## puppetroid\.devices\.\<name>\.media\.maxFileBytes
+
+
 
 The largest file in bytes that the companion reads from a
 notification’s message or from an MMS\. It also bounds a part that

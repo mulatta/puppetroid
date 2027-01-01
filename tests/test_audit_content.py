@@ -96,7 +96,7 @@ class OfAnAgent(Kept):
         await adapter.call("input.tap", selector=third, **AFTER, **seen)
         content = self.content()
         self.assertEqual(content["args"], {"selector": third})
-        self.assertEqual(content["touched"], {"text": "우유"})
+        self.assertEqual(content["touched"]["text"], "우유")
         self.assertEqual(self.texts_of(content), ["우유", "됨"])
 
     async def test_a_typed_text_is_kept_but_not_in_the_journal(self):
@@ -158,7 +158,7 @@ class OfAnAgent(Kept):
                 await adapter.call("input.tap", selector={"text": text}, **seen)
                 content = self.content()
                 self.assertEqual(content["args"]["selector"], {"text": text})
-                self.assertEqual(content["touched"], {"text": text})
+                self.assertEqual(content["touched"]["text"], text)
 
     def written_text_shown(self) -> str:
         return json.dumps(json.loads(self.written_text()), ensure_ascii=False)
@@ -285,14 +285,14 @@ class OfAnAgent(Kept):
             await adapter.request("screen.read")
         self.assertNotIn("content", self.last())
 
-    async def test_the_cli_keeps_no_content(self):
+    async def test_a_text_that_the_cli_typed_is_kept(self):
         self.users.peer = os.getuid()
         operator = await Adapter.connect(self.socket)
         self.addAsyncCleanup(operator.close)
         await operator.call("lease.open")
         await operator.call("input.text", selector=BOX, text=TYPED)
-        self.assertNotIn("content", self.last())
-        self.assertNotIn("app", self.last())
+        self.assertEqual(self.content()["args"], {"selector": BOX, "text": TYPED})
+        self.assertEqual(self.last()["app"], PACKAGE)
         self.assertIn("text_len", self.last()["args"])
         await operator.close()
         await self.owner.settle()
@@ -385,7 +385,7 @@ class Files(unittest.TestCase):
 
     def test_a_day_goes_when_it_is_older_than_the_days_to_keep(self):
         audit = self.open()
-        audit.keep(2)
+        audit.keep(2, 1000)
         first = self.write(audit)
         self.clock.now = at(2026, 12, 3)
         audit.expire()

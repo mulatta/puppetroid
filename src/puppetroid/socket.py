@@ -1,6 +1,7 @@
 import asyncio
 import base64
 import contextlib
+import hashlib
 import json
 import re
 import secrets
@@ -252,6 +253,7 @@ class Connection:
         self.files: Files | None = None
         self.talk: Talk | None = None
         self.tasks: set[asyncio.Task[None]] = set()
+        self.saw: dict[str | None, int] = {}
 
     def send(self, message: Message) -> None:
         self.writer.write(encode(message))
@@ -267,8 +269,9 @@ class Connection:
         ran: list[int] = []
         needed: list[str] = []
         name = request.get("op")
-        screened = isinstance(name, str) and name in SCREENED and self.leaseless()
-        witness = Witness() if screened else None
+        screened = isinstance(name, str) and name in SCREENED
+        device = self.device(name, request.get("args")) if screened else None
+        witness = Witness(saw=self.saw.get(device)) if screened else None
         SCOPE.set(Scope(self.owner.audit, None, ran, witness))
         try:
             response, kept = await self.answer(request, needed)
@@ -313,10 +316,28 @@ class Connection:
             result["record"] = written
             line = encode(response)
         lost = await asyncio.wrap_future(self.owner.audit.settled(written))
-        if lost is not None and request.get("op") in RECEIPTS and response["ok"]:
-            error = f"audit unavailable: {lost}"
-            line = encode({"id": response["id"], "ok": False, "error": error})
+        if lost is None and witness is not None and witness.showed_screen():
+            self.saw[device] = written
+            self.pictured(device, witness, written)
+        if lost is not None and response["ok"]:
+            showed = witness is not None and bool(witness.shown)
+            if showed and isinstance(result, dict) and "outcome" in result:
+                for shown in ("screen", "nodes"):
+                    result.pop(shown, None)
+                result["unread"] = "not_recorded"
+                line = encode(response)
+            elif showed or request.get("op") in RECEIPTS:
+                error = f"audit unavailable: {lost}"
+                line = encode({"id": response["id"], "ok": False, "error": error})
         self.writer.write(line)
+
+    def pictured(self, device: str | None, witness: Witness, record: int) -> None:
+        if witness.captured is None or self.adapter is None or device is None:
+            return
+        place = self.adapter, device
+        kept = self.owner.captures.get(place)
+        if kept is not None and kept.id == witness.captured["id"]:
+            self.owner.captures[place] = replace(kept, record=record)
 
     async def answer(
         self, request: Message, needed: list[str]
@@ -388,8 +409,10 @@ class Connection:
                 claim=needed[0] if needed else None,
                 app=None if witness is None else witness.front(),
                 capture=None if witness is None else witness.captured,
+                saw=None if witness is None or name not in WRITES else witness.saw,
             ),
             content,
+            None if witness is None else witness.picture,
         )
 
     async def refuse(self, id: object, error: str) -> None:
@@ -976,6 +999,17 @@ async def screen_capture(connection: Connection, args: dict[str, Any]) -> Messag
     if witness is not None:
         hashed = owner.audit.hash(shown)
         witness.captured = {"id": id, "hash": hashed, "bytes": len(found.jpeg)}
+        witness.picture = found.jpeg
+        connection.show(
+            picture={
+                "sha256": hashlib.sha256(found.jpeg).hexdigest(),
+                "bytes": len(found.jpeg),
+                "width": taken.width,
+                "height": taken.height,
+                "top": taken.top,
+                "screen": [taken.front.width, taken.front.height],
+            }
+        )
     return {
         "capture": id,
         "picture": shown,
@@ -1036,6 +1070,9 @@ async def _tap_picture(connection: Connection, args: dict[str, Any]) -> Message:
     id = _named(at, "capture")
     pixel = picture.Pixel(_arg(at, "x", int), _arg(at, "y", int))
     kept = connection.owner.captures.get((connection.bound(), connection.screen()))
+    witness = connection.witness()
+    if witness is not None:
+        witness.saw = kept.record if kept is not None and kept.id == id else None
     if kept is None or (kept.id, kept.version) != (id, _arg(args, "seen", int)):
         return await connection.act(args, lambda call: STALE, Needs.ITS_FRONT)
     taken = kept.taken
@@ -1164,7 +1201,12 @@ async def audit_content(connection: Connection, args: dict[str, Any]) -> Message
         connection.send({"event": "record", "record": found.record})
         await connection.writer.drain()
     if isinstance(found, Held):
-        return {"found": True, "content": found.content}
+        shown = {"found": True, "content": found.content}
+        if found.picture is not None:
+            shown["picture"] = base64.b64encode(found.picture).decode()
+        if found.lost is not None:
+            shown["lost"] = found.lost
+        return shown
     return {"found": False, "why": found.why}
 
 

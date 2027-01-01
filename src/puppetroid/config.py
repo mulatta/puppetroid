@@ -16,7 +16,7 @@ from .adapter.rights import string as _string
 from .adapter.rights import table as _object
 from .adapter.selector import Selector, SelectorError, parse_selector
 from .apk import ApkError, read_apk
-from .audit import CONTENT_DAYS
+from .audit import CONTENT_DAYS, PICTURE_BYTES
 from .model import (
     APP_OP_MODES,
     APP_TARGETS,
@@ -54,6 +54,7 @@ CLI_LEASE_TIMEOUT = 600
 HOLD_IDLE = 30
 HOLD_TIMEOUT = 300
 MEBIBYTE = 1 << 20
+MIN_PICTURE_BYTES = 10_000_000
 SHARE_BYTES = 100 * MEBIBYTE
 READS = ("notifications", "sms", "calls", "screen")
 
@@ -99,6 +100,7 @@ class Config:
     audio_links: dict[str, str] = field(default_factory=dict)
     dials: dict[str, DialLimits] = field(default_factory=dict)
     content_days: int = CONTENT_DAYS
+    picture_bytes: int = PICTURE_BYTES
 
 
 def _choice[T: str](value: Any, choices: tuple[T, ...], where: str) -> T:
@@ -348,6 +350,12 @@ def _bytes(value: Any, where: str) -> int:
     return value
 
 
+def _picture_bytes(value: Any, where: str) -> int:
+    if _bytes(value, where) < MIN_PICTURE_BYTES:
+        raise ConfigError(f"{where}: expected at least {MIN_PICTURE_BYTES} bytes")
+    return value
+
+
 def _media(value: Any, where: str) -> MediaLimits:
     fields = _fields(value, where, {"maxFileBytes", "maxTotalBytes", "maxAge"})
     default = MediaLimits()
@@ -534,7 +542,7 @@ def parse_config(value: Any, environ: Mapping[str, str] = os.environ) -> Config:
                 )
         screen = _screen(fields, where, requires)
         adapters[name] = Adapter(device, user, requires, claims, screen)
-    kept = _fields(top.get("audit", {}), "audit", {"contentDays"})
+    kept = _fields(top.get("audit", {}), "audit", {"contentDays", "pictureBytes"})
     operators = top.get("operators", [])
     if not isinstance(operators, list) or not all(
         isinstance(user, str) and user for user in operators
@@ -555,6 +563,7 @@ def parse_config(value: Any, environ: Mapping[str, str] = os.environ) -> Config:
         audio_links,
         dials,
         _days(kept.get("contentDays", CONTENT_DAYS), "audit.contentDays"),
+        _picture_bytes(kept.get("pictureBytes", PICTURE_BYTES), "audit.pictureBytes"),
     )
 
 

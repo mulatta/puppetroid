@@ -1674,14 +1674,25 @@ assert expect "the owner's hash key"
     [ ]
     [ "audit-hash-key:/run/secrets/audit-hash-key" ]
   ];
-assert expect "the days that the content of the audit stays"
+assert expect "the days and the bytes of the content of the audit"
   (map (config: (json config).audit) [
     plain
-    (machine { audit.contentDays = 7; })
+    (machine {
+      audit = {
+        contentDays = 7;
+        pictureBytes = 10000000;
+      };
+    })
   ])
   [
-    { contentDays = 30; }
-    { contentDays = 7; }
+    {
+      contentDays = 30;
+      pictureBytes = 2000000000;
+    }
+    {
+      contentDays = 7;
+      pictureBytes = 10000000;
+    }
   ];
 assert expect "operators"
   {

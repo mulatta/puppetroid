@@ -313,7 +313,7 @@ def _target(call: Call, selector: Selector) -> Point | Failed:
     return bounds if isinstance(bounds, Failed) else _centre(*bounds)
 
 
-def _touched(kind: object, text: object, desc: object) -> None:
+def _touched(kind: object, text: object, desc: object, bounds: Bounds) -> None:
     witness = WITNESS.get()
     if witness is not None:
         named = {"text": None if is_field(kind, text) else text, "desc": desc}
@@ -321,7 +321,7 @@ def _touched(kind: object, text: object, desc: object) -> None:
             name: value
             for name, value in named.items()
             if isinstance(value, str) and value
-        }
+        } | {"bounds": list(bounds)}
 
 
 def _types(call: Call, selector: Selector) -> None:
@@ -351,13 +351,18 @@ def _bounds(call: Call, selector: Selector) -> Bounds | Failed:
             } as info
         ]:
             _touched(
-                info.get("className"), info.get("text"), info.get("contentDescription")
+                info.get("className"),
+                info.get("text"),
+                info.get("contentDescription"),
+                (left, top, right, bottom),
             )
             return left, top, right, bottom
     node = pick_enabled(*_matching(call, selector))
     if isinstance(node, Failed):
         return node
-    _touched(node.class_name, None if node.password else node.text, node.desc)
+    _touched(
+        node.class_name, None if node.password else node.text, node.desc, node.bounds
+    )
     return node.bounds
 
 

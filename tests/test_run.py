@@ -85,7 +85,7 @@ class Sources(Run):
             ["app.start", "input.tap", "screen.read", "lease.close"],
         )
         self.assertEqual({r.get("ref") for r in ops}, {f"run:{typed['id']}"})
-        self.assertEqual(self.phone.calls[0], ("am start", [PACKAGE]))
+        self.assertIn(("am start", [PACKAGE]), self.phone.calls)
         self.assertIn(("click", [120, 80, 100]), self.phone.calls)
         self.assertEqual(self.ended(), [CLOSED])
 
@@ -285,7 +285,7 @@ class Turn(Run):
         await adapter.call("lease.close")
         ran = await asyncio.wait_for(running, 10)
         self.assertEqual(ran.returncode, 0, ran.stderr)
-        self.assertEqual([call[0] for call in self.phone.calls], ["pressKeyCode"])
+        self.assertEqual(self.phone.calls[-1][0], "pressKeyCode")
         opened = [r["peer"] for r in self.recorded.records("lease") if "why" not in r]
         self.assertEqual(opened, ["adapter:test", f"cli:{self.users.uids['alice']}"])
 

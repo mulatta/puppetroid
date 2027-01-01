@@ -52,6 +52,7 @@ class Kept:
     id: str
     version: int
     taken: Taken
+    record: int | None = None
 
 
 def _front(call: Call) -> Front:

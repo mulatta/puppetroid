@@ -817,6 +817,8 @@ class Contract(Owned):
                                 self.assertEqual(kept, len(value))
                             case "digest" | "call" | "request":
                                 self.assertEqual(kept, value)
+                            case "place":
+                                self.assertNotIn(name, record["args"])
                             case "device":
                                 self.assertNotIn(name, record["args"])
                                 self.assertEqual(record["device"], value)

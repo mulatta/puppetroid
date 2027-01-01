@@ -188,7 +188,7 @@ let
       }
     ) cfg.adapters;
     inherit (cfg) operators;
-    audit = { inherit (cfg.audit) contentDays; };
+    audit = { inherit (cfg.audit) contentDays pictureBytes; };
   };
 in
 {
@@ -305,8 +305,21 @@ in
       default = 30;
       description = ''
         For how many days the owner keeps
-        [what an adapter with the screen read, touched and typed](../design/audit.md#the-content-of-a-screen-op).
+        [what a caller got to see of a screen, touched and typed](../design/audit.md#the-content-of-a-screen-op).
         The records themselves stay for as long as the audit keeps its months.
+      '';
+    };
+    audit.pictureBytes = mkOption {
+      type = types.addCheck types.ints.positive (bytes: bytes >= 10000000) // {
+        description = "integer of at least 10000000";
+      };
+      default = 2000000000;
+      description = ''
+        How many bytes the pictures of
+        [the content](../design/audit.md#the-content-of-a-screen-op) may take
+        together. Over it, the owner deletes the oldest pictures, also before
+        `contentDays` have passed, and leaves a record of how many. One picture
+        takes at most 300 kB.
       '';
     };
     operators = mkOption {
