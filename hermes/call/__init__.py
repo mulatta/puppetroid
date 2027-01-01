@@ -15,6 +15,7 @@ from gateway.session_context import get_session_env
 from .adapter import NAME, CallAdapter, Missing, read_keys, resident_at
 from .call import LINE, Outcome, Talk, carry
 from .line import Feed, line_of_one_call
+from .number import plain, shown
 from .resident import Resident
 from .settings import Settings, Unset, read
 from .voice import reason
@@ -46,7 +47,7 @@ class Desk:
             return None
         asked = args or {}
         message = self._settings.confirm.format(
-            number=asked.get("number"),
+            number=shown(str(asked.get("number"))),
             purpose=asked.get("purpose"),
             first=asked.get("first"),
         )
@@ -55,7 +56,7 @@ class Desk:
 
     def place(self, args: dict[str, Any], **_: Any) -> str:
         chat = get_session_env("HERMES_SESSION_KEY")
-        job = Job(args["number"], args["purpose"], args["first"], chat)
+        job = Job(plain(args["number"]), args["purpose"], args["first"], chat)
         placed: Future[None] = Future()
         if (here := resident_at(self._settings.socket)) is not None:
             working = self._work(job, {}, here, placed)

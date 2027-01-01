@@ -13,8 +13,10 @@ that program hears and speaks on the call. The plugin imports nothing of puppetr
 ## A call that a chat asks for
 
 1. The model calls the tool `call_place` with a number, a purpose and the first words.
-2. Hermes shows its approval prompt with the text `confirm`. No answer within Hermes'
-   `approvals.timeout` counts as a no. Each call asks again, also after "always".
+2. Hermes shows its approval prompt with the text `confirm`. The number stands there in
+   groups of four digits, because Hermes masks a number in one piece. The plugin dials the
+   number that the prompt shows. No answer within Hermes' `approvals.timeout` counts as a
+   no. Each call asks again, also after "always".
 3. The plugin opens a new session of Hermes for the call, with the text `brief` as its
    instruction and `call_end` as its tool. Then it dials. The chat goes on meanwhile.
 4. The voice program says the first words when the other person has said hello, or after a

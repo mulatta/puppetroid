@@ -146,6 +146,15 @@ class OtherProfile(CallCase):
         self.assertEqual(chat, "chat-1")
 
 
+class Number(CallCase):
+    async def test_the_number_that_was_shown_is_dialed(self):
+        told = await self.chat.call(
+            "call_place", number="+1 (555) 0100", purpose=PURPOSE, first=FIRST
+        )
+        self.assertEqual(told, {"status": "dialing"})
+        self.assertEqual(self.voice.dialed["number"], NUMBER)
+
+
 class NoCall(CallCase):
     async def refused(self):
         told = await self.place()

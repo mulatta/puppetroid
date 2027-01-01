@@ -46,9 +46,22 @@ class Plugin(unittest.IsolatedAsyncioTestCase):
         args = {"number": NUMBER, "purpose": PURPOSE, "first": FIRST}
         first, second = (confirm(tool_name="call_place", args=args) for _ in range(2))
         self.assertEqual(first["action"], "approve")
-        self.assertEqual(first["message"], f"Dial {NUMBER} for {PURPOSE}? {FIRST}")
+        self.assertEqual(first["message"], f"Dial +1555 0100 for {PURPOSE}? {FIRST}")
         self.assertNotEqual(first["rule_key"], second["rule_key"])
         self.assertIsNone(confirm(tool_name="call_end", args={}))
+
+    async def test_the_number_is_shown_in_groups_and_any_other_text_as_it_is(self):
+        confirm = self.registered(SETTINGS).hooks["pre_tool_call"]
+        for number, shown in (
+            ("+821000000001", "+8210 0000 0001"),
+            ("+82 10-0000-0001", "+8210 0000 0001"),
+            ("010.0000.0001", "010 0000 0001"),
+            ("112", "112"),
+            ("the shop", "the shop"),
+        ):
+            args = {"number": number, "purpose": PURPOSE, "first": FIRST}
+            asked = confirm(tool_name="call_place", args=args)["message"]
+            self.assertEqual(asked, f"Dial {shown} for {PURPOSE}? {FIRST}")
 
     async def test_a_setting_that_is_missing_or_wrong_is_named(self):
         texts = {"heard": "{herd}", "herd": "Heard."}

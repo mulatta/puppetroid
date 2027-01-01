@@ -17,7 +17,8 @@ if importlib.util.find_spec("hermes_cli") is None:
     raise unittest.SkipTest("Hermes is not installed")
 
 ROOT = CODE.parent.parent
-sys.path += [str(ROOT / "hermes/call/tests"), str(ROOT / "tests/voice/session")]
+sys.path += [str(ROOT / one) for one in ("hermes/call/tests", "tests/voice/session")]
+from agent.redact import redact_approval_display
 from fakevoice import Voice
 
 WAIT = 90
@@ -71,6 +72,22 @@ class Phone:
 
     def does(self, work):
         return asyncio.run_coroutine_threadsafe(work, self.loop).result(WAIT)
+
+
+class Confirmed(unittest.TestCase):
+    def test_hermes_masks_a_number_in_one_piece_and_leaves_the_shown_one(self):
+        name = "invented_plugins_call"
+        where = ROOT / "hermes/call/number.py"
+        spec = importlib.util.spec_from_file_location(name, where)
+        number = importlib.util.module_from_spec(spec)
+        spec.loader.exec_module(number)
+        for digits in range(7, 16):
+            whole = "+" + "821000000000001"[:digits]
+            asked = "Call {}? First words: Hello."
+            masked = redact_approval_display(asked.format(whole), force=True)
+            self.assertIn("****", masked)
+            shown = asked.format(number.shown(whole))
+            self.assertEqual(redact_approval_display(shown, force=True), shown)
 
 
 class CallCase(Served, unittest.TestCase):
@@ -234,8 +251,10 @@ class Calls(CallCase):
         self.until(lambda: self.voice.agents)
         self.post(ROUTED, text="Please call Kim.")
         self.until(lambda: "/approve" in str(self.outbox()))
+        self.assertIn("Call +8210 0000 0001?", str(self.outbox()))
         self.post(ROUTED, text="/approve")
         self.until(lambda: self.voice.dialed)
+        self.assertEqual(self.voice.dialed["number"], CALLER)
         self.phone.does(self.voice.picks_up())
         self.asked("Hello?")
         self.phone.does(self.voice.ended("hung_up"))
