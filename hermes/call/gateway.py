@@ -8,6 +8,7 @@ from itertools import count
 from typing import Any
 
 import aiohttp
+from agent.context_references import inert_references
 from hermes_cli.chat_launch import hermes_command
 from hermes_cli.profiles import get_profile_dir
 from hermes_constants import get_hermes_home
@@ -83,7 +84,7 @@ class Session:
             "prompt.submit",
             session_id=self._id,
             submission_id=self._submission,
-            text=text,
+            text=_inert(text),
         )
 
     async def stop(self) -> None:
@@ -97,6 +98,12 @@ class Session:
                     session_id=self._id,
                     execution_generation=self._generation,
                 )
+
+
+def _inert(text: str) -> str:
+    # Hermes reads the file that an @ names, and runs a text that begins with a slash.
+    text = inert_references(text).lstrip()
+    return "\uff0f" + text[1:] if text.startswith("/") else text
 
 
 async def admitted(profile: str | None) -> dict[str, Any]:

@@ -26,6 +26,10 @@ def _hermes_command(args):
     return [sys.executable, "-c", code, json.dumps(ATTACH)]
 
 
+_provides(
+    "agent.context_references",
+    inert_references=lambda text: text.replace("@", "\uff20"),
+)
 _provides("agent.secret_scope", get_secret=ENVIRONMENT.get)
 _provides("gateway.session_context", get_session_env=SESSION.get)
 _provides("hermes_cli.chat_launch", hermes_command=_hermes_command)

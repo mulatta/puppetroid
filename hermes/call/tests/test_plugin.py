@@ -12,6 +12,7 @@ from support import FIRST, NUMBER, PURPOSE, SETTINGS
 CODE = Path(__file__).resolve().parent.parent
 MANIFEST = yaml.safe_load((CODE.parent / "puppetroid-call/plugin.yaml").read_text())
 HERMES = {
+    "agent.context_references": {"inert_references"},
     "agent.secret_scope": {"get_secret"},
     "gateway.session_context": {"get_session_env"},
     "hermes_cli.chat_launch": {"hermes_command"},
