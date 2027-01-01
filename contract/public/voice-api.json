@@ -156,7 +156,7 @@
     {
       "method": "POST",
       "path": "/v1/dials",
-      "description": "Places a call and answers at once, before the phone has dialed. The event `call` says what became of it. A call that was not placed is `ended` with `not_placed`, and `detail` says why in the word of [the call API](calls-api.md#errors).",
+      "description": "Places a call and answers before the phone has dialed. When a speech server of the operator is to hear or speak in the call, the program first checks it with your key and the models of the brief. It has the first words of the brief spoken and gives the sound to the server that hears. That takes 20 seconds at most. When a request fails or brings nothing, the dial is refused with `unavailable`, so that no phone rings for a call without a voice. `elevenlabs` is not checked. The event `call` says what became of it. A call that was not placed is `ended` with `not_placed`, and `detail` says why in the word of [the call API](calls-api.md#errors).",
       "body": {
         "client_key": {
           "kind": "string",
@@ -804,7 +804,7 @@
     },
     "unavailable": {
       "status": 503,
-      "description": "The program does not reach the call service. Nothing was dialed. Try again later, or tell the operator."
+      "description": "The program does not reach the call service, or a speech server of the operator does not work. `message` says which. Nothing was dialed. Try again later, or tell the operator."
     }
   },
   "limits": {

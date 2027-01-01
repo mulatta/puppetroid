@@ -1,5 +1,6 @@
 import unittest
 from array import array
+from unittest import mock
 
 from pipecat.frames.frames import (
     AggregatedTextFrame,
@@ -20,9 +21,28 @@ from pipecat.frames.frames import (
 from pipecat.pipeline.worker import PipelineParams
 from pipecat.processors.frame_processor import FrameProcessor
 from pipecat.tests.utils import SleepFrame, WaitUntilFrame, run_test
-from vendorwire import HEARD, SOUND_S, ElevenLabs, OpenAi, Opened
+from vendorwire import (
+    HEARD,
+    OPENAI_RATE,
+    SOUND_S,
+    ElevenLabs,
+    OpenAi,
+    Opened,
+    sound,
+)
 
-from puppetroid_voice.brief import Cascade, Credential, Custom, Preset, Stt, Tts
+from puppetroid_voice import vendors
+from puppetroid_voice.aside import aside
+from puppetroid_voice.brief import (
+    Brief,
+    Cascade,
+    Credential,
+    Custom,
+    End,
+    Preset,
+    Stt,
+    Tts,
+)
 from puppetroid_voice.vendors import known
 
 KEY = "the-key-of-a-vendor"
@@ -312,6 +332,83 @@ class Speaks(unittest.IsolatedAsyncioTestCase):
         begun = names(down, TTSStartedFrame)
         self.assertEqual(len(begun), 1)
         self.assertEqual(names(down, TTSStoppedFrame), begun)
+
+
+class Checks(unittest.IsolatedAsyncioTestCase):
+    async def fault(self, hears: str | None, speaks: str | None) -> str | None:
+        both = openai()
+        other = elevenlabs()
+        model = Cascade(
+            "ko",
+            both.stt if hears else other.stt,
+            both.tts if speaks else other.tts,
+        )
+        brief = Brief(model, None, AGAIN, None, End())
+        return await known(hears, speaks).fault(brief)
+
+    async def test_the_words_of_the_call_are_spoken_and_heard_by_its_models(self):
+        async with OpenAi().open() as server:
+            self.assertIsNone(await self.fault(server.url, server.url))
+        spoken, heard = server.asked
+        self.assertEqual((spoken["model"], spoken["input"]), (QWEN_SPEAKS, AGAIN))
+        self.assertEqual((spoken["voice"], spoken["language"]), ("Sohee", "Korean"))
+        self.assertEqual(heard, {"model": QWEN_HEARS, "language": "ko"})
+        self.assertEqual(server.heard, [(OPENAI_RATE, sound(OPENAI_RATE))])
+        self.assertEqual(server.keys, [f"Bearer {KEY}"] * 2)
+
+    async def test_the_words_are_the_first_that_the_brief_has(self):
+        for first, announcement, goodbye, spoken in (
+            ("First.", "Announced.", "Goodbye.", "First."),
+            (None, "Announced.", "Goodbye.", "Announced."),
+            (None, None, "Goodbye.", "Goodbye."),
+            (None, None, None, "1, 2, 3."),
+        ):
+            with self.subTest(spoken=spoken):
+                async with OpenAi().open() as server:
+                    brief = Brief(openai(), announcement, first, goodbye, End())
+                    both = known(server.url, server.url)
+                    self.assertIsNone(await both.fault(brief))
+                self.assertEqual(server.asked[0]["input"], spoken)
+
+    async def test_a_gateway_that_lives_does_not_stand_for_a_model_that_is_dead(self):
+        async with OpenAi().open() as well, OpenAi().open() as ill:
+            for status in (401, 404, 500, 502, 503):
+                ill.status = status
+                with self.subTest(status=status):
+                    self.assertEqual(await self.fault(well.url, ill.url), "tts")
+                    self.assertEqual(await self.fault(ill.url, well.url), "stt")
+                    self.assertEqual(await self.fault(ill.url, None), "stt")
+
+    async def test_a_server_that_is_down_or_stuck_or_says_nothing_fails(self):
+        async with OpenAi(length_s=0).open() as mute:
+            self.assertEqual(await self.fault(None, mute.url), "tts")
+        self.assertEqual(await self.fault(None, mute.url), "tts")
+        async with OpenAi(says=" ").open() as deaf:
+            self.assertEqual(await self.fault(deaf.url, deaf.url), "stt")
+        async with OpenAi(holds=True).open() as stuck:
+            with mock.patch.object(vendors, "OPENAI_SPEAKS_S", 0.2):
+                self.assertEqual(await self.fault(stuck.url, stuck.url), "tts")
+        async with OpenAi(holds=True).open() as stuck:
+            with mock.patch.object(vendors, "OPENAI_WRITES_S", 0.2):
+                self.assertEqual(await self.fault(stuck.url, None), "stt")
+
+    async def test_hearing_alone_is_checked_with_silence(self):
+        async with OpenAi(says="").open() as server:
+            self.assertIsNone(await self.fault(server.url, None))
+        self.assertEqual(server.heard, [(16000, bytes(32000))])
+
+    async def test_a_vendor_without_an_address_of_the_operator_is_not_asked(self):
+        self.assertIsNone(await self.fault(None, None))
+
+    async def test_a_failure_is_told_without_the_words_and_the_key(self):
+        async with OpenAi(status=502).open() as server:
+            with self.assertLogs("puppetroid_voice.brain", "WARNING") as logs:
+                await self.fault(server.url, server.url)
+                self.assertTrue(aside.settle(5))
+        [line] = logs.output
+        self.assertIn("tts, ClientResponseError", line)
+        for hidden in (AGAIN, KEY):
+            self.assertNotIn(hidden, line)
 
 
 if __name__ == "__main__":

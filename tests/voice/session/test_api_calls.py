@@ -616,6 +616,61 @@ class Dials(VoiceScene):
         status, no = await self.small.dials(BRIEF, NUMBER, "k2")
         self.assertEqual((status, no["error"]), (409, "busy"))
 
+    async def test_no_phone_rings_while_a_speech_server_does_not_work(self):
+        await self.connected(None)
+        for broken, named in (
+            ("stt", "for hearing does"),
+            ("tts", "for speaking does"),
+        ):
+            with self.subTest(broken=broken):
+                self.made.broken = {broken}
+                status, no = await self.small.dials(GREETS, NUMBER)
+                self.assertEqual((status, no["error"]), (503, "unavailable"))
+                self.assertIn(named, no["message"])
+        await asyncio.sleep(1)
+        self.assertEqual((self.asked_for, self.small.events), ([], []))
+        self.made.broken, self.made.asked = set(), []
+        status, _ = await self.small.dials(GREETS, NUMBER)
+        self.assertEqual(status, 202)
+        self.assertEqual(self.made.asked, ["Good evening.", "heard Good evening."])
+        await self.until(lambda: self.asked_for == ["dial"])
+
+    async def test_a_dial_that_is_sent_again_during_the_check_rings_once(self):
+        await self.connected(None)
+        self.made.may_answer.clear()
+        dials = [
+            asyncio.create_task(self.small.dials(BRIEF, NUMBER, key))
+            for key in ("k1", "k1", "k2")
+        ]
+        await self.until(lambda: len(self.made.asked) == 3)
+        self.made.may_answer.set()
+        told = await asyncio.gather(*dials)
+        self.assertEqual([status for status, _ in told], [202, 202, 409])
+        self.assertEqual(told[0][1]["id"], told[1][1]["id"])
+        await asyncio.sleep(1)
+        self.assertEqual(self.asked_for, ["dial"])
+
+    async def test_an_agent_that_left_during_the_check_dials_nobody(self):
+        await self.connected(None)
+        self.made.may_answer.clear()
+        dial = asyncio.create_task(self.small.dials(BRIEF, NUMBER))
+        await self.until(lambda: self.made.asked)
+        await self.small.leaves()
+        await self.until(lambda: not self.voice_desk._present)
+        self.made.may_answer.set()
+        status, no = await dial
+        self.assertEqual((status, no["error"]), (409, "no_agent"))
+        await asyncio.sleep(1)
+        self.assertEqual(self.asked_for, [])
+
+    async def test_a_dial_that_is_known_asks_no_speech_server(self):
+        call = await self.dialed()
+        self.made.asked.clear()
+        self.made.broken = {"stt"}
+        status, shown = await self.small.dials(BRIEF, NUMBER)
+        self.assertEqual((status, shown["id"]), (202, call))
+        self.assertEqual(self.made.asked, [])
+
 
 class Alone(VoiceScene):
     async def test_an_agent_that_is_gone_ends_the_call_with_the_goodbye(self):

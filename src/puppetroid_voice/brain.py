@@ -1,7 +1,10 @@
 import asyncio
+import logging
 import sys
-from collections.abc import Callable, Mapping, Sequence
+from collections.abc import Awaitable, Callable, Mapping, Sequence
 from dataclasses import dataclass, field
+from functools import partial
+from typing import Literal
 
 from pipecat.frames.frames import (
     AggregatedTextFrame,
@@ -33,11 +36,13 @@ from pipecat.services.tts_service import TTSService
 from pipecat.turns.empty_user_turn import EmptyUserTurnConfig
 
 from puppetroid_voice.answer import Speech
+from puppetroid_voice.aside import aside
 from puppetroid_voice.brief import Brief, Cascade, Refused, below
 from puppetroid_voice.conversation import Conversation, Cut, Leave, Say
-from puppetroid_voice.phone import Talk
+from puppetroid_voice.phone import Talk, place
 from puppetroid_voice.phone import Why as TalkIsOver
 from puppetroid_voice.pipeline import Cast, TroubleFrame
+from puppetroid_voice.sound import Sound
 from puppetroid_voice.transport import HeardFrame, LineTransport
 from puppetroid_voice.vigil import Trouble
 
@@ -45,11 +50,24 @@ EVERY_NOISE = LLMUserAggregatorParams(
     empty_user_turn=EmptyUserTurnConfig(max_consecutive_recoveries=sys.maxsize)
 )
 
+DIGITS = "1, 2, 3."
+SILENCE = Sound(16000, bytes(32000))
+
+log = logging.getLogger(__name__)
+
+type Part = Literal["stt", "tts"]
+
 
 @dataclass(frozen=True, slots=True)
 class Vendors:
     stt: Mapping[str, Callable[[Cascade], STTService]]
     tts: Mapping[str, Callable[[Cascade], TTSService]]
+    hears: Mapping[str, Callable[[Cascade, Sound[int]], Awaitable[str]]] = field(
+        default_factory=dict
+    )
+    speaks: Mapping[str, Callable[[Cascade, str], Awaitable[Sound[int]]]] = field(
+        default_factory=dict
+    )
 
     def cascade(self, brief: Brief, path: str) -> Cascade:
         model = brief.model
@@ -65,6 +83,27 @@ class Vendors:
                 wanted = f"a vendor that this program knows, and it knows {names}"
                 raise Refused(below(below(path, part), "vendor"), wanted)
         return model
+
+    async def fault(self, brief: Brief) -> Part | None:
+        model = self.cascade(brief, "")
+        words = brief.first or brief.announcement or brief.goodbye or DIGITS
+        sound: Sound[int] | None = None
+        part: Part = "tts"
+        try:
+            if speaks := self.speaks.get(model.tts.vendor):
+                sound = await speaks(model, words)
+                if not sound.samples:
+                    return "tts"
+            part = "stt"
+            if hears := self.hears.get(model.stt.vendor):
+                text = await hears(model, sound or SILENCE)
+                if sound and not text:
+                    return "stt"
+        except Exception as failure:  # noqa: BLE001
+            what = "the check of a speech server failed: %s, %s"
+            aside(partial(log.warning, what, part, place(failure)))
+            return part
+        return None
 
 
 @dataclass

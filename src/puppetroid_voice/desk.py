@@ -20,6 +20,7 @@ from puppetroid_voice.vigil import Patience
 from puppetroid_voice.work import Work
 
 KEPT_CALLS = 100
+SPEECH = {"stt": "hearing", "tts": "speaking"}
 
 type Error = Literal[
     "invalid_request",
@@ -122,23 +123,18 @@ class Desk:
                 loop = asyncio.get_running_loop()
                 self._leaving = loop.call_later(gone_s, self._gone, self._current)
 
-    def dials(self, client_key: str, number: str, data: object) -> Conversation:
-        if (dialed := self._dials.get(client_key)) is not None:
-            if (dialed.number, dialed.brief) != (number, data):
-                raise Declined(
-                    "idempotency_conflict",
-                    "this client_key was used for another number or another brief,"
-                    " so make up a new one for a new call",
-                    "client_key",
-                )
-            return dialed.call
-        if not self._present:
-            raise Declined("no_agent", "open the events first, or nobody would answer")
-        brief = self._brief(data, self._keys, "brief")
-        if self._current is not None:
-            raise Declined("busy", "a call is on, so dial again when it is over")
-        if self._line.contact.state != "connected":
-            raise Declined("unavailable", "the call service is not reached")
+    async def dials(self, client_key: str, number: str, data: object) -> Conversation:
+        if (known := self._dialed(client_key, number, data)) is not None:
+            return known
+        if part := await self._vendors.fault(self._dialable(data)):
+            raise Declined(
+                "unavailable",
+                f"the speech server for {SPEECH[part]} does not work,"
+                " so nobody was called",
+            )
+        if (known := self._dialed(client_key, number, data)) is not None:
+            return known
+        brief = self._dialable(data)
         call = Conversation(brief, self.feed.tell, "outgoing", number, client_key)
         self._dials[client_key] = Dialed(number, data, call)
         self._begins(call, self._line.dial(number, client_key))
@@ -148,6 +144,30 @@ class Desk:
         if id not in self._calls:
             raise Declined("not_found", "there is no such call in this run")
         return self._calls[id]
+
+    def _dialed(
+        self, client_key: str, number: str, data: object
+    ) -> Conversation | None:
+        if (dialed := self._dials.get(client_key)) is None:
+            return None
+        if (dialed.number, dialed.brief) != (number, data):
+            raise Declined(
+                "idempotency_conflict",
+                "this client_key was used for another number or another brief,"
+                " so make up a new one for a new call",
+                "client_key",
+            )
+        return dialed.call
+
+    def _dialable(self, data: object) -> Brief:
+        if not self._present:
+            raise Declined("no_agent", "open the events first, or nobody would answer")
+        brief = self._brief(data, self._keys, "brief")
+        if self._current is not None:
+            raise Declined("busy", "a call is on, so dial again when it is over")
+        if self._line.contact.state != "connected":
+            raise Declined("unavailable", "the call service is not reached")
+        return brief
 
     def _refuses_a_second(self) -> None:
         if self._present:

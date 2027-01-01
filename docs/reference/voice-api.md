@@ -165,7 +165,7 @@ The `data` of the event `closing`, for example:
 
 ### `POST /v1/dials`
 
-Places a call and answers at once, before the phone has dialed. The event `call` says what became of it. A call that was not placed is `ended` with `not_placed`, and `detail` says why in the word of [the call API](calls-api.md#errors).
+Places a call and answers before the phone has dialed. When a speech server of the operator is to hear or speak in the call, the program first checks it with your key and the models of the brief. It has the first words of the brief spoken and gives the sound to the server that hears. That takes 20 seconds at most. When a request fails or brings nothing, the dial is refused with `unavailable`, so that no phone rings for a call without a voice. `elevenlabs` is not checked. The event `call` says what became of it. A call that was not placed is `ended` with `not_placed`, and `detail` says why in the word of [the call API](calls-api.md#errors).
 
 | Field | In | Kind | Required | Limits | Description |
 | --- | --- | --- | --- | --- | --- |
@@ -488,7 +488,7 @@ A request that fails has a status of 400 or more. Its body is an object of [the 
 | `out_of_place` | 409 | The piece does not continue the text that the program has of the answer. Nothing of it was taken. Go on at `at`. |
 | `too_large` | 413 | The body is larger than `body_bytes`. |
 | `failed` | 500 | The program made a mistake. Its log says where. |
-| `unavailable` | 503 | The program does not reach the call service. Nothing was dialed. Try again later, or tell the operator. |
+| `unavailable` | 503 | The program does not reach the call service, or a speech server of the operator does not work. `message` says which. Nothing was dialed. Try again later, or tell the operator. |
 
 ## Limits
 

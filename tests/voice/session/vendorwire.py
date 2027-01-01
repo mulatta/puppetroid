@@ -21,8 +21,8 @@ SOUND_S = 0.1
 OPENAI_RATE = 24000
 
 
-def sound(rate: int) -> bytes:
-    return (array("h", [1000]) * round(rate * SOUND_S)).tobytes()
+def sound(rate: int, seconds: float = SOUND_S) -> bytes:
+    return (array("h", [1000]) * round(rate * seconds)).tobytes()
 
 
 @dataclass(frozen=True, slots=True)
@@ -157,15 +157,21 @@ class OpenAi:
     heard: list[tuple[int, bytes]] = field(default_factory=list)
     read: list[str] = field(default_factory=list)
     cancelled: int = 0
+    says: str = HEARD
+    length_s: float = SOUND_S
 
     @asynccontextmanager
     async def open(self) -> AsyncGenerator["OpenAi"]:
         app = web.Application()
+        app.router.add_get("/v1/models", self._lists)
         app.router.add_post("/v1/audio/transcriptions", self._hears)
         app.router.add_post("/v1/audio/speech", self._speaks)
         async with TestServer(app) as server:
             self.url = str(server.make_url("/"))
             yield self
+
+    async def _lists(self, request: web.Request) -> web.Response:
+        return web.Response(status=200 if "Authorization" in request.headers else 401)
 
     async def _hears(self, request: web.Request) -> web.Response:
         form = await request.post()
@@ -178,7 +184,9 @@ class OpenAi:
         self.asked.append({name: str(form[name]) for name in form if name != "file"})
         if self.status != 200:
             return web.Response(status=self.status)
-        return web.json_response({"text": HEARD})
+        while self.holds:
+            await asyncio.sleep(0.01)
+        return web.json_response({"text": self.says})
 
     async def _speaks(self, request: web.Request) -> web.StreamResponse:
         asked = await request.json()
@@ -188,7 +196,7 @@ class OpenAi:
             return web.Response(status=self.status)
         answer = web.StreamResponse()
         await answer.prepare(request)
-        pcm = sound(OPENAI_RATE)
+        pcm = sound(OPENAI_RATE, self.length_s)
         await answer.write(pcm[:1001])
         await asyncio.sleep(0.01)
         await answer.write(pcm[1001:])

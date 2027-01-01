@@ -1,5 +1,7 @@
 import asyncio
-from collections.abc import AsyncGenerator, Callable, Sequence
+import io
+import wave
+from collections.abc import AsyncGenerator, Awaitable, Callable, Sequence
 from functools import partial
 from typing import Any
 
@@ -20,9 +22,11 @@ from pipecat.utils.time import time_now_iso8601
 
 from puppetroid_voice.brain import Vendors
 from puppetroid_voice.brief import Cascade, Credential, Preset
+from puppetroid_voice.sound import Sound
 
 OPENAI_RATE = 24000
 OPENAI_WRITES_S = 10.0
+OPENAI_SPEAKS_S = 10.0
 QWEN_LANGUAGES = {
     "de": "German",
     "en": "English",
@@ -102,25 +106,11 @@ class OpenAiStt(SegmentedSTTService):
         super().__init__(
             settings=STTSettings(model=model.stt.name, language=model.language)
         )
-        self._url = f"{url.rstrip('/')}/v1/audio/transcriptions"
-        self._key = model.stt.key
-        self._how = {"model": model.stt.name}
-        if language := _language(model):
-            self._how["language"] = language
+        self._writes = partial(_writes, url, model)
 
     async def run_stt(self, audio: bytes) -> AsyncGenerator[Frame | None]:
-        form = FormData(self._how)
-        form.add_field("file", audio, filename="said.wav", content_type="audio/wav")
         try:
-            async with request(
-                "POST",
-                self._url,
-                data=form,
-                headers=_bearer(self._key),
-                raise_for_status=True,
-                timeout=ClientTimeout(total=OPENAI_WRITES_S),
-            ) as answer:
-                text = (await answer.json())["text"].strip()
+            text = await self._writes(audio)
         except (ClientError, TimeoutError) as failure:
             await self.push_error(
                 str(failure), exception=failure, force_treat_as_permanent=True
@@ -140,17 +130,9 @@ class OpenAiTts(TTSService):
                 model=model.tts.name, voice=_voice(model), language=model.language
             ),
         )
-        self._url = f"{url.rstrip('/')}/v1/audio/speech"
+        self._url = _speech_of(url)
         self._key = model.tts.key
-        self._how = {
-            "model": model.tts.name,
-            "voice": _voice(model),
-            "response_format": "pcm",
-            "stream_format": "audio",
-        }
-        named = QWEN_LANGUAGES.get(_language(model))
-        if named and "qwen" in model.tts.name.lower():
-            self._how["language"] = named
+        self._how = _manner(model)
         self._http: ClientSession | None = None
 
     async def setup(self, setup: FrameProcessorSetup) -> None:
@@ -177,6 +159,61 @@ class OpenAiTts(TTSService):
         except (ClientError, TimeoutError) as failure:
             yield ErrorFrame(error=str(failure), exception=failure)
         await self.remove_audio_context(context_id)
+
+
+async def _writes(url: str, model: Cascade, audio: bytes) -> str:
+    form = FormData({"model": model.stt.name})
+    if language := _language(model):
+        form.add_field("language", language)
+    form.add_field("file", audio, filename="said.wav", content_type="audio/wav")
+    async with request(
+        "POST",
+        f"{url.rstrip('/')}/v1/audio/transcriptions",
+        data=form,
+        headers=_bearer(model.stt.key),
+        raise_for_status=True,
+        timeout=ClientTimeout(total=OPENAI_WRITES_S),
+    ) as answer:
+        return (await answer.json())["text"].strip()
+
+
+async def _hears(url: str, model: Cascade, sound: Sound[int]) -> str:
+    file = io.BytesIO()
+    with wave.open(file, "wb") as said:
+        said.setnchannels(1)
+        said.setsampwidth(2)
+        said.setframerate(sound.rate)
+        said.writeframes(sound.pcm)
+    return await _writes(url, model, file.getvalue())
+
+
+async def _speaks(url: str, model: Cascade, text: str) -> Sound[int]:
+    async with request(
+        "POST",
+        _speech_of(url),
+        json=_manner(model) | {"input": text},
+        headers=_bearer(model.tts.key),
+        raise_for_status=True,
+        timeout=ClientTimeout(total=OPENAI_SPEAKS_S),
+    ) as answer:
+        return Sound(OPENAI_RATE, await answer.read())
+
+
+def _speech_of(url: str) -> str:
+    return f"{url.rstrip('/')}/v1/audio/speech"
+
+
+def _manner(model: Cascade) -> dict[str, str]:
+    manner = {
+        "model": model.tts.name,
+        "voice": _voice(model),
+        "response_format": "pcm",
+        "stream_format": "audio",
+    }
+    named = QWEN_LANGUAGES.get(_language(model))
+    if named and "qwen" in model.tts.name.lower():
+        manner["language"] = named
+    return manner
 
 
 def _bearer(key: Credential) -> dict[str, str]:
@@ -213,8 +250,12 @@ def _elevenlabs_stt(model: Cascade) -> STTService:
 def known(openai_stt: str | None = None, openai_tts: str | None = None) -> Vendors:
     hear: dict[str, Callable[[Cascade], STTService]] = {"elevenlabs": _elevenlabs_stt}
     speak: dict[str, Callable[[Cascade], TTSService]] = {"elevenlabs": _elevenlabs_tts}
+    hears: dict[str, Callable[[Cascade, Sound[int]], Awaitable[str]]] = {}
+    speaks: dict[str, Callable[[Cascade, str], Awaitable[Sound[int]]]] = {}
     if openai_stt is not None:
         hear["openai"] = partial(OpenAiStt, openai_stt)
+        hears["openai"] = partial(_hears, openai_stt)
     if openai_tts is not None:
         speak["openai"] = partial(OpenAiTts, openai_tts)
-    return Vendors(hear, speak)
+        speaks["openai"] = partial(_speaks, openai_tts)
+    return Vendors(hear, speak, hears, speaks)

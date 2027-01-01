@@ -34,6 +34,12 @@ connection to the voice program or to the gateway breaks, the plugin hangs up an
 result says `lost`. When the gateway itself stops during a call, the voice program hangs
 up and the chat gets no result.
 
+With the vendor `openai`, the voice program checks your speech servers before it dials. It
+has the first words spoken and written down again by the models of `speech`. When that
+fails, the call is refused, nobody's phone rings, and the model reads whether it was
+hearing or speaking. A call that comes in is not checked. When a server fails then, the
+call breaks off and the chat is told.
+
 A second `call_place` during a call is refused, and the model reads why. In a group whose
 members share one session, the yes of any member places the call.
 
