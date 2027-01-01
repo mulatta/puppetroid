@@ -7,8 +7,9 @@ WebSocket again after a break, sends a request again when no reply came, and end
 that your program leaves.
 
 It is the module `puppetroid.call_client.line` in `src/`. It needs Python 3.12 and
-`aiohttp` 3.12, or later versions. Before you start, you need the address of a running
-service and [a token](call-service.md) from its operator.
+`aiohttp` 3.12, or later versions. It needs nothing else of puppetroid, so a program
+can also copy the directory `src/puppetroid/call_client`. Before you start, you need
+the address of a running service and [a token](call-service.md) from its operator.
 
 ## Run the example
 
