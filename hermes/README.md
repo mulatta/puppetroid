@@ -676,9 +676,9 @@ Nothing moves a session from one name to the other.
 ## Tests
 
 The flake check `hermes-unit` runs the tests that need no Hermes. The tests of
-`test_adapter.py`, `test_channels.py`, `test_delivery.py`, `test_groups.py`,
-`test_pictures.py`, `test_random.py`, and `test_routing.py` import Hermes and skip without
-it. All but the first start a real gateway with a stub in place of the model. They run when
+`test_adapter.py`, `test_calls.py`, `test_channels.py`, `test_delivery.py`,
+`test_groups.py`, `test_pictures.py`, `test_random.py`, and `test_routing.py` import Hermes
+and skip without it. All but the first start a real gateway with a stub in place of the model. They run when
 the package is given the Hermes that will load it:
 
 ```nix
@@ -688,6 +688,9 @@ the package is given the Hermes that will load it:
 `hermes` is a package of llm-agents.nix's `hermes-agent`. No check of this repository
 runs them, so run them by hand after a change of the plugin or of Hermes. The code was
 written against Hermes 1.0.3, and its tests pass with 1.0.3, 1.0.7, and 1.1.1.
+
+`test_calls.py` runs [`puppetroid-call`](call/README.md) beside a chat plugin, with a
+stand-in for the voice program. It needs Hermes 1.1.1.
 
 `test_random.py` plays a short random schedule in two groups and then counts how often each
 message is in the last request of each session. `PUPPETROID_SEED` and `PUPPETROID_STEPS`

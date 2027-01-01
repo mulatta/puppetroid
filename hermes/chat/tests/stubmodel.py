@@ -12,6 +12,7 @@ class Call:
     tools: int
     text: str
     messages: list
+    names: frozenset
 
 
 class StubModel(ThreadingHTTPServer):
@@ -43,28 +44,27 @@ class Handler(BaseHTTPRequestHandler):
             for message in request["messages"]
             if message["role"] == "user"
         ]
+        tools = request.get("tools") or []
+        names = frozenset(tool["function"]["name"] for tool in tools)
         self.server.calls.append(
-            Call(
-                model,
-                len(request.get("tools") or []),
-                asked[-1],
-                request["messages"],
-            )
+            Call(model, len(tools), asked[-1], request["messages"], names)
         )
         said = self.server.answer(model, asked[-1])
         if said is None:
             self.send_error(400)
             return
-        answer = {"role": "assistant", "content": said}
+        answer = {"role": "assistant"}
+        answer |= said if isinstance(said, dict) else {"content": said}
+        reason = "tool_calls" if "tool_calls" in answer else "stop"
         if not request.get("stream"):
-            choice = {"index": 0, "message": answer, "finish_reason": "stop"}
+            choice = {"index": 0, "message": answer, "finish_reason": reason}
             self.send_json(
                 {"object": "chat.completion", "choices": [choice], "usage": USAGE}
             )
             return
         chunks = [
             {"choices": [{"index": 0, "delta": answer, "finish_reason": None}]},
-            {"choices": [{"index": 0, "delta": {}, "finish_reason": "stop"}]},
+            {"choices": [{"index": 0, "delta": {}, "finish_reason": reason}]},
             {"choices": [], "usage": USAGE},
         ]
         self.send_response(200)
