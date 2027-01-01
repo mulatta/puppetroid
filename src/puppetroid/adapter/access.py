@@ -188,7 +188,7 @@ def _pressed(apps: Apps, name: str, value: Any) -> bool:
 
 
 KEYS = frozenset({"home", "back", "enter"})
-WRITE: dict[str, Rule[object]] = {**THEN, "seen": _any}
+WRITE: dict[str, Rule[object]] = {**THEN, "seen": _any, "saw": _any}
 LISTED: Table[Apps] = {
     "lease.open": {"timeout": _any, "wait": _any, "unless_in_use": _any},
     "lease.close": {},

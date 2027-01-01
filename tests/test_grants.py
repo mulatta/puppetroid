@@ -104,7 +104,7 @@ REFUSED: dict[str, list[dict[str, Any]]] = {
         {"package": [PACKAGE]},
         {"url": "https://example.org/a"},
         {"package": PACKAGE, "url": "puppetroid-test://open"},
-        {"package": PACKAGE, "seen": 0},
+        {"package": PACKAGE, "seen": 0, "saw": 0},
     ],
     "screen.read": [
         {"within": FOREIGN},
@@ -125,7 +125,12 @@ REFUSED: dict[str, list[dict[str, Any]]] = {
     "screen.scroll": [
         {"container": FOREIGN, "target": {"text": "우유"}},
         {"container": {"res_id": LIST}, "target": FOREIGN},
-        {"container": {"res_id": LIST}, "target": {"text": "우유"}, "seen": 0},
+        {
+            "container": {"res_id": LIST},
+            "target": {"text": "우유"},
+            "seen": 0,
+            "saw": 0,
+        },
     ],
     "input.tap": [
         *(
@@ -160,21 +165,21 @@ REFUSED: dict[str, list[dict[str, Any]]] = {
         {"selector": {"res_id": SEND}, "x": 0},
         {"selector": {"res_id": SEND}, "long": True},
         {"selector": {"res_id": SEND}, "long": 1},
-        {"selector": {"res_id": SEND}, "seen": 0},
+        {"selector": {"res_id": SEND}, "seen": 0, "saw": 0},
         {"at": {"capture": "0123456789abcdef", "x": 1, "y": 2}},
     ],
     "input.text": [
         {"selector": {"res_id": SEND}, "text": "달걀"},
         {"selector": {"class": "android.widget.EditText"}, "text": "달걀"},
         {"selector": {"text": "우유", "within": {"res_id": FIELD}}, "text": "달걀"},
-        {"selector": {"res_id": FIELD}, "text": "달걀", "seen": 0},
+        {"selector": {"res_id": FIELD}, "text": "달걀", "seen": 0, "saw": 0},
     ],
     "input.key": [
         {},
         {"key": "enter"},
         {"key": "power"},
         {"key": ["back"]},
-        {"key": "back", "seen": 0},
+        {"key": "back", "seen": 0, "saw": 0},
     ],
     "input.swipe": [
         BY_POINTS,
@@ -182,7 +187,7 @@ REFUSED: dict[str, list[dict[str, Any]]] = {
         {"selector": {"res_id": LIST}, "direction": "up", "from": {"x": 1, "y": 2}},
         {"selector": {"res_id": LIST}, "direction": "up", "to": {"x": 1, "y": 2}},
         {"selector": {"res_id": LIST}, "direction": "up", "ms": 50},
-        {"selector": {"res_id": LIST}, "direction": "up", "seen": 0},
+        {"selector": {"res_id": LIST}, "direction": "up", "seen": 0, "saw": 0},
     ],
 }
 MALFORMED: list[tuple[str, dict[str, Any], str]] = [

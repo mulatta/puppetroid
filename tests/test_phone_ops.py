@@ -238,6 +238,7 @@ class Writes(Ops):
             element("Button", text="예약", enabled="false", bounds="[0,0][100,40]")
         )
         result = await adapter.call("input.tap", selector={"text": "예약"})
+        del result["record"]
         self.assertEqual(
             result,
             {

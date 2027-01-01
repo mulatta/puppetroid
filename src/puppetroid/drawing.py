@@ -13,13 +13,12 @@ def drawing(picture: Mapping[str, Any], jpeg: str, touch: Mapping[str, Any]) -> 
 
     args = touch.get("args", {})
     marks = []
-    if "at" in args:
-        marks.append(_circle(args["at"]["x"], args["at"]["y"]))
-    if "x" in args:
-        marks.append(_circle(*on_picture(args["x"], args["y"])))
-    if "from" in args:
-        start = on_picture(args["from"]["x"], args["from"]["y"])
-        end = on_picture(args["to"]["x"], args["to"]["y"])
+    if at := _place(args.get("at")):
+        marks.append(_circle(*at))
+    if point := _place(args):
+        marks.append(_circle(*on_picture(*point)))
+    if (first := _place(args.get("from"))) and (last := _place(args.get("to"))):
+        start, end = on_picture(*first), on_picture(*last)
         marks.append(
             f'<line x1="{start[0]}" y1="{start[1]}" x2="{end[0]}" y2="{end[1]}"'
             f" {MARK}/>{_circle(*end)}"
@@ -36,6 +35,13 @@ def drawing(picture: Mapping[str, Any], jpeg: str, touch: Mapping[str, Any]) -> 
         f'<image width="{width}" height="{height}"'
         f' href="data:image/jpeg;base64,{jpeg}"/>{"".join(marks)}</svg>'
     )
+
+
+def _place(given: object) -> tuple[int, int] | None:
+    match given:
+        case {"x": int(x), "y": int(y)} if bool not in (type(x), type(y)):
+            return x, y
+    return None
 
 
 def _circle(x: int, y: int) -> str:

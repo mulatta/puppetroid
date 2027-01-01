@@ -60,6 +60,7 @@ The fields of an `op` record:
   | Rule | Recorded as | Arguments |
   | --- | --- | --- |
   | Plain | The value as given. A value of another kind than the argument's, or one that its `enum` does not list, is a keyed hash | Every argument not below, such as the `argv` of `device.shell` and the `script` of `lease.open`, which a person typed, and the `grant` of `lease.open` |
+  | Place | Nothing. The place is in [the content](#the-content-of-a-screen-op) | `x`, `y` and `at` of `input.tap`, and `from` and `to` of `input.swipe` |
   | Private | `h:` and the keyed hash | The `key` of `notifications.reply` and `notifications.act`, which can hold a chat's ID, the `shortcut` of `share.send`, which is one, the `file` of `files.put` and `files.fetched`, the `address` of `sms.send`, the `url` of `app.start`, which can hold a token or the place or chat that a shared link names, and the `value` of `audit.find` |
   | Text | The keyed hash, and the length in `<name>_len`. Neither is there when [a password field](#the-content-of-a-screen-op) may have got the text | The `text` of `notifications.reply`, `sms.send`, and `input.text` |
   | Selector | The selector, with `text` and `desc` at every depth as keyed hashes | The `selector` of `screen.wait`, `input.tap`, `input.text`, and `input.swipe`, the `container` and `target` of `screen.scroll`, and the `within` of `screen.read` |
@@ -84,8 +85,9 @@ The fields of an `op` record:
   `cancelled`.
 - `count` is the number of nodes of `screen.read` and `screen.wait`, the
   number of rows of `sms.read`, and the number of findings of `device.plan`
-  and `device.reconcile`. What a read returned is never recorded, and
-  neither is the output of `device.shell`. A toast can name a person or a
+  and `device.reconcile`. The record does not hold what a read returned. For the
+  screen that is in [the content](#the-content-of-a-screen-op). The output of
+  `device.shell` is in neither. A toast can name a person or a
   booking, so the record of `screen.toast` is `ok` with or without one.
 - `ms` is the time from the request to its answer.
 - `adb` lists the ids of the `adb` records of the commands that the op ran,
@@ -108,9 +110,12 @@ The fields of an `op` record:
   later `input.tap` names, the keyed `hash` of its base64, and its size in `bytes`. The
   picture is part of [the content](#the-content-of-a-screen-op).
 - `saw` is there for a write on the screen. It is the `id` of the record whose answer
-  gave the caller the screen that it acted on: the picture that `at` names, and
-  otherwise the last nodes or picture that the connection got of the device. A write
-  without `saw` came from a connection that had got none.
+  gave the caller the screen that it acted on: the picture that `at` names, or the
+  `record` that the caller gave back as `saw`, or otherwise the last nodes or picture
+  that the connection got of the device. The MCP adapter gives `saw` with each write,
+  because its clients share a connection, and gets the `record` beside each screen for it. A write without `saw` in its record acted on
+  no screen that the connection got. The argument itself is in `args` as the caller
+  sent it.
 - `content` is the hash of [the content](#the-content-of-a-screen-op) of the
   same op.
 
@@ -138,6 +143,7 @@ a touch is not in it at all. The owner keeps them in clear beside what it showed
 | `read` | The `app` and the nodes that the answer held, with each field that is not empty or false. A node of another app names its `package`. A password field has no text, and `password` is `true` |
 | `matches` | The nodes of an `ambiguous` or a `disabled` answer, like `read` |
 | `picture` | For `screen.capture`, the `sha256` of the JPEG, its size in `bytes`, its `width` and `height`, and the `top` and the `screen` of the phone that it shows, in the phone's pixels |
+| `window` | The answer of `screen.info` |
 | `toast` | The text of `screen.toast` |
 
 A field without a value is left out. An op without any of them has no content.
@@ -145,10 +151,12 @@ A field without a value is left out. An op without any of them has no content.
 **What the owner cannot keep, it does not give.** It answers an op after the record and
 its content are on the disk. When they are not, a read, a capture or a toast is the
 error `audit unavailable:`. A write that ran keeps its outcome, and its screen is left
-out with `unread` `not_recorded`.
+out with `unread` `not_recorded`. When only the content failed, the record still says
+`ok`, and `puppetroid audit show` says that the content or the picture is not there.
 
-The output of `device.shell` is not kept, so a screenshot or a dump that an operator
-takes through it is not either. The record holds the command.
+Two things stay outside this rule. The output of `device.shell` is not kept, so a screenshot or a dump that an operator
+takes through it is not either. And a script of `puppetroid run` is in its `lease.open`
+record as the operator typed it, with any place or password that is written in it.
 
 - The line goes to `/var/lib/puppetroid/audit/content-YYYY-MM-DD.jsonl`, by the
   day of the record in UTC. Only the owner's user can read it. It never goes to
@@ -366,9 +374,9 @@ screen, or acts on a channel:
 The error is `audit unavailable:` and the error of the file, and the owner
 refuses the op before it takes the turn or sends anything to the phone. The
 refusal writes its record like any other refusal. Every other op stays open,
-`screen.read`, `screen.wait`, `screen.info`, `screen.toast` and
-`lease.close` among them, so a lease that
-was open can still read the screen and give the turn back. An op that the
+`lease.close` among them, so a lease that was open can still give the turn
+back. An op that shows the screen runs and answers the same error, because
+[what the owner cannot keep, it does not give](#the-content-of-a-screen-op). An op that the
 owner admitted before the file failed cannot be undone. It runs to its end
 and gets its answer.
 

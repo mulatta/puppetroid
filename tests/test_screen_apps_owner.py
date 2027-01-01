@@ -318,6 +318,7 @@ class Shown(Listed):
                     "input.key", key="home", **AFTER, seen=version
                 )
                 result.pop("screen", None)
+                result.pop("record", None)
                 self.assertEqual(
                     result,
                     {"outcome": "failed", "reason": "stale", "version": version + 1}

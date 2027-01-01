@@ -153,6 +153,21 @@ class Linked(Seen):
         await other.call("input.key", key="back", seen=seen)
         self.assertNotIn("saw", self.last())
 
+    async def test_a_write_names_the_screen_that_its_caller_says_it_acts_on(self):
+        adapter = await self.named("test")
+        first = await adapter.call("screen.read")
+        given = self.last()["id"]
+        self.assertEqual(first["record"], given)
+        await adapter.call("screen.read", within=MILK)
+        seen = {"seen": first["version"]}
+        other = await self.named("agent")
+        foreign = (await other.call("screen.read"))["record"]
+        for saw, kept in ((given, given), (None, None), (foreign, None)):
+            with self.subTest(saw=saw):
+                await adapter.call("input.key", key="back", saw=saw, **seen)
+                self.assertEqual(self.last().get("saw"), kept)
+                seen["seen"] += 1
+
 
 class Withheld(Seen):
     async def test_a_screen_that_was_not_kept_is_not_given(self):
@@ -161,9 +176,23 @@ class Withheld(Seen):
         adapter = await self.named("test")
         await adapter.call("screen.read")
         self.break_contents()
-        for op in ("screen.read", "screen.capture", "screen.toast"):
+        self.phone.answers["deviceInfo"] = {
+            "currentPackageName": PACKAGE,
+            "displayWidth": 400,
+            "displayHeight": 820,
+            "displayRotation": 0,
+            "screenOn": True,
+        }
+        gone = {"selector": {"text": "없음"}, "until": "absent", "timeout": 0}
+        for op, args in (
+            ("screen.read", {}),
+            ("screen.capture", {}),
+            ("screen.toast", {}),
+            ("screen.info", {}),
+            ("screen.wait", gone),
+        ):
             with self.subTest(op=op):
-                answer = await adapter.request(op)
+                answer = await adapter.request(op, **args)
                 self.assertFalse(answer["ok"])
                 self.assertIn("audit unavailable", answer["error"])
                 self.assertNotIn("result", answer)
@@ -251,6 +280,27 @@ class LookedUp(Seen):
         _, _, err = await self.show_picture(tapped)
         self.assertIn("the picture is no longer kept", err)
 
+    async def test_a_key_shows_the_picture_that_it_acted_on(self):
+        adapter = await self.named("test")
+        seen = (await adapter.call("screen.capture"))["version"]
+        await adapter.call("input.key", key="back", seen=seen)
+        status, drawn, err = await self.show_picture(self.last()["id"])
+        self.assertEqual((status, err), (cli.NO_DIFF, ""))
+        self.assertIn(base64.b64encode(JPEG).decode(), drawn)
+
+    async def test_a_refused_place_that_is_no_number_is_not_drawn(self):
+        adapter = await self.named("test")
+        on_pin = await self.captured(adapter)
+        for place in ({"x": '"/><script>', "y": 1}, {"x": 1}, {"y": True, "x": 1}):
+            with self.subTest(place=place):
+                at = {"capture": on_pin["at"]["capture"]} | place
+                answer = await adapter.request("input.tap", **on_pin | {"at": at})
+                self.assertFalse(answer["ok"])
+                status, drawn, err = await self.show_picture(self.last()["id"])
+                self.assertEqual((status, err), (cli.NO_DIFF, ""))
+                self.assertNotIn("script", drawn)
+                self.assertNotIn("<circle", drawn)
+
 
 class Files(unittest.TestCase):
     def setUp(self):
@@ -291,6 +341,30 @@ class Files(unittest.TestCase):
         self.assertEqual(stat.S_IMODE(path.parent.stat().st_mode), 0o700)
         self.assertEqual(self.picture(first), JPEG)
         self.assertEqual(self.picture(second), JPEG)
+
+    def test_a_picture_whose_file_was_damaged_is_written_again(self):
+        self.write(JPEG)
+        [path] = self.files()
+        path.write_bytes(JPEG[:5])
+        self.assertEqual(self.picture(self.write(JPEG)), JPEG)
+
+    def test_a_directory_that_cannot_be_read_stops_nothing(self):
+        self.write(JPEG)
+        with mock.patch.object(Path, "stat", side_effect=OSError("unreadable")):
+            self.audit.expire()
+        with mock.patch.object(Path, "iterdir", side_effect=OSError("unreadable")):
+            self.audit.expire()
+        self.assertEqual(len([x for x in self.logged if "unreadable" in x]), 2)
+
+    def test_what_a_stop_left_of_a_picture_counts_and_goes_first(self):
+        kept = self.write(b"a" * 10)
+        part = self.directory / "pictures-2026-11-30" / "x.part"
+        part.parent.mkdir()
+        part.write_bytes(b"b" * 10)
+        self.audit.keep(30, 10)
+        self.audit.expire()
+        self.assertFalse(part.exists())
+        self.assertEqual(self.picture(kept), b"a" * 10)
 
     def test_pictures_go_with_the_content_of_their_day(self):
         self.audit.keep(2, 1000)

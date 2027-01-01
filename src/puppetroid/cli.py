@@ -354,8 +354,13 @@ def _find(args: argparse.Namespace) -> int:
 
 def _show(args: argparse.Namespace) -> int:
     record, result = _content(args.socket, args.id)
+    if args.picture and "saw" in record and "picture" not in result.get("content", {}):
+        _, pictured = _found(args.socket, record["saw"])
+        print(_drawn(record["saw"], pictured, result.get("content", {})))
+        return NO_DIFF
+    _held(args.id, result)
     if args.picture:
-        print(_drawn(args, record, result))
+        print(_drawn(args.id, result, {}))
         return NO_DIFF
     shown = {"record": record, "content": result["content"]}
     print(json.dumps(shown, ensure_ascii=False, indent=2))
@@ -363,24 +368,26 @@ def _show(args: argparse.Namespace) -> int:
 
 
 def _content(path: Path, id: int) -> tuple[dict[str, Any], dict[str, Any]]:
-    records: list[dict[str, Any]] = []
+    records: list[dict[str, Any]] = [{}]
     request = _request("audit.content", {"record": id})
     response = _exchange(path, request, lambda e: records.append(e["record"]))
     if not response["ok"]:
         raise Refused(response["error"])
-    result = response["result"]
+    return records[-1], response["result"]
+
+
+def _held(id: int, result: dict[str, Any]) -> None:
     if not result["found"]:
         raise Refused(f"audit: id {id}: {result['why']}")
-    return records[0], result
 
 
-def _drawn(
-    args: argparse.Namespace, record: dict[str, Any], result: dict[str, Any]
-) -> str:
-    id, touch = args.id, {}
-    if "picture" not in result["content"] and "saw" in record:
-        id, touch = record["saw"], result["content"]
-        _, result = _content(args.socket, id)
+def _found(path: Path, id: int) -> tuple[dict[str, Any], dict[str, Any]]:
+    record, result = _content(path, id)
+    _held(id, result)
+    return record, result
+
+
+def _drawn(id: int, result: dict[str, Any], touch: dict[str, Any]) -> str:
     if "lost" in result:
         raise Refused(f"audit: id {id}: {result['lost']}")
     if "picture" not in result:

@@ -194,6 +194,7 @@ class Screen:
     name: str
     version: int
     package: str
+    record: int | None
     whole: list[str] | None = None
     capture: str | None = None
 
@@ -207,6 +208,7 @@ class Screens:
         self,
         version: int,
         package: str,
+        record: int | None,
         whole: list[str] | None = None,
         capture: str | None = None,
     ) -> str:
@@ -214,7 +216,7 @@ class Screens:
             name = _letters()
             while name in self.shown:
                 name = _letters()
-            self.shown[name] = Screen(name, version, package, whole, capture)
+            self.shown[name] = Screen(name, version, package, record, whole, capture)
             while len(self.shown) > SCREENS:
                 self.shown.popitem(last=False)
         return name
@@ -248,20 +250,23 @@ class Caller:
     def __call__(self, op: str, **args: Any) -> Any:
         given = self.acts_on
         if given is not None:
-            args |= {"seen": given.version, "then": "read"}
+            args |= {"seen": given.version, "saw": given.record, "then": "read"}
         result = self.link.call(op, self.record, **args)
+        record = result.get("record")
         if _hidden(result):
-            result["name"] = self.agent.screens.add(result["version"], "")
+            result["name"] = self.agent.screens.add(result["version"], "", None)
         elif op == "screen.read":
-            self._show(result, args.get("within"))
+            self._show(result, record, args.get("within"))
         elif "picture" in result:
             version, package, id = (
                 result[k] for k in ("version", "package", "capture")
             )
-            result["name"] = self.agent.screens.add(version, package, capture=id)
+            result["name"] = self.agent.screens.add(
+                version, package, record, capture=id
+            )
         if "screen" in result:
             screen = result["screen"]
-            self._show(screen, None)
+            self._show(screen, record, None)
             if (
                 not self.full
                 and result["outcome"] == "done"
@@ -272,11 +277,13 @@ class Caller:
                 screen["before"] = given
         return result
 
-    def _show(self, read: Message, within: Selector | None) -> None:
+    def _show(self, read: Message, record: int | None, within: Selector | None) -> None:
         read["nodes"] = self.agent.refs.number(read, within)
         lines = _lines(read["nodes"])
         whole = lines if within is None and _fits(lines) else None
-        read["name"] = self.agent.screens.add(read["version"], read["package"], whole)
+        read["name"] = self.agent.screens.add(
+            read["version"], read["package"], record, whole
+        )
 
     def node(self, arguments: Message, own: frozenset[str]) -> Selector:
         if "ref" not in arguments:

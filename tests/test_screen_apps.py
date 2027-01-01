@@ -39,7 +39,7 @@ LISTED = access.Adapter(
 )
 SCREEN_OPS = {op for op, entry in OWNER["ops"].items() if "screen" in entry["peers"]}
 CLOSED = {"screen.toast"}
-AFTER = {"then": "read", "rest": 0, "seen": 7}
+AFTER = {"then": "read", "rest": 0, "seen": 7, "saw": 7}
 ROW = {"text": "우유"}
 LIST = {"class": "android.widget.ListView"}
 OURS = ROW | {"package": SHOP}

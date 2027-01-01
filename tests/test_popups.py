@@ -167,6 +167,7 @@ class Known(Seen):
             ("failed", "stale", "notice"),
         )
         read = await agent.call("screen.read", all=True)
+        del read["record"]
         self.assertEqual(stale["screen"], read | {"rested": True})
         self.assertEqual(stale["screen"]["version"], stale["version"])
         self.assertEqual(self.clicks(), [CLOSE])

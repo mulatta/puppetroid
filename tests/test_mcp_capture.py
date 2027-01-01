@@ -101,6 +101,14 @@ class Tools(Capturing):
         self.assertIn("capture", said)
         self.assertEqual(self.touches(), [])
 
+    async def test_a_write_is_recorded_with_the_screen_that_its_client_named(self):
+        _, mine = await self.raw("nodes")
+        read = self.recorded.records("op")[-1]["id"]
+        await self.captured()
+        error, text = await self.raw("press", screen=mine[7:12], key="back")
+        self.assertFalse(error, text)
+        self.assertEqual(self.recorded.records("op")[-1]["saw"], read)
+
     async def test_a_screen_that_is_no_picture_takes_no_point(self):
         error, text = await self.raw("nodes")
         self.assertFalse(error)

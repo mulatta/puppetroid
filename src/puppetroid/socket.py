@@ -99,6 +99,8 @@ if TYPE_CHECKING:
 PROTOCOL: int = OWNER["version"]
 FIRST = 1
 MAX_RESPONSE = 2 * MAX_LINE
+RECORD_ROOM = 32
+GIVEN = 1000
 MAX_SWIPE_MS = 10000
 MAX_ROWS = 1000
 MAX_ID = (1 << 63) - 1
@@ -253,7 +255,7 @@ class Connection:
         self.files: Files | None = None
         self.talk: Talk | None = None
         self.tasks: set[asyncio.Task[None]] = set()
-        self.saw: dict[str | None, int] = {}
+        self.shown: dict[str | None, dict[int, None]] = {}
 
     def send(self, message: Message) -> None:
         self.writer.write(encode(message))
@@ -271,7 +273,13 @@ class Connection:
         name = request.get("op")
         screened = isinstance(name, str) and name in SCREENED
         device = self.device(name, request.get("args")) if screened else None
-        witness = Witness(saw=self.saw.get(device)) if screened else None
+        witness = Witness() if screened else None
+        if witness is not None:
+            args = request.get("args")
+            given = self.given(device)
+            last = next(reversed(given), None)
+            named = args.get("saw", last) if isinstance(args, dict) else last
+            witness.saw = named if type(named) is int and named in given else None
         SCOPE.set(Scope(self.owner.audit, None, ran, witness))
         try:
             response, kept = await self.answer(request, needed)
@@ -294,13 +302,14 @@ class Connection:
             kept = None
             line = encode(response)
         result = response.get("result")
-        if len(line) > MAX_RESPONSE and isinstance(result, dict) and "screen" in result:
+        room = MAX_RESPONSE - (0 if witness is None else RECORD_ROOM)
+        if len(line) > room and isinstance(result, dict) and "screen" in result:
             del result["screen"]
             result["unread"] = "too_large"
             if witness is not None:
                 witness.shown.pop("read", None)
             line = encode(response)
-        if len(line) > MAX_RESPONSE:
+        if len(line) > room:
             error = f"the result is over the {MAX_RESPONSE} bytes of a line"
             response = {"id": response["id"], "ok": False, "error": error}
             line = encode(response)
@@ -317,19 +326,31 @@ class Connection:
             line = encode(response)
         lost = await asyncio.wrap_future(self.owner.audit.settled(written))
         if lost is None and witness is not None and witness.showed_screen():
-            self.saw[device] = written
+            self.give(device, written)
             self.pictured(device, witness, written)
-        if lost is not None and response["ok"]:
-            showed = witness is not None and bool(witness.shown)
-            if showed and isinstance(result, dict) and "outcome" in result:
-                for shown in ("screen", "nodes"):
-                    result.pop(shown, None)
-                result["unread"] = "not_recorded"
+            if isinstance(result, dict) and self.leaseless():
+                result["record"] = written
                 line = encode(response)
-            elif showed or request.get("op") in RECEIPTS:
+        if lost is not None and response["ok"]:
+            if isinstance(result, dict) and "outcome" in result:
+                if witness is not None and witness.shown:
+                    for shown in ("screen", "nodes"):
+                        result.pop(shown, None)
+                    result["unread"] = "not_recorded"
+                    line = encode(response)
+            elif witness is not None or request.get("op") in RECEIPTS:
                 error = f"audit unavailable: {lost}"
                 line = encode({"id": response["id"], "ok": False, "error": error})
         self.writer.write(line)
+
+    def given(self, device: str | None) -> dict[int, None]:
+        return self.shown.setdefault(device, {})
+
+    def give(self, device: str | None, record: int) -> None:
+        given = self.given(device)
+        given[record] = None
+        while len(given) > GIVEN:
+            del given[next(iter(given))]
 
     def pictured(self, device: str | None, witness: Witness, record: int) -> None:
         if witness.captured is None or self.adapter is None or device is None:
@@ -573,6 +594,8 @@ class Connection:
         needs: Needs,
     ) -> Message:
         rest = rest_time(args, self.longest)
+        if args.get("saw") is not None:
+            _arg(args, "saw", int)
         reach = self.reach()
         witness = self.witness()
         look = None if rest is None else partial(_look, rest, reach, witness)
@@ -970,8 +993,7 @@ async def screen_wait(connection: Connection, args: dict[str, Any]) -> Message:
     )
     if waited.nodes is None:
         return {"met": waited.met, "version": version}
-    if waited.nodes:
-        connection.show(read=kept_json(waited.nodes))
+    connection.show(read=kept_json(waited.nodes))
     return {
         "met": waited.met,
         "nodes": [node_json(node) for node in waited.nodes],
@@ -981,6 +1003,7 @@ async def screen_wait(connection: Connection, args: dict[str, Any]) -> Message:
 
 async def screen_info(connection: Connection, args: dict[str, Any]) -> Message:
     window, version = await connection.look(phone.window, Needs.ITS_FRONT)
+    connection.show(window=asdict(window))
     return asdict(window) | {"version": version}
 
 

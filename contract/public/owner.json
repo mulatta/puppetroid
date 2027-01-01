@@ -894,6 +894,11 @@
           "audit": "plain",
           "description": "The `version` of the screen that the caller saw last. Only an adapter with the whole screen or with a list of apps sends it, and only outside a lease. See [A phone op outside a lease](../design/screen.md#a-phone-op-outside-a-lease)."
         },
+        "saw": {
+          "kind": "integer",
+          "audit": "plain",
+          "description": "The `record` of the answer that showed the screen on which the caller acts, or null for none. The audit links the two. Without `saw`, the owner takes the last screen that the connection got. A `record` that this connection did not get is not linked, and the write runs."
+        },
         "then": {
           "kind": "string",
           "audit": "plain",
@@ -947,6 +952,10 @@
         "unread": {
           "kind": "string",
           "description": "Why the `screen` of `then` is left out. `too_large` when it would make the response line too long. The write already ran, and an error would hide that. `outside_grant` when an app is in front that an adapter with [a list of apps](../design/screen.md#the-apps-of-an-adapter) may not use. `not_recorded` when the owner could not write it into [the audit](../design/audit.md#the-content-of-a-screen-op)."
+        },
+        "record": {
+          "kind": "integer",
+          "description": "For an adapter with the whole screen or a list of apps, when the result shows nodes or a picture: the `id` of its audit record. A write on this screen gives it back as `saw`."
         }
       }
     },
@@ -985,6 +994,10 @@
           "kind": "integer",
           "required": true,
           "description": "The count of the writes that ran on the device. See [A phone op outside a lease](../design/screen.md#a-phone-op-outside-a-lease)."
+        },
+        "record": {
+          "kind": "integer",
+          "description": "For an adapter with the whole screen or a list of apps, when the result shows nodes or a picture: the `id` of its audit record. A write on this screen gives it back as `saw`."
         }
       }
     },
@@ -1034,6 +1047,10 @@
           "kind": "integer",
           "required": true,
           "description": "The count of the writes that ran on the device. See [A phone op outside a lease](../design/screen.md#a-phone-op-outside-a-lease)."
+        },
+        "record": {
+          "kind": "integer",
+          "description": "For an adapter with the whole screen or a list of apps, when the result shows nodes or a picture: the `id` of its audit record. A write on this screen gives it back as `saw`."
         }
       }
     },
@@ -1110,6 +1127,10 @@
           "kind": "integer",
           "required": true,
           "description": "The count of the writes that ran on the device. See [A phone op outside a lease](../design/screen.md#a-phone-op-outside-a-lease)."
+        },
+        "record": {
+          "kind": "integer",
+          "description": "For an adapter with the whole screen or a list of apps, when the result shows nodes or a picture: the `id` of its audit record. A write on this screen gives it back as `saw`."
         }
       }
     },
@@ -1183,6 +1204,11 @@
           "audit": "plain",
           "description": "The `version` of the screen that the caller saw last. Only an adapter with the whole screen or with a list of apps sends it, and only outside a lease. See [A phone op outside a lease](../design/screen.md#a-phone-op-outside-a-lease)."
         },
+        "saw": {
+          "kind": "integer",
+          "audit": "plain",
+          "description": "The `record` of the answer that showed the screen on which the caller acts, or null for none. The audit links the two. Without `saw`, the owner takes the last screen that the connection got. A `record` that this connection did not get is not linked, and the write runs."
+        },
         "then": {
           "kind": "string",
           "audit": "plain",
@@ -1240,6 +1266,10 @@
         "found": {
           "kind": "boolean",
           "description": "When the outcome is `done`, whether the target is in view at the end."
+        },
+        "record": {
+          "kind": "integer",
+          "description": "For an adapter with the whole screen or a list of apps, when the result shows nodes or a picture: the `id` of its audit record. A write on this screen gives it back as `saw`."
         }
       }
     },
@@ -1282,6 +1312,11 @@
           "audit": "plain",
           "description": "The `version` of the screen that the caller saw last. Only an adapter with the whole screen or with a list of apps sends it, and only outside a lease. See [A phone op outside a lease](../design/screen.md#a-phone-op-outside-a-lease)."
         },
+        "saw": {
+          "kind": "integer",
+          "audit": "plain",
+          "description": "The `record` of the answer that showed the screen on which the caller acts, or null for none. The audit links the two. Without `saw`, the owner takes the last screen that the connection got. A `record` that this connection did not get is not linked, and the write runs."
+        },
         "then": {
           "kind": "string",
           "audit": "plain",
@@ -1335,6 +1370,10 @@
         "unread": {
           "kind": "string",
           "description": "Why the `screen` of `then` is left out. `too_large` when it would make the response line too long. The write already ran, and an error would hide that. `outside_grant` when an app is in front that an adapter with [a list of apps](../design/screen.md#the-apps-of-an-adapter) may not use. `not_recorded` when the owner could not write it into [the audit](../design/audit.md#the-content-of-a-screen-op)."
+        },
+        "record": {
+          "kind": "integer",
+          "description": "For an adapter with the whole screen or a list of apps, when the result shows nodes or a picture: the `id` of its audit record. A write on this screen gives it back as `saw`."
         }
       }
     },
@@ -1363,6 +1402,11 @@
           "audit": "plain",
           "description": "The `version` of the screen that the caller saw last. Only an adapter with the whole screen or with a list of apps sends it, and only outside a lease. See [A phone op outside a lease](../design/screen.md#a-phone-op-outside-a-lease)."
         },
+        "saw": {
+          "kind": "integer",
+          "audit": "plain",
+          "description": "The `record` of the answer that showed the screen on which the caller acts, or null for none. The audit links the two. Without `saw`, the owner takes the last screen that the connection got. A `record` that this connection did not get is not linked, and the write runs."
+        },
         "then": {
           "kind": "string",
           "audit": "plain",
@@ -1416,6 +1460,10 @@
         "unread": {
           "kind": "string",
           "description": "Why the `screen` of `then` is left out. `too_large` when it would make the response line too long. The write already ran, and an error would hide that. `outside_grant` when an app is in front that an adapter with [a list of apps](../design/screen.md#the-apps-of-an-adapter) may not use. `not_recorded` when the owner could not write it into [the audit](../design/audit.md#the-content-of-a-screen-op)."
+        },
+        "record": {
+          "kind": "integer",
+          "description": "For an adapter with the whole screen or a list of apps, when the result shows nodes or a picture: the `id` of its audit record. A write on this screen gives it back as `saw`."
         }
       }
     },
@@ -1443,6 +1491,11 @@
           "audit": "plain",
           "description": "The `version` of the screen that the caller saw last. Only an adapter with the whole screen or with a list of apps sends it, and only outside a lease. See [A phone op outside a lease](../design/screen.md#a-phone-op-outside-a-lease)."
         },
+        "saw": {
+          "kind": "integer",
+          "audit": "plain",
+          "description": "The `record` of the answer that showed the screen on which the caller acts, or null for none. The audit links the two. Without `saw`, the owner takes the last screen that the connection got. A `record` that this connection did not get is not linked, and the write runs."
+        },
         "then": {
           "kind": "string",
           "audit": "plain",
@@ -1496,6 +1549,10 @@
         "unread": {
           "kind": "string",
           "description": "Why the `screen` of `then` is left out. `too_large` when it would make the response line too long. The write already ran, and an error would hide that. `outside_grant` when an app is in front that an adapter with [a list of apps](../design/screen.md#the-apps-of-an-adapter) may not use. `not_recorded` when the owner could not write it into [the audit](../design/audit.md#the-content-of-a-screen-op)."
+        },
+        "record": {
+          "kind": "integer",
+          "description": "For an adapter with the whole screen or a list of apps, when the result shows nodes or a picture: the `id` of its audit record. A write on this screen gives it back as `saw`."
         }
       }
     },
@@ -1545,6 +1602,11 @@
           "audit": "plain",
           "description": "The `version` of the screen that the caller saw last. Only an adapter with the whole screen or with a list of apps sends it, and only outside a lease. See [A phone op outside a lease](../design/screen.md#a-phone-op-outside-a-lease)."
         },
+        "saw": {
+          "kind": "integer",
+          "audit": "plain",
+          "description": "The `record` of the answer that showed the screen on which the caller acts, or null for none. The audit links the two. Without `saw`, the owner takes the last screen that the connection got. A `record` that this connection did not get is not linked, and the write runs."
+        },
         "then": {
           "kind": "string",
           "audit": "plain",
@@ -1598,6 +1660,10 @@
         "unread": {
           "kind": "string",
           "description": "Why the `screen` of `then` is left out. `too_large` when it would make the response line too long. The write already ran, and an error would hide that. `outside_grant` when an app is in front that an adapter with [a list of apps](../design/screen.md#the-apps-of-an-adapter) may not use. `not_recorded` when the owner could not write it into [the audit](../design/audit.md#the-content-of-a-screen-op)."
+        },
+        "record": {
+          "kind": "integer",
+          "description": "For an adapter with the whole screen or a list of apps, when the result shows nodes or a picture: the `id` of its audit record. A write on this screen gives it back as `saw`."
         }
       }
     },

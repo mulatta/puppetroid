@@ -880,7 +880,7 @@ def _joined(lines: Iterable[str]) -> bytes:
 def _write_picture(day: Path, jpeg: bytes) -> None:
     day.mkdir(mode=0o700, exist_ok=True)
     path = day / f"{hashlib.sha256(jpeg).hexdigest()}.jpg"
-    if path.exists():
+    if path.exists() and path.read_bytes() == jpeg:
         os.utime(path)
         return
     part = path.with_suffix(".part")
@@ -1094,11 +1094,14 @@ class Ledger:
         deleted: list[int] = []
         failed = None
         with self.pictures:
-            held = [
-                (path.parent.name, stat.st_mtime_ns, stat.st_size, path)
-                for path in self.directory.glob("pictures-*/*.jpg")
-                for stat in [path.stat()]
-            ]
+            try:
+                held = [
+                    (path.parent.name, stat.st_mtime_ns, stat.st_size, path)
+                    for path in self.directory.glob("pictures-*/*")
+                    for stat in [path.stat()]
+                ]
+            except OSError as e:
+                held, failed = [], str(e)
             over = sum(size for _, _, size, _ in held) - self.picture_bytes
             for _, _, size, path in sorted(held):
                 if over <= 0:
@@ -1127,7 +1130,11 @@ class Ledger:
     def expire(self, now: float) -> None:
         oldest = _day(now - self.content_days * DAY)
         failed = None
-        for path in sorted(self.directory.iterdir()):
+        try:
+            paths = sorted(self.directory.iterdir())
+        except OSError as e:
+            paths, failed = [], str(e)
+        for path in paths:
             found = CONTENT.fullmatch(path.name)
             if found and (found[1] or found[2]) < oldest:
                 try:

@@ -61,6 +61,7 @@ class Owner(Then):
         self.assertEqual(tapped["outcome"], "done")
         screen = tapped["screen"]
         read = await agent.call("screen.read", all=True)
+        del read["record"]
         self.assertEqual(screen, read | {"rested": True})
         self.assertEqual(screen["package"], PACKAGE)
         self.assertEqual(screen["version"], seen + 1)
