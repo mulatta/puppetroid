@@ -12,7 +12,7 @@ that another client holds. It hears and speaks over a WebSocket. This API is bui
 - [How the call service works](../design/call-service.md) has the decisions and their
   reasons.
 
-This plan holds what is left: checks on the real phone, a plugin for
+This plan holds what is left: checks on the real phone, also of the plugin for
 [Hermes](https://github.com/NousResearch/hermes-agent) that answers calls, and the
 judgment that the API is stable. What an agent says, asks, notes and announces is a
 matter of the agent's own settings, and not of this repository. See
@@ -24,7 +24,7 @@ matter of the agent's own settings, and not of this repository. See
 | --- | --- | --- |
 | [Answer a call on the real phone](#answer-a-call-on-the-real-phone) | [The audio link on the real phone](calls.md#the-audio-link-on-the-real-phone) | Approves the test calls |
 | [Place a call on the real phone](#place-a-call-on-the-real-phone) | | Approves each test call |
-| [Answer calls in Hermes](#answer-calls-in-hermes) | | Reviews the design and the plugin |
+| [Answer calls in Hermes](#answer-calls-in-hermes) | [Answer a call on the real phone](#answer-a-call-on-the-real-phone) | Approves the test calls |
 | [Judge whether the API is stable](#judge-whether-the-api-is-stable) | All of the above, and a deployment | Judges the result |
 | [Take a call over on a softphone](#take-a-call-over-on-a-softphone). Not designed | The API is stable | |
 | [Announcements](#announcements). Put off | Placing a call on the real phone | Approves the test calls |
@@ -62,13 +62,15 @@ emulator cannot answer these questions.
 ## Answer calls in Hermes
 
 With [the plugin `puppetroid-call`](../../hermes/call/README.md), an agent in Hermes
-places a call that a chat asked for. It answers no call.
-[The voice program](../reference/voice-api.md) already takes a brief for incoming calls,
-and the plugin gives it none.
+places a call that a chat asked for. With its setting `incoming`, it also answers a call,
+takes a message, and sends an account of it to one chat. Both are tested with stand-ins for
+the voice program and the model.
 
-- [ ] Designs: which session of Hermes an incoming call belongs to, who gets its result,
-      and what the agent knows of the caller.
-- [ ] Builds: the plugin answers a call.
+- [ ] Live, on the phone with approval: the operator calls and leaves a message. The named
+      chat gets the account once, and the chat's model starts no turn.
+- [ ] Live, in the same calls: how long the caller waits for the first answer of the model.
+- [ ] Live, on the phone with approval: Hermes restarts during a call. The caller hears the
+      goodbye, and the chat gets the account after the restart.
 
 ## Judge whether the API is stable
 

@@ -21,8 +21,8 @@ The chats and the screen wait for no other track. The calls go in this order:
 2. [Place a call](call-api.md#place-a-call-on-the-real-phone) on the real phone. This
    does not wait for the checks of step 1. It shows whether a client can tell that the
    other party picked up.
-3. [Answer calls in Hermes](call-api.md#answer-calls-in-hermes). Its design needs no
-   phone and can start now.
+3. [Answer calls in Hermes](call-api.md#answer-calls-in-hermes) on the real phone. The
+   plugin is built.
 4. [Judge whether the API is stable](call-api.md#judge-whether-the-api-is-stable).
 5. [Take a call over on a softphone](call-api.md#take-a-call-over-on-a-softphone), which
    is not designed.
@@ -37,7 +37,7 @@ The chats and the screen wait for no other track. The calls go in this order:
 | Chats over MCP | Makes a token for the new client, deploys, and gives the agent its chats |
 | The audio link on the real phone | Deploys the audio link, places the test calls, and sets the carrier's forwarding for one of them |
 | Answering and placing a call on the real phone | Approves the test calls. A placed call costs money |
-| Answering calls in Hermes | Reviews the design and the plugin |
+| Answering calls in Hermes | Approves the test calls, and names the chat that gets the accounts |
 | Judging the API | Approves the test calls, deploys, and judges whether the API is stable |
 | Root on the phone's host | Decides, and first tries a login at the console by hand. See [Beside the tracks](#beside-the-tracks) |
 | The measures of [the plan for the screen](screen.md#tasks) and of the SMS store | Allows the use of the real phone |
