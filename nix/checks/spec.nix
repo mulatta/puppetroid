@@ -30,7 +30,7 @@ let
       tests shown_screen_test.qnt
       reached shown_screen.qnt shown_screen_as_coded
       quint verify shown_screen.qnt --main shown_screen_as_coded --backend tlc \
-        --invariants writesOnAGottenScreen
+        --invariants writesOnAGottenScreen writesOnNoScreenFromBeforeALoss
     '';
     screen_apps.script = ''
       tests screen_apps_test.qnt
