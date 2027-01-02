@@ -64,6 +64,18 @@ class ServerIdle(Seen):
             ("phone", "stopped", "idle"),
         )
 
+    async def test_the_audit_says_that_a_stop_failed(self):
+        await self.warmed(1)
+        agent = await self.agent()
+        await self.version(agent)
+        self.phone.fails.add("stop")
+        await self.until(lambda: len(self.recorded.records("server")) == 2)
+        self.assertEqual(
+            [(r["event"], r["why"]) for r in self.recorded.records("server")],
+            [("stopped", "idle"), ("failed", "idle")],
+        )
+        self.phone.fails.clear()
+
     async def test_each_op_counts_the_idle_time_anew(self):
         await self.warmed(1)
         agent = await self.agent()

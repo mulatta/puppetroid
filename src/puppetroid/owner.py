@@ -999,6 +999,7 @@ class Owner:
         try:
             await asyncio.to_thread(self.servers[name].stop)
         except (CommandFailed, ValueError, OSError) as e:
+            self.audit.record(ServerRecord(name, "failed", why))
             log(f"{name}: the server was not stopped: {e}")
             return
         turn.server_stopped(connection)

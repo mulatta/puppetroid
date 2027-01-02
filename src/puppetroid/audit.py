@@ -267,7 +267,7 @@ class OutputsRecord(PicturesRecord):
 class ServerRecord:
     kind: ClassVar[str] = "server"
     device: str
-    event: Literal["stopped"]
+    event: Literal["stopped", "failed"]
     why: Literal["idle", "stopping"]
 
 
