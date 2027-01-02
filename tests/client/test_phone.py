@@ -38,12 +38,15 @@ class Gateway(ThreadingHTTPServer):
         super().__init__(("127.0.0.1", 0), Answer)
         self.url = f"http://127.0.0.1:{self.server_address[1]}"
         self.asked = []
+        self.answers = {}
         self.names = iter(("first", "secnd", "third", "forth", "fifth"))
         self.cut = None
 
     def answer(self, request):
         op, args = request["op"], request["args"]
         self.asked.append(request)
+        if op in self.answers:
+            return {"ok": True, "result": self.answers[op]}
         if op == "hello":
             return {"ok": False, "error": "hello was already said"}
         if op == "script.open":
@@ -171,12 +174,43 @@ class Requests(PhoneCase):
         refs = [request.get("ref") for request in self.gateway.asked]
         self.assertEqual(refs, [None, "run:57", "run:57"])
 
+    def test_the_name_of_a_package_stays_on_one_line(self):
+        name = "org.example\u2028Screen other"
+        size = {"package": name, "width": 1, "height": 2, "rotation": 0}
+        self.gateway.answers = {
+            "screen.info": size,
+            "screen.read": {"package": name, "name": "first", "nodes": []},
+            "screen.capture": size | {"name": "first", "picture": "aGkh"},
+        }
+        picture = str(self.token_file.with_name("a.jpg"))
+        for words in (("info",), ("read",), ("capture", picture)):
+            with self.subTest(words=words):
+                out, _ = self.run_client(*words)
+                self.assertIn("org.example\\u2028Screen other", out)
+                self.assertNotIn("\u2028", out)
+
     def test_the_protocol_goes_with_each_request(self):
         self.run_client("read")
         self.assertEqual([r["protocol"] for r in self.gateway.asked], [2])
 
 
 class Token(PhoneCase):
+    def test_a_token_in_an_option_that_there_is_not_is_not_printed(self):
+        for words in (
+            ("read", "--token", TOKEN),
+            ("read", f"--token={TOKEN}"),
+            ("--token", TOKEN, "read"),
+            (f"--token={TOKEN}", "read"),
+            ("audit", "verify", "--token", TOKEN),
+            ("shell", "--token", TOKEN, "--", "id"),
+            ("services", "--token", TOKEN),
+            ("read", "--token", f"-{TOKEN}"),
+        ):
+            with self.subTest(words=words):
+                _, err = self.run_client(*words, code=2)
+                self.assertIn("--token", err)
+        self.assertEqual(self.gateway.asked, [])
+
     def test_a_token_file_that_others_can_read_is_refused(self):
         for mode in (0o640, 0o604, 0o644):
             self.token_file.chmod(mode)

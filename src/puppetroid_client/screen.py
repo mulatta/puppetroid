@@ -109,7 +109,8 @@ def wait(api: Api, args: argparse.Namespace) -> Exit:
 def info(api: Api, args: argparse.Namespace) -> Exit:
     window = _done(Phone(api).ask("screen.info"))
     size = f"{window['width']}x{window['height']}"
-    print(f"{window['package']}, {size}, rotation {window['rotation']}")
+    package = harmless(window["package"])
+    print(f"{package}, {size}, rotation {window['rotation']}")
     return Exit.DONE
 
 
@@ -119,7 +120,8 @@ def capture(api: Api, args: argparse.Namespace) -> Exit:
     jpeg = base64.b64decode(part(taken, "picture", str))
     save([jpeg], len(jpeg), args.file, args.force)
     size = f"{taken['width']}x{taken['height']}"
-    print(f"Screen {taken['name']}, {taken['package']}, as a picture of {size}")
+    package = harmless(taken["package"])
+    print(f"Screen {taken['name']}, {package}, as a picture of {size}")
     _keep(args, PICTURE, taken["name"])
     return Exit.DONE
 
@@ -212,7 +214,7 @@ def _after(args: argparse.Namespace, named: str, result: Body) -> None:
 def _print(
     args: argparse.Namespace, name: str, package: str, lines: list[str], state: str = ""
 ) -> None:
-    app = f", {package}" if package else ""
+    app = f", {harmless(package)}" if package else ""
     print(f"Screen {name}{app}{state}{':' if lines else ''}")
     for line in lines:
         print(harmless(line))
