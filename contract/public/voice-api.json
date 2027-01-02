@@ -23,7 +23,7 @@
     "The stream brings each event after your place once and in order, and then goes on with new ones. A stream that ended loses nothing, as long as you open it again in the same run before [`kept_events`](#limits) more events came.",
     "The `seq` in the answer to `PUT /v1/agent` stands before the first event of the call that is on, or after the last event when no call is on. So an agent that has no place in this run reads the whole of the call that it comes into.",
     "Events and calls are kept in memory alone. A new `run` says that the program started again. The calls of the run before are over, and no event tells of their end. Drop them.",
-    "A call that still rang when the program stopped is the exception. The program notes the number and the time of each ring on its disk until an agent was told of the call. After a start, it compares the note with the calls that the call service offers. One that rings on is answered as any other. One that does not is told once, by an event `call` that is `ended` with `missed`. That event comes when the stream of an agent with a brief for incoming calls is open, also when that agent comes much later."
+    "A call that rings is the exception. The program notes the number and the time of each ring on its disk until an agent was told of the call. A ring that is over before the program answered it is told once, by an event `call` that is `ended` with `missed`: when no agent was there, when another call was on, and when the program stopped meanwhile. After a start, the program compares the note with the calls that the call service offers, and one that rings on is answered as any other. The event comes when the stream of an agent with a brief for incoming calls is open and no call is on, also when that agent comes much later."
   ],
   "answers": [
     "An answer is one text. `at` is the number of Unicode characters of this answer before the piece, so the first piece has 0. Count characters, not bytes and not UTF-16 units.",
@@ -38,8 +38,8 @@
   "absence": [
     "One agent at a time. While the event stream is open, a second `PUT /v1/agent` or `GET /v1/events` is refused with `taken`, and the first agent and its call go on. The stream of a process that ended is closed at once, so an agent that starts again is not refused for long.",
     "When the stream ends during a call, the program says what it has of your answer. When you are not back after `gone_s` of the brief, it says the goodbye and hangs up, with `agent_gone`. When you are back in time, the call goes on, and the stream brings what you missed.",
-    "While no agent is there, the program answers no call. A call that rings then can still be answered when an agent comes, for as long as it rings.",
-    "While the phone rings, the program checks the speech servers of the operator as it does [for a dial](#post-v1dials). When they work, it answers. When one does not, it neither answers nor declines, so that the phone rings on for a person. One event `call` then shows the call as `ended` with `not_answered`. When the caller gives up during the check, one event `call` shows it as `ended` with `hung_up` and an empty `record`.",
+    "While no agent is there, the program answers no call. A call that rings then can still be answered when an agent comes, for as long as it rings. One that is over by then is told as `missed`, see [Places](#places).",
+    "While the phone rings, the program checks the speech servers of the operator as it does [for a dial](#post-v1dials). When they work, it answers. When one does not, it neither answers nor declines, so that the phone rings on for a person. One event `call` then shows the call as `ended` with `not_answered`, and the program does not check that call again, also after a restart. When the call is over before the check is, one event `call` shows it as `ended` with an empty `record`: with `hung_up` when the servers work and the caller gave up, and with `missed` when a server does not work.",
     "When you do not go on with an answer for `answer_s` of the brief, the program says the goodbye and hangs up, with `agent_silent`.",
     "When the program is told to stop, it hangs up at once. When it dies, the call service ends the call after some seconds. In both cases the stream ends.",
     "A dial outlives a restart of the program, because the call service knows its `client_key`. A dial that you send again to a new run does not ring the other person twice."
@@ -755,7 +755,7 @@
       "no_answer": "The other person did not take the call that you placed.",
       "not_placed": "The call was not placed. `detail` says why. Look at it before you dial again.",
       "taken": "Someone else took the call, such as the operator on the phone.",
-      "missed": "The call rang when the program stopped, and no longer when it was back. Nobody knows whether a person took it on the phone. See [Places](#places).",
+      "missed": "The call rang and was over before the program answered it: no agent was there, another call was on, the program was stopped, or a speech server did not work. Nobody knows whether a person took it on the phone. See [Places](#places).",
       "not_answered": "A speech server of the operator did not work, so the program left the call that came in to ring. `detail` is `stt` or `tts`. A person can have taken the call on the phone. Tell the operator.",
       "quiet": "Nobody was heard for `quiet_s`.",
       "agent_silent": "You owed an answer and nothing came for `answer_s`.",

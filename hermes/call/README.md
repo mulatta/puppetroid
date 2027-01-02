@@ -27,7 +27,9 @@ that program hears and speaks on the call. The plugin imports nothing of puppetr
    written a word yet, the next turn repeats what the person said before.
 6. The model hangs up with `call_end`. The words that it wrote before are still spoken,
    and then the text `goodbye`.
-7. The chat's session gets the text `result`, and the model tells the outcome.
+7. The chat's session gets the text `result`, and the model tells the outcome. The text holds
+   the words of the other person, and the chat's model reads them with all the tools that it
+   has in that chat. A `profile` of its own for calls does not change that.
 
 A call ends after 300 seconds, or when nobody is heard for 30 seconds. When the
 connection to the voice program or to the gateway breaks, the plugin hangs up and the
@@ -55,8 +57,9 @@ own.
    says `first`. When a server does not work, the phone rings on, so that a person can take
    the call, and the chat is told.
 2. The plugin opens a new session in `profile`, with the text `answer` as its instruction
-   and `call_end` as its only tool. The talk goes on as in a call that a chat asked for,
-   with the same limits.
+   and `call_end` as its only tool. With `tools.tool_search` on, Hermes offers the session
+   `tool_search`, `tool_describe` and `tool_call` in its place, and only `call_end` runs
+   through them. The talk goes on as in a call that a chat asked for, with the same limits.
 3. When the call is over, the session gets the text `account` and writes a few sentences
    about it. When it cannot, the caller's own words take their place, each line behind
    a `>`.
@@ -69,14 +72,21 @@ connection, also when the chat is in another profile.
 
 Anybody can call, and a number can be forged. So a caller gets no more than a talk:
 
-- The words of a caller never become a message of a chat. No allowlist and no pairing of
-  Hermes applies to them, and none opens.
+- The words of a caller start no turn of a chat. They reach the chat in
+  [the message about the call](#what-reaches-the-chat), and through a memory as the next
+  point says. No allowlist and no pairing of Hermes applies to them, and none opens.
+- When `profile` is the chat's own and that profile has a `memory.provider`, Hermes gives
+  each turn of the caller to the provider. The words can then come back in the owner's chat
+  as remembered facts, and the chat's model reads them with all its tools.
+  [A profile of its own](#a-profile-for-calls) without a `memory.provider` keeps them out.
 - The setting `toolsets` is for the calls that a chat asks for. The session of a caller
   does not get them.
 - A slash command or an `@file:` in the words stays text.
-- The session knows `purpose` and what its profile holds, such as `SOUL.md` and a memory. It
-  can say all of that to a caller. Keep the owner's memory out of
-  [this profile](#a-profile-for-calls).
+- The session knows `purpose` and what its profile holds, such as `SOUL.md` and a memory.
+  Hermes also loads `AGENTS.md` or `HERMES.md` from the working directory of the gateway's
+  user, which is the home directory by default, also in a profile of its own. The
+  instruction holds the path of that home. The session can say all of that to a caller.
+  Keep the owner's memory out of [this profile](#a-profile-for-calls).
 
 ### What reaches the chat
 
@@ -118,12 +128,18 @@ the account. After that it holds the number, the time and the end of the last 50
 voice program keeps a note of its own, with the number and the time of a call that rings,
 until the plugin heard of the call.
 
+Hermes keeps the words of a caller too, in `state.db` and `logs/agent.log` of the profile
+that answers. They stay there after the chat has the account.
+
 | What stops | What happens to the call |
 | --- | --- |
 | The connection, for less than 3 seconds | It goes on in the same session |
-| The gateway | The voice program says the goodbye after 3 seconds and hangs up. The chat gets the account when the gateway is back |
+| The gateway, killed | The voice program says the goodbye after 3 seconds and hangs up. The chat gets the account when the gateway is back |
+| The gateway, stopped cleanly | The plugin hangs up after about a second. The chat gets the account, and reads in it that the agent ended the call |
 | The voice program | It is over. The chat reads that it broke off, and what was said until then, when the program is back or has been away for 60 seconds |
 | The voice program, while the phone rings | When the phone still rings at its next start, the call is answered. Otherwise the chat reads then that the agent missed it. Nobody knows whether a person took the call |
+| The gateway, while the phone rings | The voice program answers nothing without the gateway. When the phone still rings at the gateway's next start, the call is answered. Otherwise the chat reads then that the call was over before the agent answered it |
+| Nothing, and a second caller rings during a call | The second caller is not answered while the first call is on. When the phone still rings after it, the call is answered. Otherwise the chat reads after the first call that the second one was over before the agent answered it |
 | The session of Hermes, or none can be opened | The plugin hangs up, and the voice program says the goodbye. The chat gets the words of the caller |
 
 While the voice program is away, the plugin tries again after half a second, and then
@@ -240,7 +256,8 @@ The setting `incoming` holds these fields. Another field is refused.
 - Put `incoming` into the profile that holds the platform of the chat.
 - `profile` is required with `incoming`. Name [a profile of its own](#a-profile-for-calls).
   The chat's profile works too, and then its memory and its `SOUL.md` are in the session of
-  every caller.
+  every caller. With a `memory.provider` in that profile, the words of every caller also
+  go into the owner's memory, and the chat can read them back as remembered facts.
 - One profile of a gateway can have `incoming`. A second one is refused, and the log says
   so.
 - The platform has to offer a sender that works without a turn. Those of
@@ -330,10 +347,15 @@ chat's profile, that costs time on the phone: Hermes looks into the memory befor
 answer, and the model has to ask for the description of `call_end` before it can hang up.
 A profile of its own for calls, named in `profile`, does neither with this `config.yaml`:
 
-- no `memory.provider`, and no memory of the owner when the profile answers calls
+- no `memory.provider`, and no memory of the owner when the profile answers calls. With a
+  provider, Hermes gives it each turn of a caller
 - `tools.tool_search.enabled: "off"`
 - `puppetroid-call` with the same settings except `incoming`, because `call_end` exists only
   in a profile that has the plugin
+
+Hermes loads `AGENTS.md` or `HERMES.md` from the working directory of the gateway's user
+into the session of a call, in this profile too. That is the home directory by default.
+Such a file must hold nothing that a caller may not hear.
 
 The gateway has to serve both profiles, which is `gateway.multiplex_profiles`. The plugin
 does not check what a profile holds. That is up to whoever writes its `config.yaml`.

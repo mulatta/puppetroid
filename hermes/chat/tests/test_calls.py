@@ -228,7 +228,7 @@ class Calls(CallCase):
         self.phone.does(self.voice.goes_unanswered("not_answered", "stt", CALLER))
         self.assertIn(f"{CALLER}\nThe agent did not answer, because", self.told(1))
         self.phone.does(self.voice.goes_unanswered("missed", None, CALLER))
-        self.assertIn("stopped while the phone rang", self.told(2))
+        self.assertIn("was over before the agent answered", self.told(2))
         self.assertEqual(self.model.calls, [])
         for home in (self.default, self.other):
             self.assertEqual(sessions(home), [])
