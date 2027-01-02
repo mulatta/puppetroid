@@ -95,6 +95,7 @@ type Rules = tuple[Arg, ...] | dict[str, Arg]
 ADB: dict[str, Arg | tuple[Arg, ...]] = {
     "shell": COMMAND,
     "run_shell": (PRIVATE,),
+    "stop_shells": PLAIN,
     "shell_stdin": COMMAND,
     "spawn": COMMAND,
     "install": PLAIN,

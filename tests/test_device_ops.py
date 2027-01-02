@@ -2,7 +2,6 @@ import asyncio
 import contextlib
 import io
 import json
-import subprocess
 import threading
 import unittest
 from typing import Any
@@ -13,7 +12,7 @@ from fakephone import FakeApp, FakePhone
 from isolation import isolate_user_config
 from test_maintenance import CONFIG, Operated
 
-from puppetroid import cli
+from puppetroid import adb, cli
 from puppetroid.model import Desired, Finding, Reason
 from puppetroid.owner import Reverts, run_device
 from puppetroid.reconcile import Outcome
@@ -43,7 +42,7 @@ class Declared(Operated):
             settings={"global": {"k": "0"}, "secure": {}, "system": {}},
         )
         self.adb = FakeAdb(self.phone)
-        self.enterContext(mock.patch.object(subprocess, "run", self.adb))
+        self.enterContext(mock.patch.object(adb, "run", self.adb))
 
     async def ask(self, op: str, **args: Any) -> dict[str, Any]:
         alice = await self.peer("alice")
@@ -283,9 +282,7 @@ class Serialized(Declared):
 class Defaults(Operated):
     async def test_without_a_device_each_op_takes_the_only_one(self):
         self.enterContext(
-            mock.patch.object(
-                subprocess, "run", FakeAdb(FakePhone(settings=NAMESPACES))
-            )
+            mock.patch.object(adb, "run", FakeAdb(FakePhone(settings=NAMESPACES)))
         )
         alice = await self.peer("alice")
         for op, args in DEVICE_OPS.items():

@@ -121,6 +121,9 @@ class Client:
     def poll(self) -> None:
         return None
 
+    def kill(self) -> None:
+        pass
+
 
 class FakeDevice:
     def __init__(self) -> None:

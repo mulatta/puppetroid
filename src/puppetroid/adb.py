@@ -2,9 +2,11 @@ import contextlib
 import os
 import secrets
 import shlex
+import signal
 import socket
 import subprocess
 import tempfile
+import threading
 import time
 from collections.abc import Generator, Sequence
 from dataclasses import dataclass
@@ -12,6 +14,7 @@ from pathlib import Path
 from typing import IO
 
 from . import audit, credential
+from .cut import ACTION, NotRun, until_cut
 from .model import Finding, Reason
 from .reconcile import USER, CommandFailed
 
@@ -22,6 +25,16 @@ PANEL_TIMEOUT = 20
 UNFORWARD_TIMEOUT = 5
 # adbd stops a command within 2 s after its client dies.
 GRACE = 2
+CUT_GRACE = 0.5
+LEFT = "PUPPETROID_SHELL"
+# A shell command outlives its adb client, and so does what it put in the background.
+STOP_SHELLS = f"""for n in 1 2 3 4 5; do
+pids=$(grep -lszE '^(export )?{LEFT}=' /proc/[0-9]*/environ /proc/[0-9]*/cmdline | cut -d/ -f3)
+[ -z "$pids" ] && exit 0
+kill -9 $pids
+sleep 0.1
+done
+exit 1"""
 PANEL_JAR = "/data/local/tmp/puppetroid-panel.jar"
 SET_DISPLAY_POWER = 10
 
@@ -30,10 +43,46 @@ class TimedOut(CommandFailed):
     pass
 
 
+class CutOff(TimedOut):
+    pass
+
+
 class PhoneGone(CommandFailed):
     def __init__(self, name: str, finding: Finding):
         super().__init__(f"{name}: {finding.reason}")
         self.finding = finding
+
+
+def run(
+    argv: Sequence[str], *, input: str | None, timeout: float, grace: float
+) -> subprocess.CompletedProcess[str]:
+    with until_cut():
+        process = subprocess.Popen(
+            argv,
+            stdin=None if input is None else subprocess.PIPE,
+            stdout=subprocess.PIPE,
+            stderr=subprocess.PIPE,
+            text=True,
+        )
+    with process:
+        try:
+            with until_cut(threading.Timer(grace, process.kill).start):
+                printed, errors = process.communicate(input, timeout)
+        except NotRun:
+            process.kill()
+            printed, errors = process.communicate()
+        except BaseException:
+            process.kill()
+            raise
+    return subprocess.CompletedProcess(argv, process.returncode, printed, errors)
+
+
+def _was_killed(result: subprocess.CompletedProcess[str]) -> bool:
+    action = ACTION.get()
+    if action is None or not action.cut or result.returncode != -signal.SIGKILL:
+        return False
+    action.may_go_on = True
+    return True
 
 
 def _left(deadline: float) -> float:
@@ -56,27 +105,31 @@ class Adb:
         shown: Sequence[str] | None = None,
         timeout: float | None = None,
         stdin: str | None = None,
+        grace: float = CUT_GRACE,
     ) -> subprocess.CompletedProcess[str]:
         shown = args if shown is None else shown
         started = time.monotonic()
         try:
-            result = subprocess.run(
+            result = run(
                 ["adb", "-s", self.serial, *args],
-                check=False,
-                capture_output=True,
-                text=True,
                 input=stdin,
                 timeout=TIMEOUT if timeout is None else timeout,
+                grace=grace,
             )
         except subprocess.TimeoutExpired:
             audit.ran(self.name, entry, shown, "timed out", _ms(started))
             time.sleep(GRACE)
             raise TimedOut(f"{self.name}: adb {args[0]} timed out") from None
+        except NotRun:
+            raise
         except BaseException as e:
             audit.ran(
                 self.name, entry, shown, f"error: {type(e).__name__}", _ms(started)
             )
             raise
+        if _was_killed(result):
+            audit.ran(self.name, entry, shown, "cut off", _ms(started))
+            raise CutOff(f"{self.name}: adb {args[0]} was cut off")
         audit.ran(self.name, entry, shown, result.returncode, _ms(started))
         return result
 
@@ -100,12 +153,15 @@ class Adb:
         argv = ("shell", command)
         started = time.monotonic()
         try:
-            process = subprocess.Popen(
-                ["adb", "-s", self.serial, *argv],
-                stdin=subprocess.DEVNULL,
-                stdout=output,
-                stderr=subprocess.STDOUT,
-            )
+            with until_cut():
+                process = subprocess.Popen(
+                    ["adb", "-s", self.serial, *argv],
+                    stdin=subprocess.DEVNULL,
+                    stdout=output,
+                    stderr=subprocess.STDOUT,
+                )
+        except NotRun:
+            raise
         except BaseException as e:
             audit.ran(
                 self.name, entry, argv, f"error: {type(e).__name__}", _ms(started)
@@ -120,7 +176,13 @@ class Adb:
     def run_shell(
         self, argv: Sequence[str], stdin: str | None = None
     ) -> subprocess.CompletedProcess[str]:
-        return self._run("run_shell", ("shell", shlex.join(argv)), stdin=stdin)
+        command = shlex.join(argv)
+        marked = f"export {LEFT}=1; {command}"
+        shown = ("shell", command)
+        return self._run("run_shell", ("shell", marked), shown, stdin=stdin, grace=0)
+
+    def stop_shells(self) -> bool:
+        return self._run("stop_shells", ("shell", STOP_SHELLS)).returncode == 0
 
     def shell_stdin(self, *args: str) -> str:
         return self._check(
@@ -250,6 +312,8 @@ class Adb:
     def problem(self) -> Finding | None:
         try:
             result = self._run("problem", ("get-state",))
+        except NotRun:
+            raise
         except CommandFailed as e:
             return Finding("", Reason.DEVICE_GONE, detail=str(e))
         if result.returncode == 0 and result.stdout.strip() == "device":
@@ -279,3 +343,8 @@ def reached(name: str) -> Generator[Adb]:
         if problem is None:
             raise
         raise PhoneGone(name, problem) from e
+
+
+def stop_shells(name: str) -> bool:
+    with reached(name) as phone:
+        return phone.stop_shells()

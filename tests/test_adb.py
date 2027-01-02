@@ -32,7 +32,7 @@ args = sys.argv[1:]
 if args[2:] == ["shell", "slow"]:
     import time
     time.sleep(30)
-if args[2:] in (["shell"], ["shell", "cat"]):
+if args[2:] in (["shell"], ["shell", "export PUPPETROID_SHELL=1; cat"]):
     args.append(sys.stdin.read())
 if args[2:] == ["shell", "missing"]:
     sys.stderr.write(f"adb: device '{args[1]}' not found\\n")
@@ -206,7 +206,8 @@ class AdbCommands(unittest.TestCase):
         with self.recorded.under(parent=7):
             ran = self.adb.run_shell(["cat"], "echo 'a script'\n")
         self.assertEqual(
-            json.loads(ran.stdout)[2:], ["shell", "cat", "echo 'a script'\n"]
+            json.loads(ran.stdout)[2:],
+            ["shell", "export PUPPETROID_SHELL=1; cat", "echo 'a script'\n"],
         )
         self.assertEqual(
             [r["argv"] for r in self.adb_records()],

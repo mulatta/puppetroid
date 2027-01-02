@@ -1,7 +1,6 @@
 import asyncio
 import copy
 import json
-import subprocess
 import unittest
 from typing import Any
 from unittest import mock
@@ -12,9 +11,9 @@ from test_bond import ADDRESS, DUMP, ENDS, HOST, OTHER, PHONE, Radio, devices
 from test_call_audio import CHUNK, LINKED, RATE, Linked, tone
 from test_calls import companion
 
+from puppetroid import adb, helper
 from puppetroid import audio as audio_module
 from puppetroid import companion as companion_module
-from puppetroid import helper
 from puppetroid.adapter import Connection, calls, frames
 from puppetroid.adapter.calls import Failed
 from puppetroid.adapter.frames import Audio, Frame, Start, Stop, Tell
@@ -266,7 +265,7 @@ class Socket(Linked):
         radio = Radio()
         radio.apps[COMPANION] = companion()
         radio.dialer = COMPANION
-        self.enterContext(mock.patch.object(subprocess, "run", FakeAdb(radio)))
+        self.enterContext(mock.patch.object(adb, "run", FakeAdb(radio)))
         self.owner.run = run_device
         return radio
 

@@ -19,7 +19,7 @@ from recorded import Recorded
 from test_lease import OnePhone
 from test_maintenance import Operated
 
-from puppetroid import companion
+from puppetroid import adb, companion
 from puppetroid.owner import Owner, adb_shell, press_home
 from puppetroid.phone import open_url, start_app
 
@@ -43,7 +43,7 @@ class Run(unittest.IsolatedAsyncioTestCase):
         self.enterContext(contextlib.redirect_stderr(io.StringIO()))
         credentials(self, {"serial-phone": SERIAL})
         phone = FakePhone(apps={APP: FakeApp(3, runtime={CAMERA: False})})
-        self.enterContext(mock.patch.object(subprocess, "run", FakeAdb(phone)))
+        self.enterContext(mock.patch.object(adb, "run", FakeAdb(phone)))
         recorded = Recorded()
         owner = Owner(
             config,
@@ -74,7 +74,7 @@ class Panels(unittest.IsolatedAsyncioTestCase):
         self.enterContext(contextlib.redirect_stderr(io.StringIO()))
         credentials(self, {"serial-phone": SERIAL})
         phone = FakePhone(panel="off")
-        self.enterContext(mock.patch.object(subprocess, "run", FakeAdb(phone)))
+        self.enterContext(mock.patch.object(adb, "run", FakeAdb(phone)))
         recorded = Recorded()
         owner = Owner(config, root / "state", server=FakeServer, audit=recorded.audit)
         owner.load()
@@ -96,7 +96,7 @@ class Panels(unittest.IsolatedAsyncioTestCase):
 
 class Lease(OnePhone):
     async def test_an_op_and_the_end_of_its_lease_record_their_commands(self):
-        self.enterContext(mock.patch.object(subprocess, "run", FakeAdb()))
+        self.enterContext(mock.patch.object(adb, "run", FakeAdb()))
         self.owner.launch = start_app
         self.owner.home = press_home
         adapter = await self.leased()
@@ -125,7 +125,7 @@ class Lease(OnePhone):
         self.assertEqual(len(commands), len(by_op) + len(after))
 
     async def test_an_opened_link_reaches_neither_sink(self):
-        self.enterContext(mock.patch.object(subprocess, "run", FakeAdb()))
+        self.enterContext(mock.patch.object(adb, "run", FakeAdb()))
         self.owner.view = open_url
         written = self.recorded.to_real_sinks(self)
         adapter = await self.leased()
@@ -147,7 +147,7 @@ class Lease(OnePhone):
 
 class Maintenance(Operated):
     async def test_each_device_shell_lists_its_own_command_on_its_record(self):
-        self.enterContext(mock.patch.object(subprocess, "run", FakeAdb()))
+        self.enterContext(mock.patch.object(adb, "run", FakeAdb()))
         self.owner.shell = adb_shell
         argv = ["getprop", "ro.build.version.sdk"]
         for _ in range(2):
@@ -164,7 +164,7 @@ class Maintenance(Operated):
         self.assertEqual(len(commands), 4)
 
     async def test_a_shell_that_waited_for_a_lease_lists_its_commands(self):
-        self.enterContext(mock.patch.object(subprocess, "run", FakeAdb()))
+        self.enterContext(mock.patch.object(adb, "run", FakeAdb()))
         self.owner.shell = adb_shell
         texts = await self.peer("texts", "texts")
         await texts.call("lease.open")
@@ -218,7 +218,7 @@ class Link(unittest.IsolatedAsyncioTestCase):
         credentials(self, {"serial-phone": SERIAL})
         client = socket.socket(socket.AF_UNIX)
         self.addCleanup(client.close)
-        self.enterContext(mock.patch.object(subprocess, "run", Wakes(client)))
+        self.enterContext(mock.patch.object(adb, "run", Wakes(client)))
         recorded = Recorded()
         written = recorded.to_real_sinks(self)
         with recorded.under():

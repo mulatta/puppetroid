@@ -3,7 +3,6 @@ import base64
 import hashlib
 import io
 import json
-import subprocess
 from collections.abc import Sequence
 from typing import Any
 from unittest import mock
@@ -14,6 +13,7 @@ from recorded import Recorded
 from test_companion import MSG, OwnerSocket
 from test_open_share import CHAT, SharePhone
 
+from puppetroid import adb
 from puppetroid.adapter import Connection, connect
 from puppetroid.adapter.nodes import Failed, Failure
 from puppetroid.adapter.request import PIECE
@@ -529,7 +529,7 @@ class Audited(Files):
         recorded = Recorded()
         self.owner.audit = recorded.audit
         written = recorded.to_real_sinks(self)
-        self.enterContext(mock.patch.object(subprocess, "run", FakeAdb(SharePhone())))
+        self.enterContext(mock.patch.object(adb, "run", FakeAdb(SharePhone())))
 
         def share(name: str, id: str, *given: Any) -> Outcome:
             asyncio.run_coroutine_threadsafe(

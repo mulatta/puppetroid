@@ -1,5 +1,4 @@
 import json
-import subprocess
 import unittest
 from pathlib import Path
 from unittest import mock
@@ -8,6 +7,7 @@ from credentials import credentials
 from fakeadb import FakeAdb
 from fakephone import FakePhone
 
+from puppetroid import adb
 from puppetroid.adapter.nodes import Failed, Failure
 from puppetroid.phone import Done, Offered, Outcome, open_share
 from puppetroid.reconcile import CommandFailed
@@ -56,7 +56,7 @@ class OpenShare(unittest.TestCase):
     def setUp(self):
         credentials(self, {"serial-phone": "TESTSERIAL01"})
         self.phone = SharePhone()
-        self.enterContext(mock.patch.object(subprocess, "run", FakeAdb(self.phone)))
+        self.enterContext(mock.patch.object(adb, "run", FakeAdb(self.phone)))
 
     def opened(self, *mimes: str, shortcut: str = CHAT) -> Outcome:
         files = [Offered(f"s{n}", f"사진 {n}", m) for n, m in enumerate(mimes)]
