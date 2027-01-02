@@ -6,10 +6,12 @@ import socket
 import subprocess
 import tempfile
 import time
+from functools import partial
 from pathlib import Path
 from typing import Any
 
 from .adb import Adb, reached
+from .cut import until_cut
 from .reconcile import CommandFailed
 
 MAIN = "puppetroid.uiautomator.Main"
@@ -33,7 +35,16 @@ class Unreached(OSError):
     pass
 
 
-def _post(path: str, body: bytes, timeout: float) -> bytearray:
+def _hang_up(client: subprocess.Popen[bytes] | None, connection: socket.socket) -> None:
+    if client is not None:
+        client.kill()
+    with contextlib.suppress(OSError):
+        connection.shutdown(socket.SHUT_RDWR)
+
+
+def _post(
+    path: str, body: bytes, timeout: float, client: subprocess.Popen[bytes] | None
+) -> bytearray:
     deadline = time.monotonic() + timeout
 
     def left() -> float:
@@ -56,13 +67,14 @@ def _post(path: str, body: bytes, timeout: float) -> bytearray:
         except OSError as e:
             raise Unreached(str(e)) from e
         connection.settimeout(left())
-        connection.sendall(head.encode() + body)
-        while True:
-            connection.settimeout(left())
-            chunk = connection.recv(65536)
-            if not chunk:
-                break
-            received += chunk
+        with until_cut(partial(_hang_up, client, connection)):
+            connection.sendall(head.encode() + body)
+            while True:
+                connection.settimeout(left())
+                chunk = connection.recv(65536)
+                if not chunk:
+                    break
+                received += chunk
     return received.partition(b"\r\n\r\n")[2]
 
 
@@ -101,17 +113,23 @@ class Uiautomator:
             command = f"CLASSPATH={APK} exec app_process / {MAIN} {name}"
             with output.open("wb") as f:
                 self.client = phone.spawn(command, f)
-            deadline = time.monotonic() + START_TIMEOUT
-            while "listening" not in (
-                printed := output.read_text(errors="replace").splitlines()
-            ):
-                if self.client.poll() is not None or time.monotonic() >= deadline:
-                    detail = "\n".join(printed).replace(phone.serial, self.name)
-                    raise CommandFailed(
-                        f"{self.name}: the uiautomator server did not start: {detail}"
-                    )
-                time.sleep(0.1)
+            with until_cut(self.client.kill):
+                self._await_listening(phone, self.client, output)
             phone.forward(self._path(self.directory), f"localabstract:{name}")
+
+    def _await_listening(
+        self, phone: Adb, client: subprocess.Popen[bytes], output: Path
+    ) -> None:
+        deadline = time.monotonic() + START_TIMEOUT
+        while "listening" not in (
+            printed := output.read_text(errors="replace").splitlines()
+        ):
+            if client.poll() is not None or time.monotonic() >= deadline:
+                detail = "\n".join(printed).replace(phone.serial, self.name)
+                raise CommandFailed(
+                    f"{self.name}: the uiautomator server did not start: {detail}"
+                )
+            time.sleep(0.1)
 
     def call(self, method: str, params: list[Any], timeout: float) -> Any:
         if self.directory is None:
@@ -119,7 +137,8 @@ class Uiautomator:
         request = {"jsonrpc": "2.0", "id": 1, "method": method, "params": params}
         body = json.dumps(request).encode()
         try:
-            answer = json.loads(_post(self._path(self.directory), body, timeout))
+            path = self._path(self.directory)
+            answer = json.loads(_post(path, body, timeout, self.client))
         except Unreached as e:
             raise CommandFailed(f"{self.name}: {method} was not sent: {e}") from e
         except OSError as e:

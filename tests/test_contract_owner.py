@@ -26,7 +26,7 @@ from fakeserver import FakeServer
 from isolation import isolate_user_config
 from recorded import Recorded
 
-from puppetroid import adapter, cli, companion
+from puppetroid import adapter, adb, cli, companion
 from puppetroid import socket as socket_module
 from puppetroid.adapter import frames
 from puppetroid.companion import Up
@@ -469,7 +469,7 @@ class Owned(unittest.IsolatedAsyncioTestCase):
         self.enterContext(mock.patch.object(companion, "RETRY", 0.01))
         self.enterContext(mock.patch.object(companion, "SILENCE", 60))
         self.adb = FakeAdb(FakePhone(apps={MSG: FakeApp(1)}, settings=NAMESPACES))
-        self.enterContext(mock.patch.object(subprocess, "run", self.adb))
+        self.enterContext(mock.patch.object(adb, "run", self.adb))
         self.server = FakeServer("phone")
         self.server.answers = {
             DUMP: NOTES,

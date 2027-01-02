@@ -1,5 +1,4 @@
 import asyncio
-import subprocess
 import threading
 from collections.abc import Callable
 from dataclasses import replace
@@ -32,7 +31,7 @@ from test_pairing import (
 )
 from test_pairing import HOST as ROW
 
-from puppetroid import phone
+from puppetroid import adb, phone
 from puppetroid.adapter.frames import Tell
 from puppetroid.adapter.nodes import Node
 from puppetroid.model import COMPANION, Finding, Reason
@@ -89,7 +88,7 @@ class PairOwner(Linked):
         radio.answers.update(
             {DUMP: devices(), WINDOW: "isKeyguardShowing=false", SETTINGS: "Status: ok"}
         )
-        self.enterContext(mock.patch.object(subprocess, "run", FakeAdb(radio)))
+        self.enterContext(mock.patch.object(adb, "run", FakeAdb(radio)))
         self.owner.run = run_device
         self.server = FakeServer("phone")
         self.owner.servers["phone"] = self.server

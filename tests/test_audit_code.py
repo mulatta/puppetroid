@@ -18,8 +18,8 @@ from fakepicture import JPEG
 from test_audit import KEY, Clock, at
 from test_maintenance import Operated
 
+from puppetroid import adb, cli
 from puppetroid import audit as audit_module
-from puppetroid import cli
 from puppetroid.adb import Adb, TimedOut
 from puppetroid.audit import (
     SCOPE,
@@ -205,9 +205,10 @@ class Command(unittest.TestCase):
         token = SCOPE.set(Scope(audit, None, []))
         self.addCleanup(SCOPE.reset, token)
         done = subprocess.CompletedProcess([], 0, "", "")
-        with mock.patch.object(subprocess, "run", return_value=done) as run:
+        with mock.patch.object(adb, "run", return_value=done) as run:
             Adb("phone", "SERIAL").run_shell(ARGV, STDIN)
-        self.assertEqual(run.call_args.args[0][3:], ["shell", shlex.join(ARGV)])
+        sent = f"export PUPPETROID_SHELL=1; {shlex.join(ARGV)}"
+        self.assertEqual(run.call_args.args[0][3:], ["shell", sent])
         [record] = [json.loads(line) for line in lines]
         kept = audit.args("device.shell", {"argv": ARGV})
         self.assertEqual(record["argv"], ["shell", kept["argv"]])
@@ -215,7 +216,7 @@ class Command(unittest.TestCase):
     def test_a_command_past_its_timeout_is_in_no_traceback(self):
         late = subprocess.TimeoutExpired(["adb", "shell", *ARGV], 1)
         with (
-            mock.patch.object(subprocess, "run", side_effect=late),
+            mock.patch.object(adb, "run", side_effect=late),
             mock.patch.object(time, "sleep"),
             self.assertRaises(TimedOut) as raised,
         ):
