@@ -227,6 +227,79 @@ class Breaks(PhoneCase):
         await self.asks("Hello?")
 
 
+class Away(PhoneCase):
+    async def asyncSetUp(self):
+        for name, seconds in (("AWAY_S", 1), ("AGAIN_S", 0.1), ("LONGEST_S", 0.2)):
+            self.enterContext(patch(f"call.line.{name}", seconds))
+        await super().asyncSetUp()
+
+    async def talks_until_the_voice_program_is_away(self):
+        await self.voice.comes_in(CALLER)
+        await self.answers(await self.asks("This is Lee."), "Fine.")
+        await self.voice.goes_away()
+
+    async def is_told_once(self):
+        asked = await self.accounts(ACCOUNT)
+        self.assertIn("person: This is Lee.\nagent: Fine.\n", asked.text)
+        message = await self.message()
+        for told in (CALLER, ACCOUNT, "The call broke off."):
+            self.assertIn(told, message)
+
+    async def test_a_call_whose_program_stays_away_is_told_once(self):
+        for comes_back in (self.voice.is_heard, self.voice.starts_again):
+            with self.subTest(comes_back=comes_back.__name__):
+                await self.talks_until_the_voice_program_is_away()
+                await self.is_told_once()
+                self.voice.refusal = None
+                await self.voice.ended("agent_gone")
+                await comes_back()
+                await self.nothing_more()
+        await self.voice.comes_in()
+        await self.asks("Hello?")
+
+    async def test_it_is_not_told_again_after_a_restart_of_the_gateway(self):
+        await self.talks_until_the_voice_program_is_away()
+        await self.is_told_once()
+        await self.stops()
+        self.voice.refusal = None
+        await self.voice.ended("agent_gone")
+        await self.starts()
+        await self.voice.is_heard()
+        await self.nothing_more()
+
+    async def test_it_is_not_told_again_when_the_restart_comes_before_the_message(self):
+        await self.talks_until_the_voice_program_is_away()
+        await soon(self.gateway.turns.get())
+        await asyncio.sleep(0.1)
+        await self.stops()
+        self.voice.refusal = None
+        await self.voice.ended("agent_gone")
+        await self.starts()
+        await self.is_told_once()
+        await self.voice.is_heard()
+        await self.nothing_more()
+
+    async def test_a_call_from_the_note_is_told_when_the_program_stays_away(self):
+        await self.talks_until_the_voice_program_is_away()
+        await self.stops()
+        await self.starts()
+        await self.is_told_once()
+        self.voice.refusal = None
+        await self.voice.ended("agent_gone")
+        await self.voice.is_heard()
+        await self.nothing_more()
+
+    async def test_a_program_that_is_back_in_time_goes_on_with_the_call(self):
+        for _ in range(3):
+            await self.talks_until_the_voice_program_is_away()
+            await asyncio.sleep(0.5)
+            self.voice.refusal = None
+            self.assertEqual((await self.asks("Hello?")).text, "Hello?")
+            await self.voice.ended("hung_up")
+            await self.accounts(ACCOUNT)
+            self.assertIn("The caller hung up.", await self.message())
+
+
 class Listed(PhoneCase):
     async def calls(self):
         return (await self.chat.call("call_list"))["calls"]
@@ -418,6 +491,15 @@ class Placing(PhoneCase):
         args = {"number": NUMBER, "purpose": PURPOSE, "first": FIRST}
         return await (chat or self.chat).call("call_place", **args)
 
+    async def test_a_placed_call_whose_program_stays_away_has_a_result(self):
+        await self.voice.is_heard()
+        with patch("call.line.AWAY_S", 1):
+            self.assertEqual(await self.place(), {"status": "dialing"})
+            await self.voice.picks_up()
+            await self.voice.goes_away()
+            _, result = await soon(self.chat.results.get())
+        self.assertIn("lost the voice program stayed away", result)
+
     async def placed(self, chat):
         await self.voice.is_heard()
         self.assertEqual(await self.place(chat), {"status": "dialing"})
@@ -445,6 +527,15 @@ class Placing(PhoneCase):
         await self.placed(other)
         self.assertEqual(self.voice.agents, 1)
         self.assertIn("web", self.gateway.sessions[-1]["toolsets"])
+
+    async def test_a_message_that_still_waits_after_a_restart_refuses_no_call(self):
+        self.owner.failures = ["invented"] * 9
+        await self.voice.comes_in()
+        await self.voice.ended("hung_up")
+        await self.voice.is_heard()
+        await self.stops()
+        await self.starts()
+        await self.placed(self.chat)
 
     async def test_no_call_is_placed_while_a_caller_is_on_the_phone(self):
         await self.voice.comes_in()

@@ -79,6 +79,10 @@ class Resident:
             )
             if ended is None:
                 self.line.expects(id, feed)
+            else:
+                self.line.ignores(id)
+        for id in self._over:
+            self.line.ignores(id)
         if "run" in noted:
             self.line.place = Place(noted["run"], noted["after"])
         self._noted = noted

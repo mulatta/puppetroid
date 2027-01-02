@@ -100,6 +100,10 @@ class Voice:
         stream, self._stream = self._stream, None
         stream.cancel()
 
+    async def goes_away(self):
+        self.refusal = "/v1/agent", "unavailable"
+        await self.breaks()
+
     async def starts_again(self):
         await self.breaks()
         self.run, self._told = f"{self.run}+", []

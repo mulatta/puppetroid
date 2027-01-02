@@ -122,7 +122,7 @@ until the plugin heard of the call.
 | --- | --- |
 | The connection, for less than 3 seconds | It goes on in the same session |
 | The gateway | The voice program says the goodbye after 3 seconds and hangs up. The chat gets the account when the gateway is back |
-| The voice program | It is over. The chat reads that it broke off, and what was said until then |
+| The voice program | It is over. The chat reads that it broke off, and what was said until then, when the program is back or has been away for 60 seconds |
 | The voice program, while the phone rings | When the phone still rings at its next start, the call is answered. Otherwise the chat reads then that the agent missed it. Nobody knows whether a person took the call |
 | The session of Hermes, or none can be opened | The plugin hangs up, and the voice program says the goodbye. The chat gets the words of the caller |
 
