@@ -25,7 +25,9 @@ def ask(token, op, args):
             greeted = exchange(stream, 1, "hello", said)
             if not greeted["ok"]:
                 return greeted
-            return exchange(stream, 2, op, args)
+            started = time.monotonic()
+            answer = exchange(stream, 2, op, args)
+            return answer | {"seconds": time.monotonic() - started}
 
 
 def main():
