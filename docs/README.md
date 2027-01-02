@@ -65,6 +65,7 @@ The reference is generated from the contract files and from the NixOS module.
   [an API for calls](plan/call-api.md)
 - [Chats over MCP](plan/chat-mcp.md)
 - [Scripts and agents on the phone](plan/screen.md)
+- [A token for every client](plan/client-tokens.md)
 
 ## Beside this directory
 
