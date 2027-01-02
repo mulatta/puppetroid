@@ -22,10 +22,10 @@ from .adapter.clients import listen_address, read_token_hash
 from .adb import Adb, connect
 from .config import (
     ConfigError,
+    access_json,
     only_device,
     parse_config,
     parse_rights,
-    rights_json,
 )
 from .drawing import drawing
 from .hosts import Host, hosts_path, load_hosts, over_ssh
@@ -182,6 +182,23 @@ def _apply(args: argparse.Namespace) -> int:
     return DIFFERS if findings else NO_DIFF
 
 
+def _screen_rights(given: dict[str, Any]) -> list[str]:
+    return [
+        *(["the whole screen"] if given["screen"] else []),
+        *(f"the screen of {app}" for app in given["apps"]),
+        *(
+            ["pictures of every app"]
+            if given["capture"] == "all"
+            else [f"pictures of {app}" for app in given["capture"]]
+        ),
+    ]
+
+
+def _client_rights(given: dict[str, Any]) -> list[str]:
+    untouched = ["touches nothing"] if given["readOnly"] else []
+    return [*_screen_rights(given), *untouched, *given["powers"]] or ["no rights"]
+
+
 def _rights(given: dict[str, Any]) -> list[str]:
     macros = [
         line
@@ -193,13 +210,7 @@ def _rights(given: dict[str, Any]) -> list[str]:
         )
     ]
     return [
-        *(["the whole screen"] if given["screen"] else []),
-        *(f"the screen of {app}" for app in given["apps"]),
-        *(
-            ["pictures of every app"]
-            if given["capture"] == "all"
-            else [f"pictures of {app}" for app in given["capture"]]
-        ),
+        *_screen_rights(given),
         *(f"reads {channel}" for channel in given["reads"]),
         *(f"acts on {claim}" for claim in given["claims"]),
         *macros,
@@ -208,13 +219,16 @@ def _rights(given: dict[str, Any]) -> list[str]:
 
 def _access(args: argparse.Namespace) -> int:
     if args.config is None:
-        adapters = _ask(args, "access.list")["adapters"]
+        listed = _ask(args, "access.list")
     else:
-        declared = parse_rights(json.loads(args.config.read_text())).adapters
-        adapters = {name: rights_json(adapter) for name, adapter in declared.items()}
-    for name, given in sorted(adapters.items()):
+        declared = parse_rights(json.loads(args.config.read_text()))
+        listed = access_json(declared.adapters, declared.clients)
+    for name, given in sorted(listed["adapters"].items()):
         for right in _rights(given):
             print(f"{name} on {given['device']}: {right}")
+    for name, given in sorted(listed["clients"].items()):
+        for right in _client_rights(given):
+            print(f"client {name} on {given['device']}: {right}")
     return NO_DIFF
 
 

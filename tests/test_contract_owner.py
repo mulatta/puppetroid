@@ -34,7 +34,7 @@ from puppetroid.model import Desired
 from puppetroid.owner import Owner
 from puppetroid.phone import Done, Offered
 from puppetroid.reconcile import Outcome
-from puppetroid.socket import Op, listen
+from puppetroid.socket import ClientConnection, Connection, Op, listen
 
 ROOT = Path(__file__).resolve().parents[1]
 CONTRACT = json.loads((ROOT / "contract/public/owner.json").read_text())
@@ -65,6 +65,12 @@ SCREEN = (
     "input.key",
     "input.swipe",
 )
+
+
+def token(client: str) -> str:
+    return f"token of {client}"
+
+
 CONFIG = {
     "version": 1,
     "devices": {"phone": CHANNELS | {"screen": True}},
@@ -109,6 +115,23 @@ CONFIG = {
         },
     },
     "operators": ["alice"],
+    "door": "door",
+    "clients": {
+        name: {
+            "tokenHash": f"sha256:{hashlib.sha256(token(name).encode()).hexdigest()}",
+            "device": "phone",
+            "apps": "all",
+        }
+        | rights
+        for name, rights in {
+            "toucher": {},
+            "looker": {"readOnly": True},
+            "painter": {"capture": [PACKAGE], "readOnly": True},
+            "sheller": {"apps": [], "shell": True},
+            "admin": {"apps": [], "configure": True},
+            "auditor": {"apps": [], "audit": True},
+        }.items()
+    },
 }
 PEERS: dict[str, tuple[str, str | None, frozenset[str]]] = {
     "cli": ("alice", None, frozenset({"cli"})),
@@ -133,6 +156,15 @@ PEERS: dict[str, tuple[str, str | None, frozenset[str]]] = {
         frozenset({"adapter", "notifications", "screen"}),
     ),
 }
+CLIENTS: dict[str, frozenset[str]] = {
+    "before hello": frozenset({"hello"}),
+    "toucher": frozenset({"client.apps", "client.touch"}),
+    "looker": frozenset({"client.apps"}),
+    "painter": frozenset({"client.apps", "client.capture"}),
+    "sheller": frozenset({"client.shell"}),
+    "admin": frozenset({"client.configure"}),
+    "auditor": frozenset({"client.audit"}),
+}
 GRANTED = {"grants": ("macros", "macros", frozenset({"adapter", "screen"}))}
 CLAIMED: dict[str, str] = {
     "notifications": f"notifications/{MSG}",
@@ -149,7 +181,10 @@ BEFORE: dict[str, tuple[str, dict[str, Any]]] = {
 ROW = {"text": "우유"}
 LIST = {"class": "android.widget.FrameLayout"}
 EXAMPLES: dict[str, list[dict[str, Any]]] = {
-    "hello": [{"adapter": "plain", "protocol": 2}],
+    "hello": [
+        {"adapter": "plain", "protocol": 2},
+        {"token": "token of toucher", "protocol": 2},
+    ],
     "device.wait_ready": [{}],
     "health.report": [{"findings": [{"path": "login", "detail": "expired"}]}],
     "notifications.subscribe": [{}],
@@ -326,6 +361,8 @@ def claim_of(op: str) -> str:
 
 
 def permitted(op: str, example: dict[str, Any]) -> str:
+    if "token" in example:
+        return "client before hello"
     if "seen" in example:
         return "screen"
     if "grant" in example:
@@ -367,7 +404,8 @@ def arguments(word: str) -> list[tuple[str, str, Any]]:
 
 def leases(op: str, peer: str, example: dict[str, Any]) -> bool:
     return (
-        OPS[op]["turn"].startswith("lease")
+        peer in PEERS
+        and OPS[op]["turn"].startswith("lease")
         and allowed("lease.open", peer)
         and "seen" not in example
     )
@@ -406,6 +444,7 @@ class Owned(unittest.IsolatedAsyncioTestCase):
             "sharer",
             "macros",
             "alice",
+            "door",
         )
         self.enterContext(
             mock.patch.object(socket_module, "peer_uid", self.users.peer_uid)
@@ -455,9 +494,11 @@ class Owned(unittest.IsolatedAsyncioTestCase):
         )
         self.owner.load()
         self.socket = root / "owner.sock"
-        server = await listen(self.owner, self.socket)
-        self.addAsyncCleanup(server.wait_closed)
-        self.addCleanup(server.close)
+        self.door = root / "client.sock"
+        for path, kind in ((self.socket, Connection), (self.door, ClientConnection)):
+            server = await listen(self.owner, path, kind)
+            self.addAsyncCleanup(server.wait_closed)
+            self.addCleanup(server.close)
         self.addCleanup(self.owner.on_devices, {})
         self.owner.on_devices({SERIAL: "device"})
         await self.owner.settle()
@@ -519,7 +560,17 @@ class Owned(unittest.IsolatedAsyncioTestCase):
             while not condition():
                 await asyncio.sleep(0.01)
 
+    async def come(self, client: str) -> Adapter:
+        self.users.connect_as("door")
+        connection = await Adapter.connect(self.door)
+        self.addAsyncCleanup(connection.close)
+        if client != "before hello":
+            await connection.call("hello", token=token(client), protocol=VERSION)
+        return connection
+
     async def connect(self, peer: str) -> Adapter:
+        if peer == "client before hello":
+            return await self.come("before hello")
         user, name, _ = (PEERS | GRANTED)[peer]
         self.users.connect_as(user)
         connection = await Adapter.connect(self.socket, name)
@@ -622,6 +673,23 @@ class Contract(Owned):
                 with self.subTest(op=op, peer=peer):
                     response = await self.ask(op, peer, examples[0])
                     self.assertEqual(response["ok"], allowed(op, peer), response)
+
+    async def test_each_op_answers_the_clients_it_names_and_refuses_the_rest(self):
+        for op, examples in EXAMPLES.items():
+            example = next((e for e in examples if "seen" in e), examples[-1])
+            for client, roles in CLIENTS.items():
+                with self.subTest(op=op, client=client):
+                    connection = await self.come(client)
+                    response = await asyncio.wait_for(
+                        connection.request(op, **example), 5
+                    )
+                    self.assertEqual(
+                        response["ok"], bool(roles & set(OPS[op]["peers"])), response
+                    )
+                    if "client.apps" in roles:
+                        await connection.call("screen.done")
+                    await connection.close()
+                    await self.owner.settle()
 
     def test_a_claim_names_one_of_the_three_kinds(self):
         claims = {op: entry["claim"] for op, entry in OPS.items() if "claim" in entry}
@@ -841,6 +909,8 @@ class Contract(Owned):
                                 self.assertEqual(kept, value)
                             case "place":
                                 self.assertNotIn(name, record["args"])
+                            case "secret":
+                                self.assertNotIn(value, json.dumps(record))
                             case "device":
                                 self.assertNotIn(name, record["args"])
                                 self.assertEqual(record["device"], value)

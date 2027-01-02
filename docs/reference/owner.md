@@ -2,7 +2,7 @@
 
 This page is generated from [`contract/public/owner.json`](../../contract/public/owner.json). Tests check the code against that file, so do not edit the page. Change the file, then run `nix run .#reference` to write the page again.
 
-The protocol version is 2. An adapter names it in `hello`, and the CLI sends it as `protocol` with each request.
+The protocol version is 2. An adapter names it in `hello`, as a client does, and the CLI sends it as `protocol` with each request.
 
 ## Peers
 
@@ -10,17 +10,23 @@ The peers of an op are the callers that the owner answers. An adapter with `noti
 
 | Peer | Who |
 | --- | --- |
-| `hello` | a connection from an adapter's user before its `hello` |
+| `hello` | a connection from an adapter's user on `owner.sock`, or from the door's user on `client.sock`, before its `hello` |
 | `adapter` | an adapter after its `hello` |
 | `notifications` | an adapter whose `requires` names an app with `notifications` |
 | `sms` | an adapter whose `requires` sets `sms` |
 | `calls` | an adapter whose `requires` sets `calls` |
 | `screen` | an adapter whose `requires` sets `screen`, or one with `grants` |
 | `cli` | a connection from root, the owner's user, or an operator, which says no `hello` |
+| `client.apps` | a client with `apps` |
+| `client.touch` | a client with `apps` and without `readOnly` |
+| `client.capture` | a client with `apps` and `capture` |
+| `client.shell` | a client with `shell` |
+| `client.configure` | a client with `configure` |
+| `client.audit` | a client with `audit` |
 
 ## Claims
 
-An op with a claim acts on a channel. The owner refuses it to an adapter whose `claims` in the owner's config lack the key. The owner does not check a `cli` peer against claims.
+An op with a claim acts on a channel. The owner refuses it to an adapter whose `claims` in the owner's config lack the key. The owner does not check a `cli` peer against claims, and no client may call such an op.
 
 | Claim | The key |
 | --- | --- |
@@ -35,8 +41,8 @@ The turn of an op says how it meets the write turn of its device.
 | Turn | The op |
 | --- | --- |
 | `lease` | needs a lease of its connection, and runs inside that lease's turn |
-| `lease or alone` | runs inside a lease of its connection. An adapter with `screen` and no lease may run it alone, and it then waits for the turn and holds it for this op |
-| `lease or seen` | runs inside a lease of its connection. An adapter with `screen` and no lease may run it alone with `seen`, and the owner refuses it with `stale` when another write ran since that version |
+| `lease or alone` | runs inside a lease of its connection. A client, and an adapter with `screen` and no lease, may run it alone, and it then waits for the turn and holds it for this op |
+| `lease or seen` | runs inside a lease of its connection. A client, and an adapter with `screen` and no lease, may run it alone with `seen`, and the owner refuses it with `stale` when another write ran since that version |
 | `takes` | waits for the turn and holds it. `lease.open` holds it until the lease ends, `device.reconcile` for one run, `device.shell` for one command, and `notifications.act` for one action. When the adapter that calls `notifications.act` holds the lease, the action is an op of that lease |
 | `none` | neither waits for the turn nor holds it |
 
@@ -76,6 +82,7 @@ The audit rule of an argument says what the op's record keeps of it.
 | `call` | the value as given when it is the ID of a call that this run of the owner recorded, and a keyed hash of any other value |
 | `request` | the value as given when it is 32 hex digits in lower case, and a keyed hash of any other value |
 | `device` | nothing in `args`, because the record's `device` holds it |
+| `secret` | nothing, and neither does any other file or log |
 
 ## Ops
 
@@ -104,30 +111,30 @@ The audit rule of an argument says what the op's record keeps of it.
 | [`files.put`](#filesput) | `screen` |  | `none` |
 | [`files.fetched`](#filesfetched) | `screen` |  | `none` |
 | [`share.send`](#sharesend) | `screen` | `notifications` | `lease` |
-| [`app.start`](#appstart) | `screen`, `cli` |  | `lease or seen` |
-| [`screen.read`](#screenread) | `screen`, `cli` |  | `lease or alone` |
-| [`screen.wait`](#screenwait) | `screen`, `cli` |  | `lease or alone` |
-| [`screen.info`](#screeninfo) | `screen`, `cli` |  | `lease or alone` |
-| [`screen.capture`](#screencapture) | `screen` |  | `lease or alone` |
-| [`screen.toast`](#screentoast) | `screen`, `cli` |  | `lease or alone` |
-| [`screen.done`](#screendone) | `screen` |  | `none` |
-| [`screen.scroll`](#screenscroll) | `screen`, `cli` |  | `lease or seen` |
-| [`input.tap`](#inputtap) | `screen`, `cli` |  | `lease or seen` |
-| [`input.text`](#inputtext) | `screen`, `cli` |  | `lease or seen` |
-| [`input.key`](#inputkey) | `screen`, `cli` |  | `lease or seen` |
-| [`input.swipe`](#inputswipe) | `screen`, `cli` |  | `lease or seen` |
-| [`device.observe`](#deviceobserve) | `cli` |  | `none` |
-| [`device.plan`](#deviceplan) | `cli` |  | `none` |
-| [`device.reconcile`](#devicereconcile) | `cli` |  | `takes` |
-| [`device.shell`](#deviceshell) | `cli` |  | `takes` |
-| [`access.list`](#accesslist) | `cli` |  | `none` |
-| [`audit.verify`](#auditverify) | `cli` |  | `none` |
-| [`audit.find`](#auditfind) | `cli` |  | `none` |
-| [`audit.content`](#auditcontent) | `cli` |  | `none` |
+| [`app.start`](#appstart) | `screen`, `cli`, `client.touch` |  | `lease or seen` |
+| [`screen.read`](#screenread) | `screen`, `cli`, `client.apps` |  | `lease or alone` |
+| [`screen.wait`](#screenwait) | `screen`, `cli`, `client.apps` |  | `lease or alone` |
+| [`screen.info`](#screeninfo) | `screen`, `cli`, `client.apps` |  | `lease or alone` |
+| [`screen.capture`](#screencapture) | `screen`, `client.capture` |  | `lease or alone` |
+| [`screen.toast`](#screentoast) | `screen`, `cli`, `client.apps` |  | `lease or alone` |
+| [`screen.done`](#screendone) | `screen`, `client.apps` |  | `none` |
+| [`screen.scroll`](#screenscroll) | `screen`, `cli`, `client.touch` |  | `lease or seen` |
+| [`input.tap`](#inputtap) | `screen`, `cli`, `client.touch` |  | `lease or seen` |
+| [`input.text`](#inputtext) | `screen`, `cli`, `client.touch` |  | `lease or seen` |
+| [`input.key`](#inputkey) | `screen`, `cli`, `client.touch` |  | `lease or seen` |
+| [`input.swipe`](#inputswipe) | `screen`, `cli`, `client.touch` |  | `lease or seen` |
+| [`device.observe`](#deviceobserve) | `cli`, `client.configure` |  | `none` |
+| [`device.plan`](#deviceplan) | `cli`, `client.configure` |  | `none` |
+| [`device.reconcile`](#devicereconcile) | `cli`, `client.configure` |  | `takes` |
+| [`device.shell`](#deviceshell) | `cli`, `client.shell` |  | `takes` |
+| [`access.list`](#accesslist) | `cli`, `client.audit` |  | `none` |
+| [`audit.verify`](#auditverify) | `cli`, `client.audit` |  | `none` |
+| [`audit.find`](#auditfind) | `cli`, `client.audit` |  | `none` |
+| [`audit.content`](#auditcontent) | `cli`, `client.audit` |  | `none` |
 
 ### `hello`
 
-The first request of an adapter, with its registered name and the protocol version that it speaks.
+The first request of an adapter on `owner.sock`, with its registered name, and of a client on `client.sock`, with its token. Both name the protocol version that they speak. See [The client socket](../design/owner.md#the-client-socket).
 
 - Peers: `hello`
 - Claim: none
@@ -135,15 +142,22 @@ The first request of an adapter, with its registered name and the protocol versi
 
 | Argument | Kind | Required | Limits | Audit | Description |
 | --- | --- | --- | --- | --- | --- |
-| `adapter` | `string` | yes |  | `plain` | The registered name of the adapter. |
-| `protocol` | `integer` | yes |  | `plain` | The version that the adapter speaks. |
+| `adapter` | `string` | no |  | `plain` | The registered name of the adapter. Required on `owner.sock`. |
+| `token` | `string` | no |  | `secret` | The token of the client. Required on `client.sock`. The connection then belongs to this client. |
+| `protocol` | `integer` | yes |  | `plain` | The version that the adapter or the client speaks. |
 
 The result is a JSON object of these fields:
 
 | Field | Kind | Always | Limits | Description |
 | --- | --- | --- | --- | --- |
-| `device` | `string` | yes |  | The adapter's device. |
+| `device` | `string` | yes |  | The device of the adapter or the client. |
 | `protocol` | `integer` | yes |  | The version that the owner speaks. |
+
+The owner refuses the request with an error in these cases of its own:
+
+| `reason` | When |
+| --- | --- |
+| `unknown_token` | No client of the owner's config has this token. |
 
 ### `device.wait_ready`
 
@@ -607,7 +621,7 @@ The owner refuses the request with an error in these cases of its own:
 
 With `package` alone, starts the app's launcher activity in a cleared task and brings it to the front. With `url`, opens the link with a `VIEW` intent of the category `BROWSABLE`, in the app of `package` when it is given, or else in the app that Android picks. An adapter with a list of apps names one of them in `package`, also beside `url`.
 
-- Peers: `screen`, `cli`
+- Peers: `screen`, `cli`, `client.touch`
 - Claim: none
 - Turn: `lease or seen`
 
@@ -615,7 +629,7 @@ With `package` alone, starts the app's launcher activity in a cleared task and b
 | --- | --- | --- | --- | --- | --- |
 | `package` | `string` | no |  | `plain` | The package of the app. The request brings `package`, `url`, or both. |
 | `url` | `string` | no |  | `private` | The link to open. |
-| `seen` | `integer` | no |  | `plain` | The `version` of the screen that the caller saw last. Only an adapter with the whole screen or with a list of apps sends it, and only outside a lease. See [A phone op outside a lease](../design/screen.md#a-phone-op-outside-a-lease). |
+| `seen` | `integer` | no |  | `plain` | The `version` of the screen that the caller saw last. Only a client, which has to, and an adapter with the whole screen or with a list of apps send it, and only outside a lease. See [A phone op outside a lease](../design/screen.md#a-phone-op-outside-a-lease). |
 | `saw` | `integer` | no |  | `plain` | The `record` of the answer that showed the screen on which the caller acts, or null for none. The audit links the two. Without `saw`, the owner takes the last screen that the connection got. A `record` that this connection did not get is not linked, and the write runs. |
 | `then` | `string` | no | one of `read` | `plain` | With `read`, the owner waits after the write until the screen comes to rest, and then reads every node, as `screen.read` with `all` does. The result then holds `screen`. See [Phone ops](../design/screen.md#phone-ops). |
 | `rest` | `integer` | no | at least 0 | `plain` | The whole seconds that the owner waits for the screen to come to rest before the read of `then`, from 0 to the timeout of the lease, or outside a lease to the device's `leaseTimeout`. The default is 5, or that limit when it is lower. `rest` without `then` is an error. |
@@ -629,16 +643,16 @@ The result is a JSON object of these fields:
 | `detail` | `string` | no |  | With a `failed` outcome, a text about it, when there is one. |
 | `nodes` | `array` | no |  | With the reason `ambiguous`, the matches of the selector. With `disabled`, the one node that it matches. |
 | `version` | `integer` | no |  | With the reason `stale` or `outside_grant`, or with `unread` `outside_grant`, the count of the writes that ran on the device. |
-| `popup` | `string` | no |  | With the reason `stale`, the name of the rule of the [known popup](../design/screen.md#known-popups) that the owner closed. It is left out when the adapter has a list of apps that lacks the app of the popup. |
+| `popup` | `string` | no |  | With the reason `stale`, the name of the rule of the [known popup](../design/screen.md#known-popups) that the owner closed. It is left out when the caller has a list of apps that lacks the app of the popup. |
 | `screen` | `object` | no |  | With `then`, what the owner read after the write: `nodes`, `package`, `version`, and `rested`, which says whether the screen came to rest within `rest`. |
-| `unread` | `string` | no |  | Why the `screen` of `then` is left out. `too_large` when it would make the response line too long. The write already ran, and an error would hide that. `outside_grant` when an app is in front that an adapter with [a list of apps](../design/screen.md#the-apps-of-an-adapter) may not use. `not_recorded` when the owner could not write it into [the audit](../design/audit.md#the-content-of-an-op). |
-| `record` | `integer` | no |  | For an adapter with the whole screen or a list of apps, when the result shows nodes or a picture: the `id` of its audit record. A write on this screen gives it back as `saw`. |
+| `unread` | `string` | no |  | Why the `screen` of `then` is left out. `too_large` when it would make the response line too long. The write already ran, and an error would hide that. `outside_grant` when an app is in front that a caller with [a list of apps](../design/screen.md#the-apps-of-an-adapter) may not use. `not_recorded` when the owner could not write it into [the audit](../design/audit.md#the-content-of-an-op). |
+| `record` | `integer` | no |  | For a client, or an adapter with the whole screen or a list of apps, when the result shows nodes or a picture: the `id` of its audit record. A write on this screen gives it back as `saw`. |
 
 ### `screen.read`
 
 Returns the `nodes` of the screen in document order, the `package` of the window that it read, and `version`. While an app is in front that the caller may not use, the op answers the `outcome` `failed`, the `reason` `outside_grant` and `version`, and none of its other fields. See [The apps of an adapter](../design/screen.md#the-apps-of-an-adapter).
 
-- Peers: `screen`, `cli`
+- Peers: `screen`, `cli`, `client.apps`
 - Claim: none
 - Turn: `lease or alone`
 
@@ -654,13 +668,13 @@ The result is a JSON object of these fields:
 | `nodes` | `array` | yes |  | The nodes, in document order. |
 | `package` | `string` | yes |  | The package of the first node, which is the app of the window that the op read, or empty without a node. |
 | `version` | `integer` | yes |  | The count of the writes that ran on the device. See [A phone op outside a lease](../design/screen.md#a-phone-op-outside-a-lease). |
-| `record` | `integer` | no |  | For an adapter with the whole screen or a list of apps, when the result shows nodes or a picture: the `id` of its audit record. A write on this screen gives it back as `saw`. |
+| `record` | `integer` | no |  | For a client, or an adapter with the whole screen or a list of apps, when the result shows nodes or a picture: the `id` of its audit record. A write on this screen gives it back as `saw`. |
 
 ### `screen.wait`
 
 Waits until the node that `selector` names is `present` or `absent`, or until the screen is `idle`. While an app is in front that the caller may not use, the op answers the `outcome` `failed`, the `reason` `outside_grant` and `version`, and none of its other fields. See [The apps of an adapter](../design/screen.md#the-apps-of-an-adapter).
 
-- Peers: `screen`, `cli`
+- Peers: `screen`, `cli`, `client.apps`
 - Claim: none
 - Turn: `lease or alone`
 
@@ -677,13 +691,13 @@ The result is a JSON object of these fields:
 | `met` | `boolean` | yes |  | Whether the wait was met within `timeout`. |
 | `nodes` | `array` | no |  | The matches, when `until` is `present`. |
 | `version` | `integer` | yes |  | The count of the writes that ran on the device. See [A phone op outside a lease](../design/screen.md#a-phone-op-outside-a-lease). |
-| `record` | `integer` | no |  | For an adapter with the whole screen or a list of apps, when the result shows nodes or a picture: the `id` of its audit record. A write on this screen gives it back as `saw`. |
+| `record` | `integer` | no |  | For a client, or an adapter with the whole screen or a list of apps, when the result shows nodes or a picture: the `id` of its audit record. A write on this screen gives it back as `saw`. |
 
 ### `screen.info`
 
 Returns the `width` and `height` of the display in pixels, its `rotation` in quarter turns from the natural orientation, the `package` of the window in front, and `version`. While an app is in front that the caller may not use, the op answers the `outcome` `failed`, the `reason` `outside_grant` and `version`, and none of its other fields. See [The apps of an adapter](../design/screen.md#the-apps-of-an-adapter).
 
-- Peers: `screen`, `cli`
+- Peers: `screen`, `cli`, `client.apps`
 - Claim: none
 - Turn: `lease or alone`
 
@@ -701,9 +715,9 @@ The result is a JSON object of these fields:
 
 ### `screen.capture`
 
-Takes a picture of the screen without the status bar, keeps the window in front for a later tap, and returns the `picture` and the ID that `at` of `input.tap` names. The host names each app that the adapter may capture, or allows every app that it may use, and allows none by default. The picture is of the app in front, which the owner asks for before and after the shot. Without a picture it answers the `outcome` `failed`, `version` and a `reason`: `capture_not_allowed` when the host does not let the adapter capture the app in front, `capture_blocked` when a window on the screen forbids screenshots, `moved` when the window in front changed during the shot, and `outside_grant` as `screen.read` does. See [A picture of the screen](../design/screen.md#a-picture-of-the-screen).
+Takes a picture of the screen without the status bar, keeps the window in front for a later tap, and returns the `picture` and the ID that `at` of `input.tap` names. The host names each app that the caller may capture, or allows every app that it may use, and allows none by default. The picture is of the app in front, which the owner asks for before and after the shot. Without a picture it answers the `outcome` `failed`, `version` and a `reason`: `capture_not_allowed` when the host does not let the caller capture the app in front, `capture_blocked` when a window on the screen forbids screenshots, `moved` when the window in front changed during the shot, and `outside_grant` as `screen.read` does. See [A picture of the screen](../design/screen.md#a-picture-of-the-screen).
 
-- Peers: `screen`
+- Peers: `screen`, `client.capture`
 - Claim: none
 - Turn: `lease or alone`
 
@@ -713,19 +727,19 @@ The result is a JSON object of these fields:
 
 | Field | Kind | Always | Limits | Description |
 | --- | --- | --- | --- | --- |
-| `capture` | `string` | yes |  | The ID of the picture, for `at` of `input.tap`. Only the newest picture of an adapter takes a tap. |
+| `capture` | `string` | yes |  | The ID of the picture, for `at` of `input.tap`. Only the newest picture of an adapter or a client takes a tap. |
 | `picture` | `string` | yes |  | The base64 of a JPEG of the screen below the status bar, scaled so that its longer side is at most 1200 pixels. |
 | `width` | `integer` | yes |  | The width of the picture in pixels. |
 | `height` | `integer` | yes |  | The height of the picture in pixels. |
 | `package` | `string` | yes |  | The package of the window in front. |
 | `version` | `integer` | yes |  | The count of the writes that ran on the device. See [A phone op outside a lease](../design/screen.md#a-phone-op-outside-a-lease). |
-| `record` | `integer` | no |  | For an adapter with the whole screen or a list of apps, when the result shows nodes or a picture: the `id` of its audit record. A write on this screen gives it back as `saw`. |
+| `record` | `integer` | no |  | For a client, or an adapter with the whole screen or a list of apps, when the result shows nodes or a picture: the `id` of its audit record. A write on this screen gives it back as `saw`. |
 
 ### `screen.toast`
 
-Returns the `text` of the last toast since the server started, or null, and `version`. While an app is in front that the caller may not use, the op answers the `outcome` `failed`, the `reason` `outside_grant` and `version`, and none of its other fields. See [The apps of an adapter](../design/screen.md#the-apps-of-an-adapter). The op is refused to an adapter with a list of apps, because the server does not keep which app showed the toast.
+Returns the `text` of the last toast since the server started, or null, and `version`. While an app is in front that the caller may not use, the op answers the `outcome` `failed`, the `reason` `outside_grant` and `version`, and none of its other fields. See [The apps of an adapter](../design/screen.md#the-apps-of-an-adapter). The op is refused to an adapter or a client with a list of apps, because the server does not keep which app showed the toast.
 
-- Peers: `screen`, `cli`
+- Peers: `screen`, `cli`, `client.apps`
 - Claim: none
 - Turn: `lease or alone`
 
@@ -740,9 +754,9 @@ The result is a JSON object of these fields:
 
 ### `screen.done`
 
-Ends the [hold](../design/screen.md#the-hold-of-an-agent) of the adapter on its device, so that who waits for the screen gets it. An op that still runs goes on to its end. Without a hold the op does nothing, so an adapter may send it twice. The next phone op outside a lease begins a new hold.
+Ends the [hold](../design/screen.md#the-hold-of-an-agent) of the adapter or the client on its device, so that who waits for the screen gets it. An op that still runs goes on to its end. Without a hold the op does nothing, so a caller may send it twice. The next phone op outside a lease begins a new hold.
 
-- Peers: `screen`
+- Peers: `screen`, `client.apps`
 - Claim: none
 - Turn: `none`
 
@@ -754,7 +768,7 @@ The result is `{}`.
 
 Searches the container for the target and scrolls it in `direction`. `found` says whether the target is in view at the end. A container that matches no node or several fails the op as a selector of `input.tap` does, and nothing scrolls.
 
-- Peers: `screen`, `cli`
+- Peers: `screen`, `cli`, `client.touch`
 - Claim: none
 - Turn: `lease or seen`
 
@@ -763,7 +777,7 @@ Searches the container for the target and scrolls it in `direction`. `found` say
 | `container` | `selector` | yes |  | `selector` | A selector of the node that scrolls. |
 | `target` | `selector` | yes |  | `selector` | A selector of a node under it. |
 | `direction` | `string` | no | one of `vertical`, `horizontal`, "vertical" by default | `plain` | `horizontal` is for a container that scrolls sideways. |
-| `seen` | `integer` | no |  | `plain` | The `version` of the screen that the caller saw last. Only an adapter with the whole screen or with a list of apps sends it, and only outside a lease. See [A phone op outside a lease](../design/screen.md#a-phone-op-outside-a-lease). |
+| `seen` | `integer` | no |  | `plain` | The `version` of the screen that the caller saw last. Only a client, which has to, and an adapter with the whole screen or with a list of apps send it, and only outside a lease. See [A phone op outside a lease](../design/screen.md#a-phone-op-outside-a-lease). |
 | `saw` | `integer` | no |  | `plain` | The `record` of the answer that showed the screen on which the caller acts, or null for none. The audit links the two. Without `saw`, the owner takes the last screen that the connection got. A `record` that this connection did not get is not linked, and the write runs. |
 | `then` | `string` | no | one of `read` | `plain` | With `read`, the owner waits after the write until the screen comes to rest, and then reads every node, as `screen.read` with `all` does. The result then holds `screen`. See [Phone ops](../design/screen.md#phone-ops). |
 | `rest` | `integer` | no | at least 0 | `plain` | The whole seconds that the owner waits for the screen to come to rest before the read of `then`, from 0 to the timeout of the lease, or outside a lease to the device's `leaseTimeout`. The default is 5, or that limit when it is lower. `rest` without `then` is an error. |
@@ -777,17 +791,17 @@ The result is a JSON object of these fields:
 | `detail` | `string` | no |  | With a `failed` outcome, a text about it, when there is one. |
 | `nodes` | `array` | no |  | With the reason `ambiguous`, the matches of the selector. With `disabled`, the one node that it matches. |
 | `version` | `integer` | no |  | With the reason `stale` or `outside_grant`, or with `unread` `outside_grant`, the count of the writes that ran on the device. |
-| `popup` | `string` | no |  | With the reason `stale`, the name of the rule of the [known popup](../design/screen.md#known-popups) that the owner closed. It is left out when the adapter has a list of apps that lacks the app of the popup. |
+| `popup` | `string` | no |  | With the reason `stale`, the name of the rule of the [known popup](../design/screen.md#known-popups) that the owner closed. It is left out when the caller has a list of apps that lacks the app of the popup. |
 | `screen` | `object` | no |  | With `then`, what the owner read after the write: `nodes`, `package`, `version`, and `rested`, which says whether the screen came to rest within `rest`. |
-| `unread` | `string` | no |  | Why the `screen` of `then` is left out. `too_large` when it would make the response line too long. The write already ran, and an error would hide that. `outside_grant` when an app is in front that an adapter with [a list of apps](../design/screen.md#the-apps-of-an-adapter) may not use. `not_recorded` when the owner could not write it into [the audit](../design/audit.md#the-content-of-an-op). |
+| `unread` | `string` | no |  | Why the `screen` of `then` is left out. `too_large` when it would make the response line too long. The write already ran, and an error would hide that. `outside_grant` when an app is in front that a caller with [a list of apps](../design/screen.md#the-apps-of-an-adapter) may not use. `not_recorded` when the owner could not write it into [the audit](../design/audit.md#the-content-of-an-op). |
 | `found` | `boolean` | no |  | When the outcome is `done`, whether the target is in view at the end. |
-| `record` | `integer` | no |  | For an adapter with the whole screen or a list of apps, when the result shows nodes or a picture: the `id` of its audit record. A write on this screen gives it back as `saw`. |
+| `record` | `integer` | no |  | For a client, or an adapter with the whole screen or a list of apps, when the result shows nodes or a picture: the `id` of its audit record. A write on this screen gives it back as `saw`. |
 
 ### `input.tap`
 
 Taps the centre of the node that `selector` names, the point `x` and `y` of the phone, or the point `at` of a picture. With a selector, the owner waits until the screen is at rest. With `at`, it touches nothing and answers `stale` unless the window in front is still the one of the picture. A long press holds for 1 second.
 
-- Peers: `screen`, `cli`
+- Peers: `screen`, `cli`, `client.touch`
 - Claim: none
 - Turn: `lease or seen`
 
@@ -798,7 +812,7 @@ Taps the centre of the node that `selector` names, the point `x` and `y` of the 
 | `y` | `integer` | no |  | `place` | The y of the point to tap. |
 | `at` | `object` | no |  | `place` | A point of a picture: `capture`, the ID that `screen.capture` returned, and `x` and `y`, whole numbers of pixels of that picture from its upper left corner. It goes with `seen` and not with `long`. The owner converts the point to the phone's pixels and refuses one outside the picture. Right before the touch it answers `failed` with `stale` when the app in front, a window, the size or the rotation differs from the picture, or when the adapter took a newer one. It does not notice a change inside the same window. See [A tap at a point of a picture](../design/screen.md#a-tap-at-a-point-of-a-picture). |
 | `long` | `boolean` | no | false by default | `plain` | True for a long press. |
-| `seen` | `integer` | no |  | `plain` | The `version` of the screen that the caller saw last. Only an adapter with the whole screen or with a list of apps sends it, and only outside a lease. See [A phone op outside a lease](../design/screen.md#a-phone-op-outside-a-lease). |
+| `seen` | `integer` | no |  | `plain` | The `version` of the screen that the caller saw last. Only a client, which has to, and an adapter with the whole screen or with a list of apps send it, and only outside a lease. See [A phone op outside a lease](../design/screen.md#a-phone-op-outside-a-lease). |
 | `saw` | `integer` | no |  | `plain` | The `record` of the answer that showed the screen on which the caller acts, or null for none. The audit links the two. Without `saw`, the owner takes the last screen that the connection got. A `record` that this connection did not get is not linked, and the write runs. |
 | `then` | `string` | no | one of `read` | `plain` | With `read`, the owner waits after the write until the screen comes to rest, and then reads every node, as `screen.read` with `all` does. The result then holds `screen`. See [Phone ops](../design/screen.md#phone-ops). |
 | `rest` | `integer` | no | at least 0 | `plain` | The whole seconds that the owner waits for the screen to come to rest before the read of `then`, from 0 to the timeout of the lease, or outside a lease to the device's `leaseTimeout`. The default is 5, or that limit when it is lower. `rest` without `then` is an error. |
@@ -812,16 +826,16 @@ The result is a JSON object of these fields:
 | `detail` | `string` | no |  | With a `failed` outcome, a text about it, when there is one. |
 | `nodes` | `array` | no |  | With the reason `ambiguous`, the matches of the selector. With `disabled`, the one node that it matches. |
 | `version` | `integer` | no |  | With the reason `stale` or `outside_grant`, or with `unread` `outside_grant`, the count of the writes that ran on the device. |
-| `popup` | `string` | no |  | With the reason `stale`, the name of the rule of the [known popup](../design/screen.md#known-popups) that the owner closed. It is left out when the adapter has a list of apps that lacks the app of the popup. |
+| `popup` | `string` | no |  | With the reason `stale`, the name of the rule of the [known popup](../design/screen.md#known-popups) that the owner closed. It is left out when the caller has a list of apps that lacks the app of the popup. |
 | `screen` | `object` | no |  | With `then`, what the owner read after the write: `nodes`, `package`, `version`, and `rested`, which says whether the screen came to rest within `rest`. |
-| `unread` | `string` | no |  | Why the `screen` of `then` is left out. `too_large` when it would make the response line too long. The write already ran, and an error would hide that. `outside_grant` when an app is in front that an adapter with [a list of apps](../design/screen.md#the-apps-of-an-adapter) may not use. `not_recorded` when the owner could not write it into [the audit](../design/audit.md#the-content-of-an-op). |
-| `record` | `integer` | no |  | For an adapter with the whole screen or a list of apps, when the result shows nodes or a picture: the `id` of its audit record. A write on this screen gives it back as `saw`. |
+| `unread` | `string` | no |  | Why the `screen` of `then` is left out. `too_large` when it would make the response line too long. The write already ran, and an error would hide that. `outside_grant` when an app is in front that a caller with [a list of apps](../design/screen.md#the-apps-of-an-adapter) may not use. `not_recorded` when the owner could not write it into [the audit](../design/audit.md#the-content-of-an-op). |
+| `record` | `integer` | no |  | For a client, or an adapter with the whole screen or a list of apps, when the result shows nodes or a picture: the `id` of its audit record. A write on this screen gives it back as `saw`. |
 
 ### `input.text`
 
 Replaces the content of the field. It does not use the keyboard, so it takes any text.
 
-- Peers: `screen`, `cli`
+- Peers: `screen`, `cli`, `client.touch`
 - Claim: none
 - Turn: `lease or seen`
 
@@ -829,7 +843,7 @@ Replaces the content of the field. It does not use the keyboard, so it takes any
 | --- | --- | --- | --- | --- | --- |
 | `selector` | `selector` | yes |  | `selector` | The field. |
 | `text` | `string` | yes |  | `text` | The new content of the field. |
-| `seen` | `integer` | no |  | `plain` | The `version` of the screen that the caller saw last. Only an adapter with the whole screen or with a list of apps sends it, and only outside a lease. See [A phone op outside a lease](../design/screen.md#a-phone-op-outside-a-lease). |
+| `seen` | `integer` | no |  | `plain` | The `version` of the screen that the caller saw last. Only a client, which has to, and an adapter with the whole screen or with a list of apps send it, and only outside a lease. See [A phone op outside a lease](../design/screen.md#a-phone-op-outside-a-lease). |
 | `saw` | `integer` | no |  | `plain` | The `record` of the answer that showed the screen on which the caller acts, or null for none. The audit links the two. Without `saw`, the owner takes the last screen that the connection got. A `record` that this connection did not get is not linked, and the write runs. |
 | `then` | `string` | no | one of `read` | `plain` | With `read`, the owner waits after the write until the screen comes to rest, and then reads every node, as `screen.read` with `all` does. The result then holds `screen`. See [Phone ops](../design/screen.md#phone-ops). |
 | `rest` | `integer` | no | at least 0 | `plain` | The whole seconds that the owner waits for the screen to come to rest before the read of `then`, from 0 to the timeout of the lease, or outside a lease to the device's `leaseTimeout`. The default is 5, or that limit when it is lower. `rest` without `then` is an error. |
@@ -843,23 +857,23 @@ The result is a JSON object of these fields:
 | `detail` | `string` | no |  | With a `failed` outcome, a text about it, when there is one. |
 | `nodes` | `array` | no |  | With the reason `ambiguous`, the matches of the selector. With `disabled`, the one node that it matches. |
 | `version` | `integer` | no |  | With the reason `stale` or `outside_grant`, or with `unread` `outside_grant`, the count of the writes that ran on the device. |
-| `popup` | `string` | no |  | With the reason `stale`, the name of the rule of the [known popup](../design/screen.md#known-popups) that the owner closed. It is left out when the adapter has a list of apps that lacks the app of the popup. |
+| `popup` | `string` | no |  | With the reason `stale`, the name of the rule of the [known popup](../design/screen.md#known-popups) that the owner closed. It is left out when the caller has a list of apps that lacks the app of the popup. |
 | `screen` | `object` | no |  | With `then`, what the owner read after the write: `nodes`, `package`, `version`, and `rested`, which says whether the screen came to rest within `rest`. |
-| `unread` | `string` | no |  | Why the `screen` of `then` is left out. `too_large` when it would make the response line too long. The write already ran, and an error would hide that. `outside_grant` when an app is in front that an adapter with [a list of apps](../design/screen.md#the-apps-of-an-adapter) may not use. `not_recorded` when the owner could not write it into [the audit](../design/audit.md#the-content-of-an-op). |
-| `record` | `integer` | no |  | For an adapter with the whole screen or a list of apps, when the result shows nodes or a picture: the `id` of its audit record. A write on this screen gives it back as `saw`. |
+| `unread` | `string` | no |  | Why the `screen` of `then` is left out. `too_large` when it would make the response line too long. The write already ran, and an error would hide that. `outside_grant` when an app is in front that a caller with [a list of apps](../design/screen.md#the-apps-of-an-adapter) may not use. `not_recorded` when the owner could not write it into [the audit](../design/audit.md#the-content-of-an-op). |
+| `record` | `integer` | no |  | For a client, or an adapter with the whole screen or a list of apps, when the result shows nodes or a picture: the `id` of its audit record. A write on this screen gives it back as `saw`. |
 
 ### `input.key`
 
 Presses the key `back`, `home`, or `enter`.
 
-- Peers: `screen`, `cli`
+- Peers: `screen`, `cli`, `client.touch`
 - Claim: none
 - Turn: `lease or seen`
 
 | Argument | Kind | Required | Limits | Audit | Description |
 | --- | --- | --- | --- | --- | --- |
 | `key` | `string` | yes | one of `back`, `home`, `enter` | `plain` | The key to press. |
-| `seen` | `integer` | no |  | `plain` | The `version` of the screen that the caller saw last. Only an adapter with the whole screen or with a list of apps sends it, and only outside a lease. See [A phone op outside a lease](../design/screen.md#a-phone-op-outside-a-lease). |
+| `seen` | `integer` | no |  | `plain` | The `version` of the screen that the caller saw last. Only a client, which has to, and an adapter with the whole screen or with a list of apps send it, and only outside a lease. See [A phone op outside a lease](../design/screen.md#a-phone-op-outside-a-lease). |
 | `saw` | `integer` | no |  | `plain` | The `record` of the answer that showed the screen on which the caller acts, or null for none. The audit links the two. Without `saw`, the owner takes the last screen that the connection got. A `record` that this connection did not get is not linked, and the write runs. |
 | `then` | `string` | no | one of `read` | `plain` | With `read`, the owner waits after the write until the screen comes to rest, and then reads every node, as `screen.read` with `all` does. The result then holds `screen`. See [Phone ops](../design/screen.md#phone-ops). |
 | `rest` | `integer` | no | at least 0 | `plain` | The whole seconds that the owner waits for the screen to come to rest before the read of `then`, from 0 to the timeout of the lease, or outside a lease to the device's `leaseTimeout`. The default is 5, or that limit when it is lower. `rest` without `then` is an error. |
@@ -873,16 +887,16 @@ The result is a JSON object of these fields:
 | `detail` | `string` | no |  | With a `failed` outcome, a text about it, when there is one. |
 | `nodes` | `array` | no |  | With the reason `ambiguous`, the matches of the selector. With `disabled`, the one node that it matches. |
 | `version` | `integer` | no |  | With the reason `stale` or `outside_grant`, or with `unread` `outside_grant`, the count of the writes that ran on the device. |
-| `popup` | `string` | no |  | With the reason `stale`, the name of the rule of the [known popup](../design/screen.md#known-popups) that the owner closed. It is left out when the adapter has a list of apps that lacks the app of the popup. |
+| `popup` | `string` | no |  | With the reason `stale`, the name of the rule of the [known popup](../design/screen.md#known-popups) that the owner closed. It is left out when the caller has a list of apps that lacks the app of the popup. |
 | `screen` | `object` | no |  | With `then`, what the owner read after the write: `nodes`, `package`, `version`, and `rested`, which says whether the screen came to rest within `rest`. |
-| `unread` | `string` | no |  | Why the `screen` of `then` is left out. `too_large` when it would make the response line too long. The write already ran, and an error would hide that. `outside_grant` when an app is in front that an adapter with [a list of apps](../design/screen.md#the-apps-of-an-adapter) may not use. `not_recorded` when the owner could not write it into [the audit](../design/audit.md#the-content-of-an-op). |
-| `record` | `integer` | no |  | For an adapter with the whole screen or a list of apps, when the result shows nodes or a picture: the `id` of its audit record. A write on this screen gives it back as `saw`. |
+| `unread` | `string` | no |  | Why the `screen` of `then` is left out. `too_large` when it would make the response line too long. The write already ran, and an error would hide that. `outside_grant` when an app is in front that a caller with [a list of apps](../design/screen.md#the-apps-of-an-adapter) may not use. `not_recorded` when the owner could not write it into [the audit](../design/audit.md#the-content-of-an-op). |
+| `record` | `integer` | no |  | For a client, or an adapter with the whole screen or a list of apps, when the result shows nodes or a picture: the `id` of its audit record. A write on this screen gives it back as `saw`. |
 
 ### `input.swipe`
 
 Swipes from one point to another, or across the node that `selector` names in a `direction`. With a selector, the owner waits until the screen is at rest and resolves the node as `input.tap` does. The finger then moves the way `direction` names through the middle of the node, from a fifth of its width or height inside one edge to a fifth inside the other, in 300 ms.
 
-- Peers: `screen`, `cli`
+- Peers: `screen`, `cli`, `client.touch`
 - Claim: none
 - Turn: `lease or seen`
 
@@ -893,7 +907,7 @@ Swipes from one point to another, or across the node that `selector` names in a 
 | `from` | `point` | no |  | `place` | The point `{"x", "y"}` where the swipe starts. |
 | `to` | `point` | no |  | `place` | The point `{"x", "y"}` where the swipe ends. |
 | `ms` | `integer` | no | from 0 to 10000 | `plain` | The duration of a swipe from `from` to `to`, in milliseconds. |
-| `seen` | `integer` | no |  | `plain` | The `version` of the screen that the caller saw last. Only an adapter with the whole screen or with a list of apps sends it, and only outside a lease. See [A phone op outside a lease](../design/screen.md#a-phone-op-outside-a-lease). |
+| `seen` | `integer` | no |  | `plain` | The `version` of the screen that the caller saw last. Only a client, which has to, and an adapter with the whole screen or with a list of apps send it, and only outside a lease. See [A phone op outside a lease](../design/screen.md#a-phone-op-outside-a-lease). |
 | `saw` | `integer` | no |  | `plain` | The `record` of the answer that showed the screen on which the caller acts, or null for none. The audit links the two. Without `saw`, the owner takes the last screen that the connection got. A `record` that this connection did not get is not linked, and the write runs. |
 | `then` | `string` | no | one of `read` | `plain` | With `read`, the owner waits after the write until the screen comes to rest, and then reads every node, as `screen.read` with `all` does. The result then holds `screen`. See [Phone ops](../design/screen.md#phone-ops). |
 | `rest` | `integer` | no | at least 0 | `plain` | The whole seconds that the owner waits for the screen to come to rest before the read of `then`, from 0 to the timeout of the lease, or outside a lease to the device's `leaseTimeout`. The default is 5, or that limit when it is lower. `rest` without `then` is an error. |
@@ -907,22 +921,22 @@ The result is a JSON object of these fields:
 | `detail` | `string` | no |  | With a `failed` outcome, a text about it, when there is one. |
 | `nodes` | `array` | no |  | With the reason `ambiguous`, the matches of the selector. With `disabled`, the one node that it matches. |
 | `version` | `integer` | no |  | With the reason `stale` or `outside_grant`, or with `unread` `outside_grant`, the count of the writes that ran on the device. |
-| `popup` | `string` | no |  | With the reason `stale`, the name of the rule of the [known popup](../design/screen.md#known-popups) that the owner closed. It is left out when the adapter has a list of apps that lacks the app of the popup. |
+| `popup` | `string` | no |  | With the reason `stale`, the name of the rule of the [known popup](../design/screen.md#known-popups) that the owner closed. It is left out when the caller has a list of apps that lacks the app of the popup. |
 | `screen` | `object` | no |  | With `then`, what the owner read after the write: `nodes`, `package`, `version`, and `rested`, which says whether the screen came to rest within `rest`. |
-| `unread` | `string` | no |  | Why the `screen` of `then` is left out. `too_large` when it would make the response line too long. The write already ran, and an error would hide that. `outside_grant` when an app is in front that an adapter with [a list of apps](../design/screen.md#the-apps-of-an-adapter) may not use. `not_recorded` when the owner could not write it into [the audit](../design/audit.md#the-content-of-an-op). |
-| `record` | `integer` | no |  | For an adapter with the whole screen or a list of apps, when the result shows nodes or a picture: the `id` of its audit record. A write on this screen gives it back as `saw`. |
+| `unread` | `string` | no |  | Why the `screen` of `then` is left out. `too_large` when it would make the response line too long. The write already ran, and an error would hide that. `outside_grant` when an app is in front that a caller with [a list of apps](../design/screen.md#the-apps-of-an-adapter) may not use. `not_recorded` when the owner could not write it into [the audit](../design/audit.md#the-content-of-an-op). |
+| `record` | `integer` | no |  | For a client, or an adapter with the whole screen or a list of apps, when the result shows nodes or a picture: the `id` of its audit record. A write on this screen gives it back as `saw`. |
 
 ### `device.observe`
 
 Reads the phone's state. The result has the shape of a declaration, as [the CLI](../design/cli.md#cli) prints it for `observe`.
 
-- Peers: `cli`
+- Peers: `cli`, `client.configure`
 - Claim: none
 - Turn: `none`
 
 | Argument | Kind | Required | Limits | Audit | Description |
 | --- | --- | --- | --- | --- | --- |
-| `device` | `string` | no |  | `device` | A declared device, optional when the owner declares one device. |
+| `device` | `string` | no |  | `device` | A declared device, optional when the owner declares one device. A client may leave it out or name its own. |
 | `packages` | `array` | no |  | `plain` | Optional names of packages whose runtime permissions to read. |
 
 The result is a JSON object of these fields:
@@ -940,13 +954,13 @@ The result is a JSON object of these fields:
 
 Reads what a reconcile run would change.
 
-- Peers: `cli`
+- Peers: `cli`, `client.configure`
 - Claim: none
 - Turn: `none`
 
 | Argument | Kind | Required | Limits | Audit | Description |
 | --- | --- | --- | --- | --- | --- |
-| `device` | `string` | no |  | `device` | A declared device, optional when the owner declares one device. |
+| `device` | `string` | no |  | `device` | A declared device, optional when the owner declares one device. A client may leave it out or name its own. |
 
 The result is a JSON object of these fields:
 
@@ -960,13 +974,13 @@ The result is a JSON object of these fields:
 
 Runs reconcile now, and answers when that run ends.
 
-- Peers: `cli`
+- Peers: `cli`, `client.configure`
 - Claim: none
 - Turn: `takes`
 
 | Argument | Kind | Required | Limits | Audit | Description |
 | --- | --- | --- | --- | --- | --- |
-| `device` | `string` | no |  | `device` | A declared device, optional when the owner declares one device. |
+| `device` | `string` | no |  | `device` | A declared device, optional when the owner declares one device. A client may leave it out or name its own. |
 
 The result is a JSON object of these fields:
 
@@ -980,13 +994,13 @@ The result is a JSON object of these fields:
 
 Runs one command in the phone's shell.
 
-- Peers: `cli`
+- Peers: `cli`, `client.shell`
 - Claim: none
 - Turn: `takes`
 
 | Argument | Kind | Required | Limits | Audit | Description |
 | --- | --- | --- | --- | --- | --- |
-| `device` | `string` | no |  | `device` | A declared device, optional when the owner declares one device. |
+| `device` | `string` | no |  | `device` | A declared device, optional when the owner declares one device. A client may leave it out or name its own. |
 | `argv` | `array` | yes |  | `code` | The command, a non-empty list of strings. |
 | `stdin` | `string` | no |  | `code` | Optional text of at most 16 KiB in UTF-8, which the command reads on its standard input. |
 
@@ -1001,9 +1015,9 @@ The result is a JSON object of these fields:
 
 ### `access.list`
 
-Returns the rights of each registered adapter.
+Returns the rights of each registered adapter and of each client. A client gets those of its own phone.
 
-- Peers: `cli`
+- Peers: `cli`, `client.audit`
 - Claim: none
 - Turn: `none`
 
@@ -1014,12 +1028,13 @@ The result is a JSON object of these fields:
 | Field | Kind | Always | Limits | Description |
 | --- | --- | --- | --- | --- |
 | `adapters` | `object` | yes |  | One entry for each adapter that the owner runs with. See [The rights of the adapters](../design/owner.md#the-rights-of-the-adapters). |
+| `clients` | `object` | yes |  | One entry for each client that the owner runs with. See [The rights of the clients](../design/owner.md#the-rights-of-the-clients). |
 
 ### `audit.verify`
 
 Checks the chain of the audit files.
 
-- Peers: `cli`
+- Peers: `cli`, `client.audit`
 - Claim: none
 - Turn: `none`
 
@@ -1038,9 +1053,9 @@ The result is a JSON object of these fields:
 
 ### `audit.find`
 
-Finds the records that name a number or a text. Before the result, the owner sends an event `{"event": "record", "line": …}` for each record, with its line as the file holds it.
+Finds the records that name a number or a text. Before the result, the owner sends an event `{"event": "record", "line": …}` for each record, with its line as the file holds it. A client gets the records of its own phone.
 
-- Peers: `cli`
+- Peers: `cli`, `client.audit`
 - Claim: none
 - Turn: `none`
 
@@ -1057,9 +1072,9 @@ The result is a JSON object of these fields:
 
 ### `audit.content`
 
-Returns the content of the record of a screen op, a `device.shell` or a `lease.open` with a `script`: what the caller sent, touched and got. Before the result, the owner sends an event `{"event": "record", "record": …}` with the record, when the files hold one with this `id`, and then, for a `device.shell` whose output it still has unchanged, an event `{"event": "output", "output": {"stdout": …, "stderr": …}}`. An output can fill a line alone. See [The content of an op](../design/audit.md#the-content-of-an-op).
+Returns the content of the record of a screen op, a `device.shell` or a `lease.open` with a `script`: what the caller sent, touched and got. Before the result, the owner sends an event `{"event": "record", "record": …}` with the record, when the files hold one with this `id`, and then, for a `device.shell` whose output it still has unchanged, an event `{"event": "output", "output": {"stdout": …, "stderr": …}}`. An output can fill a line alone. For a client, a record that is not of its own phone is no record. See [The content of an op](../design/audit.md#the-content-of-an-op).
 
-- Peers: `cli`
+- Peers: `cli`, `client.audit`
 - Claim: none
 - Turn: `none`
 

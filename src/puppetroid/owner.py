@@ -28,7 +28,7 @@ from pathlib import Path
 from typing import Any, Literal
 
 from . import bond, credential, helper, pairing
-from .adapter.access import Apps, Whole
+from .adapter.access import Apps, Client, Whole
 from .adapter.request import CLOSED, TIMED_OUT, RequestError, not_free
 from .adapter.stderr import log
 from .adb import PhoneGone, connect, reached
@@ -51,7 +51,18 @@ from .companion import LINK_WAIT, Companion, Installs, Opener, Up, open_companio
 from .config import Adapter, ConfigError, parse_config
 from .files import Files, Shelf
 from .model import Desired, Finding, Package, Reason, paths
-from .peer import AdapterUser, Cli, Lookup, Peer, Peers, label, resolve, uid_of
+from .peer import (
+    AdapterUser,
+    Cli,
+    ClientToken,
+    Holder,
+    Lookup,
+    Peer,
+    Peers,
+    label,
+    resolve,
+    uid_of,
+)
 from .phone import (
     Done,
     Failed,
@@ -82,7 +93,7 @@ from .reconcile import (
     reconcile_run,
     snapshot,
 )
-from .socket import Untrusted, listen
+from .socket import ClientConnection, Untrusted, changed, listen
 from .tell import Ends, LinkState
 from .turn import (
     RECONCILE,
@@ -270,7 +281,14 @@ class Owner:
         self.lease_timeouts: dict[str, int] = {}
         self.share_bytes: dict[str, int] = {}
         self.shelf = Shelf()
-        self.captures: dict[tuple[str, str], Kept] = {}
+        self.captures: dict[tuple[Holder, str], Kept] = {}
+        self.clients: dict[str, Client] = {}
+        self.tokens: dict[str, bytes] = {}
+        self.door: str | None = None
+        self.client_connections: set[ClientConnection] = set()
+        self.client_screens: dict[str, dict[str | None, dict[int, None]]] = defaultdict(
+            dict
+        )
         self.popups: dict[str, tuple[Popup, ...]] = {}
         self.cli_lease_timeouts: dict[str, int] = {}
         self.server_idle: dict[str, int] = {}
@@ -303,7 +321,13 @@ class Owner:
             data = self.config.read_bytes()
             config = parse_config(json.loads(data))
             self._check_serials(config.devices.keys())
-            peers = resolve(config.adapters, os.getuid(), self.uid_of, config.operators)
+            peers = resolve(
+                config.adapters,
+                os.getuid(),
+                self.uid_of,
+                config.operators,
+                config.door,
+            )
             helpers = helper.resolve_helpers(config.audio_links, peers, self.uid_of)
         except (OSError, ValueError, ConfigError) as e:
             self.config_error = f"{self.config}: {e}"
@@ -313,6 +337,9 @@ class Owner:
         self.devices = config.devices
         self.adapters = config.adapters
         self.peers = peers
+        self.clients = config.clients
+        self.tokens = config.tokens
+        self.door = config.door
         self.lease_timeouts = config.lease_timeouts
         self.share_bytes = config.share_bytes
         self.popups = config.popups
@@ -373,6 +400,8 @@ class Owner:
         )
         self.helpers = helpers
         self._match_phones()
+        for connection in self.client_connections:
+            connection.end_if_revoked()
         self._end_unregistered()
         self._sync_links()
         self._touch()
@@ -433,12 +462,29 @@ class Owner:
                     case Cli(uid):
                         if self.peers.identify(uid) != lease.holder:
                             self.end_lease(lease, f"uid {uid} is no longer an operator")
+            for single in turn.singles():
+                asker = None if single.hold is None else single.hold.holder
+                if isinstance(asker, ClientToken) and not self._may_hold(asker, name):
+                    turn.withdraw(single)
+                    single.answer.set_exception(changed(asker.client))
             hold = turn.hold
-            if hold is not None:
-                spec = self.adapters.get(hold.holder.adapter)
-                screen = spec.screen if spec and spec.device == name else None
-                if not isinstance(screen, Whole | Apps):
-                    self._end_hold(name, "unregistered")
+            if hold is not None and not self._may_hold(hold.holder, name):
+                self._end_hold(name, "unregistered")
+
+    def party(self, holder: Holder) -> Adapter | Client | None:
+        match holder:
+            case AdapterUser(name):
+                return self.adapters.get(name)
+            case ClientToken(name):
+                return self.clients.get(name)
+
+    def _may_hold(self, holder: Holder, device: str) -> bool:
+        party = self.party(holder)
+        return (
+            party is not None
+            and party.device == device
+            and isinstance(party.screen, Whole | Apps)
+        )
 
     def _touch(self) -> None:
         self.changed.set()
@@ -582,15 +628,15 @@ class Owner:
     def _hold_ended(self, name: str, hold: Hold, why: HoldEnd) -> None:
         self.audit.record(HoldRecord(label(hold.holder), name, "ended", why))
 
-    def end_hold_of(self, adapter: str, why: HoldEnd) -> None:
+    def end_hold_of(self, holder: Holder, why: HoldEnd) -> None:
         for name, turn in self.turns.items():
-            if turn.hold is not None and turn.hold.holder.adapter == adapter:
+            if turn.hold is not None and turn.hold.holder == holder:
                 self._end_hold(name, why)
 
     def adapter_left(self, adapter: str) -> None:
         self.greeted[adapter] -= 1
         if not self.greeted[adapter]:
-            self.end_hold_of(adapter, "gone")
+            self.end_hold_of(AdapterUser(adapter), "gone")
 
     async def _in_turn[T](self, name: str, work: Coroutine[Any, Any, T]) -> T:
         try:
@@ -794,14 +840,16 @@ class Owner:
     async def alone[T](
         self,
         name: str,
-        holder: AdapterUser,
+        holder: Holder,
         work: Callable[[Uiautomator], T],
         seen: int | None,
-        look: Callable[[Uiautomator], dict[str, Any]] | None = None,
+        look: Callable[[Uiautomator], dict[str, Any]] | None,
+        still: Callable[[], None],
     ) -> tuple[T, int]:
         turn = self.turns[name]
 
         def current() -> None:
+            still()
             if seen is not None and seen != turn.version:
                 raise Stale(turn.version)
 
@@ -868,14 +916,20 @@ class Owner:
         return await asyncio.to_thread(work, *args, **kwargs)
 
     async def run_shell(
-        self, name: str, argv: Sequence[str], stdin: str | None
+        self,
+        name: str,
+        argv: Sequence[str],
+        stdin: str | None,
+        holder: Peer | None,
+        still: Callable[[], None],
     ) -> subprocess.CompletedProcess[str]:
         async def run() -> subprocess.CompletedProcess[str]:
             await self._confirm_stop(name)
+            still()
             self.turns[name].version += 1
             return await self._write(self.shell, name, argv, stdin)
 
-        return await self._single(name, run)
+        return await self._single(name, run, holder=holder)
 
     async def act[T](
         self, name: str, holder: Peer | None, send: Callable[[], Awaitable[T]]
@@ -1375,6 +1429,9 @@ async def serve(config: Path, interval: int, adapters_group: str | None) -> int:
     adapters = await listen(owner, runtime / "owner.sock")
     if adapters_group is not None:
         admit(runtime / "owner.sock", adapters_group)
+    clients = await listen(owner, runtime / "client.sock", ClientConnection)
+    if owner.door is not None:
+        admit(runtime / "client.sock", owner.door)
     helpers = await helper.listen(owner, runtime / "audio.sock")
     adb_dir = runtime / "adb"
     adb_dir.mkdir(mode=0o700, exist_ok=True)
@@ -1449,6 +1506,7 @@ async def serve(config: Path, interval: int, adapters_group: str | None) -> int:
         return 0
     finally:
         adapters.close()
+        clients.close()
         helpers.close()
         for process in (tracker, server):
             if process is not None and process.returncode is None:

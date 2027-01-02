@@ -44,6 +44,23 @@ RIGHTS: dict[str, Any] = CONFIG | {
             "capture": ["com.example.cafe"],
         },
     },
+    "clients": {
+        "alice": {
+            "tokenHash": "sha256:" + "0" * 64,
+            "device": "phone",
+            "apps": "all",
+            "capture": "all",
+            "audit": True,
+            "shell": True,
+        },
+        "agent": {
+            "tokenHash": "sha256:" + "1" * 64,
+            "device": "tablet",
+            "apps": [APP],
+            "readOnly": True,
+        },
+        "idler": {"tokenHash": "sha256:" + "2" * 64, "device": "phone", "apps": []},
+    },
 }
 PRINTED = """\
 agent on phone: the whole screen
@@ -63,6 +80,13 @@ shopper on phone: pictures of com.example.cafe
 texts on tablet: reads calls
 texts on tablet: reads sms
 texts on tablet: acts on sms
+client agent on tablet: the screen of com.example.messenger
+client agent on tablet: touches nothing
+client alice on phone: the whole screen
+client alice on phone: pictures of every app
+client alice on phone: audit
+client alice on phone: shell
+client idler on phone: no rights
 """
 
 
@@ -91,7 +115,7 @@ class Running(Operated):
         self.assertEqual(status, cli.NO_DIFF)
         return out.getvalue()
 
-    async def test_it_prints_each_right_of_each_adapter(self):
+    async def test_it_prints_each_right_of_each_adapter_and_client(self):
         self.assertEqual(await self.printed(), PRINTED)
 
     async def test_it_prints_what_the_owner_runs_with_and_not_what_its_file_says(self):

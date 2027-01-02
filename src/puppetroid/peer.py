@@ -1,5 +1,5 @@
 import pwd
-from collections.abc import Callable, Iterable, Mapping
+from collections.abc import Callable, Container, Iterable, Mapping
 from dataclasses import dataclass
 
 from .config import Adapter, ConfigError
@@ -19,7 +19,13 @@ class AdapterUser:
     adapter: str
 
 
-type Peer = Cli | AdapterUser
+@dataclass(frozen=True)
+class ClientToken:
+    client: str
+
+
+type Holder = AdapterUser | ClientToken
+type Peer = Cli | Holder
 
 
 def label(peer: Peer) -> str:
@@ -28,6 +34,8 @@ def label(peer: Peer) -> str:
             return f"cli:{uid}"
         case AdapterUser(adapter):
             return f"adapter:{adapter}"
+        case ClientToken(client):
+            return f"client:{client}"
 
 
 @dataclass(frozen=True)
@@ -35,6 +43,7 @@ class Peers:
     own: int
     adapters: Mapping[int, str]
     operators: frozenset[int] = frozenset()
+    door: int | None = None
 
     def identify(self, uid: int) -> Peer | None:
         if uid in (ROOT, self.own) or uid in self.operators:
@@ -52,6 +61,7 @@ def resolve(
     own: int,
     uid_of: Lookup = uid_of,
     operators: Iterable[str] = (),
+    door: str | None = None,
 ) -> Peers:
     known: dict[int, str] = {}
     for name, adapter in sorted(adapters.items()):
@@ -84,4 +94,25 @@ def resolve(
                 "and an adapter's user is no operator"
             )
         people.add(uid)
-    return Peers(own, known, frozenset(people))
+    return Peers(own, known, frozenset(people), _door(door, own, known, people, uid_of))
+
+
+def _door(
+    user: str | None,
+    own: int,
+    adapters: Mapping[int, str],
+    operators: Container[int],
+    uid_of: Lookup,
+) -> int | None:
+    if user is None:
+        return None
+    try:
+        uid = uid_of(user)
+    except KeyError:
+        raise ConfigError(f"door: this host has no user {user!r}") from None
+    if uid in (ROOT, own) or uid in adapters or uid in operators:
+        raise ConfigError(
+            f"door: {user!r} is root, the owner, an operator or an adapter's user, "
+            "and the door runs as a user of its own"
+        )
+    return uid

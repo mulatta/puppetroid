@@ -1076,7 +1076,7 @@ class Owner(unittest.TestCase):
             ({"claim": "screen"}, "screen"),
             ({"turn": "borrows"}, "borrows"),
             ({"args": {"address": {"kind": "number", "audit": "plain"}}}, "number"),
-            ({"args": {"address": {"kind": "string", "audit": "secret"}}}, "secret"),
+            ({"args": {"address": {"kind": "string", "audit": "unheard"}}}, "unheard"),
             ({"result": {"rows": {"kind": "list"}}}, "list"),
             ({"result": {"rows": {"kind": {"either": ["array"]}}}}, "either"),
             ({"result": {"rows": {"kind": "array", "audit": "plain"}}}, "audit"),

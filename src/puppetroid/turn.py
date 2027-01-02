@@ -11,7 +11,7 @@ from typing import Any, Literal
 from .adapter.access import Macro
 from .adapter.request import IN_USE, NO_LEASE, SCREEN_IN_USE, TIMED_OUT
 from .audit import HoldEnd
-from .peer import AdapterUser, Cli, Peer
+from .peer import Cli, Holder, Peer
 from .phone import Popup
 
 
@@ -62,7 +62,7 @@ class Lease:
 
 @dataclass(eq=False)
 class Hold:
-    holder: AdapterUser
+    holder: Holder
     idle: int
     timeout: int
     began: float = math.inf

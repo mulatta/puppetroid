@@ -53,7 +53,10 @@ VERSIONS = {
     "handshake": "opens with `initialize`, which answers the version it asked for",
 }
 PEERS = {
-    "hello": "a connection from an adapter's user before its `hello`",
+    "hello": (
+        "a connection from an adapter's user on `owner.sock`, or from the door's user"
+        " on `client.sock`, before its `hello`"
+    ),
     "adapter": "an adapter after its `hello`",
     "notifications": "an adapter whose `requires` names an app with `notifications`",
     "sms": "an adapter whose `requires` sets `sms`",
@@ -63,6 +66,12 @@ PEERS = {
         "a connection from root, the owner's user, or an operator,"
         " which says no `hello`"
     ),
+    "client.apps": "a client with `apps`",
+    "client.touch": "a client with `apps` and without `readOnly`",
+    "client.capture": "a client with `apps` and `capture`",
+    "client.shell": "a client with `shell`",
+    "client.configure": "a client with `configure`",
+    "client.audit": "a client with `audit`",
 }
 CLAIMS = {
     "sms": "`sms`",
@@ -75,13 +84,13 @@ CLAIMS = {
 TURNS = {
     "lease": "needs a lease of its connection, and runs inside that lease's turn",
     "lease or alone": (
-        "runs inside a lease of its connection. An adapter with `screen` and no"
-        " lease may run it alone, and it then waits for the turn and holds it for"
+        "runs inside a lease of its connection. A client, and an adapter with"
+        " `screen` and no lease, may run it alone, and it then waits for the turn and holds it for"
         " this op"
     ),
     "lease or seen": (
-        "runs inside a lease of its connection. An adapter with `screen` and no"
-        " lease may run it alone with `seen`, and the owner refuses it with `stale`"
+        "runs inside a lease of its connection. A client, and an adapter with"
+        " `screen` and no lease, may run it alone with `seen`, and the owner refuses it with `stale`"
         " when another write ran since that version"
     ),
     "takes": (
@@ -158,6 +167,7 @@ AUDITS = {
         " of any other value"
     ),
     "device": "nothing in `args`, because the record's `device` holds it",
+    "secret": "nothing, and neither does any other file or log",
 }
 
 
@@ -1063,7 +1073,7 @@ def owner(contract: Contract) -> str:
         yield notice("owner.json")
         yield (
             f"The protocol version is {contract['version']}. An adapter names it in"
-            " `hello`, and the CLI sends it as `protocol` with each request."
+            " `hello`, as a client does, and the CLI sends it as `protocol` with each request."
         )
         yield "## Peers"
         yield (
@@ -1075,7 +1085,8 @@ def owner(contract: Contract) -> str:
         yield (
             "An op with a claim acts on a channel. The owner refuses it to an"
             " adapter whose `claims` in the owner's config lack the key. The owner"
-            " does not check a `cli` peer against claims."
+            " does not check a `cli` peer against claims, and no client may call"
+            " such an op."
         )
         yield legend(("Claim", "The key"), CLAIMS)
         yield "## The write turn"

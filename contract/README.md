@@ -21,7 +21,7 @@ clients that were built before it.
 
 | File | What it lists | Checked by |
 | --- | --- | --- |
-| `owner.json` | the owner's socket `owner.sock`: its protocol version, and each op with the peers that may call it, the claim it needs, how it meets the device's write turn, the kind, the audit rule, the meaning and the limits of each argument, the fields of its result, and the refusals of its own | `tests/test_contract_owner.py` for the owner and for the ops that take the turn in `spec/owner.qnt` |
+| `owner.json` | the owner's sockets `owner.sock` and `client.sock`: their protocol version, and each op with the peers that may call it, the claim it needs, how it meets the device's write turn, the kind, the audit rule, the meaning and the limits of each argument, the fields of its result, and the refusals of its own | `tests/test_contract_owner.py` for the owner and for the ops that take the turn in `spec/owner.qnt` |
 | `chat-api.json` | the HTTP API of a chat adapter: each route with its method, its path, whether it needs a token, the fields of its request with what each means and its limits, its status, and the shape of its answer with an example, and the status of each error | `tests/adapter/chat/test_contract_chat_api.py` for the adapter, `hermes/chat/tests/test_contract.py` for the Hermes plugin |
 | `calls-api.json` | the API of the call service: what a client does, the rules under which the API grows, how a client orders what it learns, how a program knows its own hold and gives one up, what outlives a restart, the order in which the service judges a request, each route with the shape of its answer and an example, each value of a call and what it means, the messages of the WebSocket with their fields and their order, each close code and what the client does next, the status of each error, and the limits | `tests/adapter/call_service/test_contract_calls_api.py` for the service |
 | `chat-mcp.json` | the chat adapter's instructions and tools over MCP, and each answer of a tool with its shape, what it means and an example | `tests/adapter/chat/test_contract_chat_mcp.py` for the adapter |
@@ -93,7 +93,8 @@ other.
 
 ### owner.json
 
-Adapters and the CLI send ops to the owner over `owner.sock`. The design's
+Adapters and the CLI send ops to the owner over `owner.sock`, and clients with a
+token over `client.sock`. The design's
 [socket section](../docs/design/owner.md#the-socket) says what each op does.
 This file lists what a caller and the owner must agree on, the results too. The
 package carries it as `puppetroid/owner.json`, and the owner reads its
@@ -112,7 +113,10 @@ that moved. The version changes when a peer of the last version would be
 refused or misread: an op or an argument that goes away or is renamed, a
 kind that changes, an argument that becomes required, or a peer that may no
 longer call an op. A new op, a new optional argument, or a new peer of an op
-keeps it. A `claim` on an op keeps it too. It changes no request and no
+keeps it. `token` of `hello`, the peers of a client, and `clients` in the
+result of `access.list` came this way. `adapter` of `hello` is optional since then,
+because a client has no name to say, and the owner still refuses a `hello` on
+`owner.sock` without it. A `claim` on an op keeps it too. It changes no request and no
 result, and the host's config, which the version cannot describe, decides
 whom the owner refuses. A new version would make every adapter fail at
 `hello` until it is rebuilt, the adapters that act on nothing included.
@@ -163,15 +167,20 @@ adapter library, which the owner uses too, with this list.
 
 | Peer | Who |
 | --- | --- |
-| `hello` | a connection from an adapter's user before its `hello` |
+| `hello` | a connection from an adapter's user on `owner.sock`, or from the door's user on `client.sock`, before its `hello` |
 | `adapter` | an adapter after its `hello` |
 | `notifications` | an adapter whose `requires` names an app with `notifications` |
 | `sms` | an adapter whose `requires` sets `sms` |
 | `calls` | an adapter whose `requires` sets `calls` |
 | `screen` | an adapter whose `requires` sets `screen`, or one with `grants` or a list of `apps` |
 | `cli` | a connection from root, the owner's user, or an operator, which says no `hello` |
+| `client.apps` | a client whose `apps` in the host's config name an app, or are `"all"` |
+| `client.touch` | such a client without `readOnly` |
+| `client.capture` | such a client whose `capture` names an app |
+| `client.shell`, `client.configure`, `client.audit` | a client with this right |
 
-An adapter with `notifications`, `sms`, `calls` or `screen` is an `adapter`
+A client is no `adapter` and no `cli`. An op without a `client` peer, such as
+`lease.open`, is refused to every client. An adapter with `notifications`, `sms`, `calls` or `screen` is an `adapter`
 too. The owner works out which of these a connection is at each request, and
 answers the op when its `peers` names one of them. No handler checks the peer
 again, so who may call an op changes here and nowhere else.
@@ -189,7 +198,8 @@ with `screen` and no lease, or with `seen`, do not hold for grants.
 For an adapter with `apps`, `screen` opens the ops as far as
 [its list of apps](../docs/design/screen.md#the-apps-of-an-adapter) goes. `LISTED`
 in the same file lists the arguments that the list allows, and
-`tests/test_screen_apps.py` walks this file in the same way.
+`tests/test_screen_apps.py` walks this file in the same way. The same list holds
+a client with `apps`.
 
 `claim` marks an op that acts on a channel, and names the kind of claim it
 needs: `notifications`, `sms` or `calls`. An op without `claim` needs none.
@@ -217,8 +227,8 @@ whenever the owner named one.
 | Turn | The op |
 | --- | --- |
 | `lease` | needs a lease of its connection, and runs inside that lease's turn |
-| `lease or alone` | runs inside a lease of its connection; an adapter with `screen` and no lease may run it alone. It then waits for the turn, has it for this op, and begins or goes on with [the adapter's hold](../docs/design/screen.md#the-hold-of-an-agent) |
-| `lease or seen` | runs inside a lease of its connection; an adapter with `screen` and no lease may run it alone with `seen`, in its hold too, and the owner refuses it with `stale` when another write ran since that version |
+| `lease or alone` | runs inside a lease of its connection; a client, and an adapter with `screen` and no lease, may run it alone. It then waits for the turn, has it for this op, and begins or goes on with [the adapter's hold](../docs/design/screen.md#the-hold-of-an-agent) |
+| `lease or seen` | runs inside a lease of its connection; a client, and an adapter with `screen` and no lease, may run it alone with `seen`, in its hold too, and the owner refuses it with `stale` when another write ran since that version |
 | `takes` | waits for the turn and holds it: `lease.open` until the lease ends, `device.reconcile` for one run, `device.shell` for one command, `notifications.act` for one action, unless the adapter that calls it holds the lease: the action is then an op of that lease |
 | `none` | neither waits for the turn nor holds it |
 
@@ -240,6 +250,7 @@ record keeps of the argument:
 | `selector` | `res_id`, `class`, `package` and `index` as given, and a keyed hash of `text` and `desc` |
 | `count` | the number of entries of the list, or of characters of the string |
 | `device` | nothing in `args`: the record's `device` holds it |
+| `secret` | nothing. No other file and no log holds it either |
 
 `result` names each field of the op's result with the same words, without
 `audit`. An op that answers `{}` has an empty `result`. A field may also have
@@ -264,7 +275,7 @@ that:
 - the owner's table of ops is the list of `ops`, so an op without an entry
   fails, and the owner refuses such an op to every peer;
 - each op answers its example from each peer it lists, and refuses the same
-  request from every other peer;
+  request from every other peer, clients of each right included;
 - each op with a `claim` names one of the three kinds and lists that kind or
   `screen` as its only peer, refuses its example to an adapter that has the peer and not
   the claim with one record that carries `claim` and the error, and answers

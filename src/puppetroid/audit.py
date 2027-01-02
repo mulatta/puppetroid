@@ -54,6 +54,7 @@ class Arg(Enum):
     REQUEST = "request"
     COMMAND = "command"
     DEVICE = "device"
+    SECRET = "secret"
 
 
 (
@@ -69,6 +70,7 @@ class Arg(Enum):
     REQUEST,
     COMMAND,
     DEVICE,
+    SECRET,
 ) = Arg
 SHA256 = re.compile(r"sha256:[0-9a-f]{64}")
 DIAL = re.compile(r"[0-9a-f]{32}")
@@ -661,7 +663,7 @@ class Audit:
                         kept[f"{name}_len"] = len(code)
                 case Arg.SELECTOR:
                     kept[name] = self._selector(value)
-                case Arg.PLACE:
+                case Arg.PLACE | Arg.SECRET:
                     pass
                 case Arg.COUNT:
                     kept[name] = len(value) if isinstance(value, list | str) else None

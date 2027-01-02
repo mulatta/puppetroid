@@ -108,6 +108,12 @@ def _unknown_protocol(spoken: object, protocol: int) -> RequestError:
     return RequestError(f"protocol {spoken!r} {speaks}", kept=f"the protocol {speaks}")
 
 
+def require_protocol(args: Message, protocol: int) -> None:
+    spoken = arg(args, "protocol", int)
+    if spoken != protocol:
+        raise _unknown_protocol(spoken, protocol)
+
+
 def request_args(
     request: Message, ops: Container[object], first: int, protocol: int
 ) -> Message:
@@ -126,9 +132,7 @@ def request_args(
 
 def hello_name(args: Message, registered: Container[str], protocol: int) -> str:
     name = arg(args, "adapter", str)
-    spoken = arg(args, "protocol", int)
-    if spoken != protocol:
-        raise _unknown_protocol(spoken, protocol)
+    require_protocol(args, protocol)
     if name not in registered:
         raise RequestError(
             f"no adapter {name!r} is registered",

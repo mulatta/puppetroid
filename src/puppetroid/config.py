@@ -669,6 +669,23 @@ def _capture_json(screen: Screen) -> list[str] | str:
     return []
 
 
+def _screen_json(screen: Screen) -> dict[str, Any]:
+    return {
+        "screen": isinstance(screen, Whole),
+        "apps": sorted(screen.packages) if isinstance(screen, Apps) else [],
+        "capture": _capture_json(screen),
+    }
+
+
+def client_rights_json(client: Client) -> dict[str, Any]:
+    return {
+        "device": client.device,
+        **_screen_json(client.screen),
+        "readOnly": client.read_only,
+        "powers": sorted(client.powers),
+    }
+
+
 def rights_json(adapter: Adapter) -> dict[str, Any]:
     requires, screen = adapter.requires, adapter.screen
     channels = {"calls": requires.calls, "sms": requires.sms}
@@ -680,9 +697,7 @@ def rights_json(adapter: Adapter) -> dict[str, Any]:
             *(f"notifications/{app}" for app in sorted(requires.notifications)),
         ],
         "claims": sorted(adapter.claims),
-        "screen": isinstance(screen, Whole),
-        "apps": sorted(screen.packages) if isinstance(screen, Apps) else [],
-        "capture": _capture_json(screen),
+        **_screen_json(screen),
         "grants": {
             name: {
                 "app": grant.app,
@@ -690,6 +705,25 @@ def rights_json(adapter: Adapter) -> dict[str, Any]:
                 "text": _short(grant.text, grant.app),
             }
             for name, grant in macros.items()
+        },
+    }
+
+
+def access_json(
+    adapters: Mapping[str, Adapter],
+    clients: Mapping[str, Client],
+    device: str | None = None,
+) -> dict[str, Any]:
+    return {
+        "adapters": {
+            name: rights_json(adapter)
+            for name, adapter in adapters.items()
+            if device in (None, adapter.device)
+        },
+        "clients": {
+            name: client_rights_json(client)
+            for name, client in clients.items()
+            if device in (None, client.device)
         },
     }
 

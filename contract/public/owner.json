@@ -11,7 +11,7 @@
   },
   "ops": {
     "hello": {
-      "description": "The first request of an adapter, with its registered name and the protocol version that it speaks.",
+      "description": "The first request of an adapter on `owner.sock`, with its registered name, and of a client on `client.sock`, with its token. Both name the protocol version that they speak. See [The client socket](../design/owner.md#the-client-socket).",
       "peers": [
         "hello"
       ],
@@ -20,28 +20,38 @@
         "adapter": {
           "kind": "string",
           "audit": "plain",
-          "required": true,
-          "description": "The registered name of the adapter."
+          "description": "The registered name of the adapter. Required on `owner.sock`."
+        },
+        "token": {
+          "kind": "string",
+          "audit": "secret",
+          "description": "The token of the client. Required on `client.sock`. The connection then belongs to this client."
         },
         "protocol": {
           "kind": "integer",
           "audit": "plain",
           "required": true,
-          "description": "The version that the adapter speaks."
+          "description": "The version that the adapter or the client speaks."
         }
       },
       "result": {
         "device": {
           "kind": "string",
           "required": true,
-          "description": "The adapter's device."
+          "description": "The device of the adapter or the client."
         },
         "protocol": {
           "kind": "integer",
           "required": true,
           "description": "The version that the owner speaks."
         }
-      }
+      },
+      "refusals": [
+        {
+          "reason": "unknown_token",
+          "description": "No client of the owner's config has this token."
+        }
+      ]
     },
     "device.wait_ready": {
       "description": "Answers once the phone is connected and the last reconcile run for the current config left no finding on an item of the adapter's `requires` and none on the whole device.",
@@ -893,7 +903,7 @@
         "seen": {
           "kind": "integer",
           "audit": "plain",
-          "description": "The `version` of the screen that the caller saw last. Only an adapter with the whole screen or with a list of apps sends it, and only outside a lease. See [A phone op outside a lease](../design/screen.md#a-phone-op-outside-a-lease)."
+          "description": "The `version` of the screen that the caller saw last. Only a client, which has to, and an adapter with the whole screen or with a list of apps send it, and only outside a lease. See [A phone op outside a lease](../design/screen.md#a-phone-op-outside-a-lease)."
         },
         "saw": {
           "kind": "integer",
@@ -944,7 +954,7 @@
         },
         "popup": {
           "kind": "string",
-          "description": "With the reason `stale`, the name of the rule of the [known popup](../design/screen.md#known-popups) that the owner closed. It is left out when the adapter has a list of apps that lacks the app of the popup."
+          "description": "With the reason `stale`, the name of the rule of the [known popup](../design/screen.md#known-popups) that the owner closed. It is left out when the caller has a list of apps that lacks the app of the popup."
         },
         "screen": {
           "kind": "object",
@@ -952,11 +962,11 @@
         },
         "unread": {
           "kind": "string",
-          "description": "Why the `screen` of `then` is left out. `too_large` when it would make the response line too long. The write already ran, and an error would hide that. `outside_grant` when an app is in front that an adapter with [a list of apps](../design/screen.md#the-apps-of-an-adapter) may not use. `not_recorded` when the owner could not write it into [the audit](../design/audit.md#the-content-of-an-op)."
+          "description": "Why the `screen` of `then` is left out. `too_large` when it would make the response line too long. The write already ran, and an error would hide that. `outside_grant` when an app is in front that a caller with [a list of apps](../design/screen.md#the-apps-of-an-adapter) may not use. `not_recorded` when the owner could not write it into [the audit](../design/audit.md#the-content-of-an-op)."
         },
         "record": {
           "kind": "integer",
-          "description": "For an adapter with the whole screen or a list of apps, when the result shows nodes or a picture: the `id` of its audit record. A write on this screen gives it back as `saw`."
+          "description": "For a client, or an adapter with the whole screen or a list of apps, when the result shows nodes or a picture: the `id` of its audit record. A write on this screen gives it back as `saw`."
         }
       }
     },
@@ -999,7 +1009,7 @@
         },
         "record": {
           "kind": "integer",
-          "description": "For an adapter with the whole screen or a list of apps, when the result shows nodes or a picture: the `id` of its audit record. A write on this screen gives it back as `saw`."
+          "description": "For a client, or an adapter with the whole screen or a list of apps, when the result shows nodes or a picture: the `id` of its audit record. A write on this screen gives it back as `saw`."
         }
       }
     },
@@ -1053,7 +1063,7 @@
         },
         "record": {
           "kind": "integer",
-          "description": "For an adapter with the whole screen or a list of apps, when the result shows nodes or a picture: the `id` of its audit record. A write on this screen gives it back as `saw`."
+          "description": "For a client, or an adapter with the whole screen or a list of apps, when the result shows nodes or a picture: the `id` of its audit record. A write on this screen gives it back as `saw`."
         }
       }
     },
@@ -1095,7 +1105,7 @@
       }
     },
     "screen.capture": {
-      "description": "Takes a picture of the screen without the status bar, keeps the window in front for a later tap, and returns the `picture` and the ID that `at` of `input.tap` names. The host names each app that the adapter may capture, or allows every app that it may use, and allows none by default. The picture is of the app in front, which the owner asks for before and after the shot. Without a picture it answers the `outcome` `failed`, `version` and a `reason`: `capture_not_allowed` when the host does not let the adapter capture the app in front, `capture_blocked` when a window on the screen forbids screenshots, `moved` when the window in front changed during the shot, and `outside_grant` as `screen.read` does. See [A picture of the screen](../design/screen.md#a-picture-of-the-screen).",
+      "description": "Takes a picture of the screen without the status bar, keeps the window in front for a later tap, and returns the `picture` and the ID that `at` of `input.tap` names. The host names each app that the caller may capture, or allows every app that it may use, and allows none by default. The picture is of the app in front, which the owner asks for before and after the shot. Without a picture it answers the `outcome` `failed`, `version` and a `reason`: `capture_not_allowed` when the host does not let the caller capture the app in front, `capture_blocked` when a window on the screen forbids screenshots, `moved` when the window in front changed during the shot, and `outside_grant` as `screen.read` does. See [A picture of the screen](../design/screen.md#a-picture-of-the-screen).",
       "peers": [
         "screen",
         "client.capture"
@@ -1106,7 +1116,7 @@
         "capture": {
           "kind": "string",
           "required": true,
-          "description": "The ID of the picture, for `at` of `input.tap`. Only the newest picture of an adapter takes a tap."
+          "description": "The ID of the picture, for `at` of `input.tap`. Only the newest picture of an adapter or a client takes a tap."
         },
         "picture": {
           "kind": "string",
@@ -1135,12 +1145,12 @@
         },
         "record": {
           "kind": "integer",
-          "description": "For an adapter with the whole screen or a list of apps, when the result shows nodes or a picture: the `id` of its audit record. A write on this screen gives it back as `saw`."
+          "description": "For a client, or an adapter with the whole screen or a list of apps, when the result shows nodes or a picture: the `id` of its audit record. A write on this screen gives it back as `saw`."
         }
       }
     },
     "screen.toast": {
-      "description": "Returns the `text` of the last toast since the server started, or null, and `version`. While an app is in front that the caller may not use, the op answers the `outcome` `failed`, the `reason` `outside_grant` and `version`, and none of its other fields. See [The apps of an adapter](../design/screen.md#the-apps-of-an-adapter). The op is refused to an adapter with a list of apps, because the server does not keep which app showed the toast.",
+      "description": "Returns the `text` of the last toast since the server started, or null, and `version`. While an app is in front that the caller may not use, the op answers the `outcome` `failed`, the `reason` `outside_grant` and `version`, and none of its other fields. See [The apps of an adapter](../design/screen.md#the-apps-of-an-adapter). The op is refused to an adapter or a client with a list of apps, because the server does not keep which app showed the toast.",
       "peers": [
         "screen",
         "cli",
@@ -1167,7 +1177,7 @@
       }
     },
     "screen.done": {
-      "description": "Ends the [hold](../design/screen.md#the-hold-of-an-agent) of the adapter on its device, so that who waits for the screen gets it. An op that still runs goes on to its end. Without a hold the op does nothing, so an adapter may send it twice. The next phone op outside a lease begins a new hold.",
+      "description": "Ends the [hold](../design/screen.md#the-hold-of-an-agent) of the adapter or the client on its device, so that who waits for the screen gets it. An op that still runs goes on to its end. Without a hold the op does nothing, so a caller may send it twice. The next phone op outside a lease begins a new hold.",
       "peers": [
         "screen",
         "client.apps"
@@ -1210,7 +1220,7 @@
         "seen": {
           "kind": "integer",
           "audit": "plain",
-          "description": "The `version` of the screen that the caller saw last. Only an adapter with the whole screen or with a list of apps sends it, and only outside a lease. See [A phone op outside a lease](../design/screen.md#a-phone-op-outside-a-lease)."
+          "description": "The `version` of the screen that the caller saw last. Only a client, which has to, and an adapter with the whole screen or with a list of apps send it, and only outside a lease. See [A phone op outside a lease](../design/screen.md#a-phone-op-outside-a-lease)."
         },
         "saw": {
           "kind": "integer",
@@ -1261,7 +1271,7 @@
         },
         "popup": {
           "kind": "string",
-          "description": "With the reason `stale`, the name of the rule of the [known popup](../design/screen.md#known-popups) that the owner closed. It is left out when the adapter has a list of apps that lacks the app of the popup."
+          "description": "With the reason `stale`, the name of the rule of the [known popup](../design/screen.md#known-popups) that the owner closed. It is left out when the caller has a list of apps that lacks the app of the popup."
         },
         "screen": {
           "kind": "object",
@@ -1269,7 +1279,7 @@
         },
         "unread": {
           "kind": "string",
-          "description": "Why the `screen` of `then` is left out. `too_large` when it would make the response line too long. The write already ran, and an error would hide that. `outside_grant` when an app is in front that an adapter with [a list of apps](../design/screen.md#the-apps-of-an-adapter) may not use. `not_recorded` when the owner could not write it into [the audit](../design/audit.md#the-content-of-an-op)."
+          "description": "Why the `screen` of `then` is left out. `too_large` when it would make the response line too long. The write already ran, and an error would hide that. `outside_grant` when an app is in front that a caller with [a list of apps](../design/screen.md#the-apps-of-an-adapter) may not use. `not_recorded` when the owner could not write it into [the audit](../design/audit.md#the-content-of-an-op)."
         },
         "found": {
           "kind": "boolean",
@@ -1277,7 +1287,7 @@
         },
         "record": {
           "kind": "integer",
-          "description": "For an adapter with the whole screen or a list of apps, when the result shows nodes or a picture: the `id` of its audit record. A write on this screen gives it back as `saw`."
+          "description": "For a client, or an adapter with the whole screen or a list of apps, when the result shows nodes or a picture: the `id` of its audit record. A write on this screen gives it back as `saw`."
         }
       }
     },
@@ -1319,7 +1329,7 @@
         "seen": {
           "kind": "integer",
           "audit": "plain",
-          "description": "The `version` of the screen that the caller saw last. Only an adapter with the whole screen or with a list of apps sends it, and only outside a lease. See [A phone op outside a lease](../design/screen.md#a-phone-op-outside-a-lease)."
+          "description": "The `version` of the screen that the caller saw last. Only a client, which has to, and an adapter with the whole screen or with a list of apps send it, and only outside a lease. See [A phone op outside a lease](../design/screen.md#a-phone-op-outside-a-lease)."
         },
         "saw": {
           "kind": "integer",
@@ -1370,7 +1380,7 @@
         },
         "popup": {
           "kind": "string",
-          "description": "With the reason `stale`, the name of the rule of the [known popup](../design/screen.md#known-popups) that the owner closed. It is left out when the adapter has a list of apps that lacks the app of the popup."
+          "description": "With the reason `stale`, the name of the rule of the [known popup](../design/screen.md#known-popups) that the owner closed. It is left out when the caller has a list of apps that lacks the app of the popup."
         },
         "screen": {
           "kind": "object",
@@ -1378,11 +1388,11 @@
         },
         "unread": {
           "kind": "string",
-          "description": "Why the `screen` of `then` is left out. `too_large` when it would make the response line too long. The write already ran, and an error would hide that. `outside_grant` when an app is in front that an adapter with [a list of apps](../design/screen.md#the-apps-of-an-adapter) may not use. `not_recorded` when the owner could not write it into [the audit](../design/audit.md#the-content-of-an-op)."
+          "description": "Why the `screen` of `then` is left out. `too_large` when it would make the response line too long. The write already ran, and an error would hide that. `outside_grant` when an app is in front that a caller with [a list of apps](../design/screen.md#the-apps-of-an-adapter) may not use. `not_recorded` when the owner could not write it into [the audit](../design/audit.md#the-content-of-an-op)."
         },
         "record": {
           "kind": "integer",
-          "description": "For an adapter with the whole screen or a list of apps, when the result shows nodes or a picture: the `id` of its audit record. A write on this screen gives it back as `saw`."
+          "description": "For a client, or an adapter with the whole screen or a list of apps, when the result shows nodes or a picture: the `id` of its audit record. A write on this screen gives it back as `saw`."
         }
       }
     },
@@ -1410,7 +1420,7 @@
         "seen": {
           "kind": "integer",
           "audit": "plain",
-          "description": "The `version` of the screen that the caller saw last. Only an adapter with the whole screen or with a list of apps sends it, and only outside a lease. See [A phone op outside a lease](../design/screen.md#a-phone-op-outside-a-lease)."
+          "description": "The `version` of the screen that the caller saw last. Only a client, which has to, and an adapter with the whole screen or with a list of apps send it, and only outside a lease. See [A phone op outside a lease](../design/screen.md#a-phone-op-outside-a-lease)."
         },
         "saw": {
           "kind": "integer",
@@ -1461,7 +1471,7 @@
         },
         "popup": {
           "kind": "string",
-          "description": "With the reason `stale`, the name of the rule of the [known popup](../design/screen.md#known-popups) that the owner closed. It is left out when the adapter has a list of apps that lacks the app of the popup."
+          "description": "With the reason `stale`, the name of the rule of the [known popup](../design/screen.md#known-popups) that the owner closed. It is left out when the caller has a list of apps that lacks the app of the popup."
         },
         "screen": {
           "kind": "object",
@@ -1469,11 +1479,11 @@
         },
         "unread": {
           "kind": "string",
-          "description": "Why the `screen` of `then` is left out. `too_large` when it would make the response line too long. The write already ran, and an error would hide that. `outside_grant` when an app is in front that an adapter with [a list of apps](../design/screen.md#the-apps-of-an-adapter) may not use. `not_recorded` when the owner could not write it into [the audit](../design/audit.md#the-content-of-an-op)."
+          "description": "Why the `screen` of `then` is left out. `too_large` when it would make the response line too long. The write already ran, and an error would hide that. `outside_grant` when an app is in front that a caller with [a list of apps](../design/screen.md#the-apps-of-an-adapter) may not use. `not_recorded` when the owner could not write it into [the audit](../design/audit.md#the-content-of-an-op)."
         },
         "record": {
           "kind": "integer",
-          "description": "For an adapter with the whole screen or a list of apps, when the result shows nodes or a picture: the `id` of its audit record. A write on this screen gives it back as `saw`."
+          "description": "For a client, or an adapter with the whole screen or a list of apps, when the result shows nodes or a picture: the `id` of its audit record. A write on this screen gives it back as `saw`."
         }
       }
     },
@@ -1500,7 +1510,7 @@
         "seen": {
           "kind": "integer",
           "audit": "plain",
-          "description": "The `version` of the screen that the caller saw last. Only an adapter with the whole screen or with a list of apps sends it, and only outside a lease. See [A phone op outside a lease](../design/screen.md#a-phone-op-outside-a-lease)."
+          "description": "The `version` of the screen that the caller saw last. Only a client, which has to, and an adapter with the whole screen or with a list of apps send it, and only outside a lease. See [A phone op outside a lease](../design/screen.md#a-phone-op-outside-a-lease)."
         },
         "saw": {
           "kind": "integer",
@@ -1551,7 +1561,7 @@
         },
         "popup": {
           "kind": "string",
-          "description": "With the reason `stale`, the name of the rule of the [known popup](../design/screen.md#known-popups) that the owner closed. It is left out when the adapter has a list of apps that lacks the app of the popup."
+          "description": "With the reason `stale`, the name of the rule of the [known popup](../design/screen.md#known-popups) that the owner closed. It is left out when the caller has a list of apps that lacks the app of the popup."
         },
         "screen": {
           "kind": "object",
@@ -1559,11 +1569,11 @@
         },
         "unread": {
           "kind": "string",
-          "description": "Why the `screen` of `then` is left out. `too_large` when it would make the response line too long. The write already ran, and an error would hide that. `outside_grant` when an app is in front that an adapter with [a list of apps](../design/screen.md#the-apps-of-an-adapter) may not use. `not_recorded` when the owner could not write it into [the audit](../design/audit.md#the-content-of-an-op)."
+          "description": "Why the `screen` of `then` is left out. `too_large` when it would make the response line too long. The write already ran, and an error would hide that. `outside_grant` when an app is in front that a caller with [a list of apps](../design/screen.md#the-apps-of-an-adapter) may not use. `not_recorded` when the owner could not write it into [the audit](../design/audit.md#the-content-of-an-op)."
         },
         "record": {
           "kind": "integer",
-          "description": "For an adapter with the whole screen or a list of apps, when the result shows nodes or a picture: the `id` of its audit record. A write on this screen gives it back as `saw`."
+          "description": "For a client, or an adapter with the whole screen or a list of apps, when the result shows nodes or a picture: the `id` of its audit record. A write on this screen gives it back as `saw`."
         }
       }
     },
@@ -1612,7 +1622,7 @@
         "seen": {
           "kind": "integer",
           "audit": "plain",
-          "description": "The `version` of the screen that the caller saw last. Only an adapter with the whole screen or with a list of apps sends it, and only outside a lease. See [A phone op outside a lease](../design/screen.md#a-phone-op-outside-a-lease)."
+          "description": "The `version` of the screen that the caller saw last. Only a client, which has to, and an adapter with the whole screen or with a list of apps send it, and only outside a lease. See [A phone op outside a lease](../design/screen.md#a-phone-op-outside-a-lease)."
         },
         "saw": {
           "kind": "integer",
@@ -1663,7 +1673,7 @@
         },
         "popup": {
           "kind": "string",
-          "description": "With the reason `stale`, the name of the rule of the [known popup](../design/screen.md#known-popups) that the owner closed. It is left out when the adapter has a list of apps that lacks the app of the popup."
+          "description": "With the reason `stale`, the name of the rule of the [known popup](../design/screen.md#known-popups) that the owner closed. It is left out when the caller has a list of apps that lacks the app of the popup."
         },
         "screen": {
           "kind": "object",
@@ -1671,11 +1681,11 @@
         },
         "unread": {
           "kind": "string",
-          "description": "Why the `screen` of `then` is left out. `too_large` when it would make the response line too long. The write already ran, and an error would hide that. `outside_grant` when an app is in front that an adapter with [a list of apps](../design/screen.md#the-apps-of-an-adapter) may not use. `not_recorded` when the owner could not write it into [the audit](../design/audit.md#the-content-of-an-op)."
+          "description": "Why the `screen` of `then` is left out. `too_large` when it would make the response line too long. The write already ran, and an error would hide that. `outside_grant` when an app is in front that a caller with [a list of apps](../design/screen.md#the-apps-of-an-adapter) may not use. `not_recorded` when the owner could not write it into [the audit](../design/audit.md#the-content-of-an-op)."
         },
         "record": {
           "kind": "integer",
-          "description": "For an adapter with the whole screen or a list of apps, when the result shows nodes or a picture: the `id` of its audit record. A write on this screen gives it back as `saw`."
+          "description": "For a client, or an adapter with the whole screen or a list of apps, when the result shows nodes or a picture: the `id` of its audit record. A write on this screen gives it back as `saw`."
         }
       }
     },
@@ -1690,7 +1700,7 @@
         "device": {
           "kind": "string",
           "audit": "device",
-          "description": "A declared device, optional when the owner declares one device."
+          "description": "A declared device, optional when the owner declares one device. A client may leave it out or name its own."
         },
         "packages": {
           "kind": "array",
@@ -1747,7 +1757,7 @@
         "device": {
           "kind": "string",
           "audit": "device",
-          "description": "A declared device, optional when the owner declares one device."
+          "description": "A declared device, optional when the owner declares one device. A client may leave it out or name its own."
         }
       },
       "result": {
@@ -1779,7 +1789,7 @@
         "device": {
           "kind": "string",
           "audit": "device",
-          "description": "A declared device, optional when the owner declares one device."
+          "description": "A declared device, optional when the owner declares one device. A client may leave it out or name its own."
         }
       },
       "result": {
@@ -1811,7 +1821,7 @@
         "device": {
           "kind": "string",
           "audit": "device",
-          "description": "A declared device, optional when the owner declares one device."
+          "description": "A declared device, optional when the owner declares one device. A client may leave it out or name its own."
         },
         "argv": {
           "kind": "array",
@@ -1849,7 +1859,7 @@
       }
     },
     "access.list": {
-      "description": "Returns the rights of each registered adapter.",
+      "description": "Returns the rights of each registered adapter and of each client. A client gets those of its own phone.",
       "peers": [
         "cli",
         "client.audit"
@@ -1861,6 +1871,11 @@
           "kind": "object",
           "required": true,
           "description": "One entry for each adapter that the owner runs with. See [The rights of the adapters](../design/owner.md#the-rights-of-the-adapters)."
+        },
+        "clients": {
+          "kind": "object",
+          "required": true,
+          "description": "One entry for each client that the owner runs with. See [The rights of the clients](../design/owner.md#the-rights-of-the-clients)."
         }
       }
     },
@@ -1916,7 +1931,7 @@
       }
     },
     "audit.find": {
-      "description": "Finds the records that name a number or a text. Before the result, the owner sends an event `{\"event\": \"record\", \"line\": …}` for each record, with its line as the file holds it.",
+      "description": "Finds the records that name a number or a text. Before the result, the owner sends an event `{\"event\": \"record\", \"line\": …}` for each record, with its line as the file holds it. A client gets the records of its own phone.",
       "peers": [
         "cli",
         "client.audit"
@@ -1944,7 +1959,7 @@
       }
     },
     "audit.content": {
-      "description": "Returns the content of the record of a screen op, a `device.shell` or a `lease.open` with a `script`: what the caller sent, touched and got. Before the result, the owner sends an event `{\"event\": \"record\", \"record\": …}` with the record, when the files hold one with this `id`, and then, for a `device.shell` whose output it still has unchanged, an event `{\"event\": \"output\", \"output\": {\"stdout\": …, \"stderr\": …}}`. An output can fill a line alone. See [The content of an op](../design/audit.md#the-content-of-an-op).",
+      "description": "Returns the content of the record of a screen op, a `device.shell` or a `lease.open` with a `script`: what the caller sent, touched and got. Before the result, the owner sends an event `{\"event\": \"record\", \"record\": …}` with the record, when the files hold one with this `id`, and then, for a `device.shell` whose output it still has unchanged, an event `{\"event\": \"output\", \"output\": {\"stdout\": …, \"stderr\": …}}`. An output can fill a line alone. For a client, a record that is not of its own phone is no record. See [The content of an op](../design/audit.md#the-content-of-an-op).",
       "peers": [
         "cli",
         "client.audit"

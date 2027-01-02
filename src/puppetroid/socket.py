@@ -17,7 +17,8 @@ from typing import TYPE_CHECKING, Any
 
 from . import phone, picture
 from .adapter import access, frames
-from .adapter.access import Apps, Channel, Grants, Macro, Whole
+from .adapter.access import Apps, Channel, Client, Grants, Macro, Whole
+from .adapter.clients import token_client
 from .adapter.frames import Frame, FrameError
 from .adapter.nodes import (
     Failed,
@@ -40,6 +41,7 @@ from .adapter.request import (
     piece,
     ref,
     request_args,
+    require_protocol,
     rest_time,
 )
 from .adapter.request import arg as _arg
@@ -75,11 +77,11 @@ from .companion import (
     Unanswered,
     encode,
 )
-from .config import ConfigError, only_device, rights_json
+from .config import Adapter, ConfigError, access_json, only_device
 from .contract import OWNER, RULES
 from .files import Files, decoded
 from .model import Finding, Reason
-from .peer import AdapterUser, Cli, Peer, label
+from .peer import AdapterUser, Cli, ClientToken, Holder, Peer, label
 from .phone import (
     Call,
     Confined,
@@ -148,6 +150,12 @@ class Untrusted(Exception):
 class Behind(Exception):
     def __init__(self, version: int):
         self.version = version
+
+
+def changed(client: str) -> RequestError:
+    return RequestError(
+        f"the rights of client {client!r} changed while the op waited, so ask again"
+    )
 
 
 def peer_uid(sock: socket.socket) -> int:
@@ -363,9 +371,9 @@ class Connection:
             del given[next(iter(given))]
 
     def pictured(self, device: str | None, witness: Witness, record: int) -> None:
-        if witness.captured is None or self.adapter is None or device is None:
+        if witness.captured is None or device is None:
             return
-        place = self.adapter, device
+        place = self.holder(), device
         kept = self.owner.captures.get(place)
         if kept is not None and kept.id == witness.captured["id"]:
             self.owner.captures[place] = replace(kept, record=record)
@@ -473,6 +481,37 @@ class Connection:
     def peer(self) -> Peer | None:
         return self.owner.peers.identify(self.uid)
 
+    def welcome(self) -> bool:
+        return self.peer() is not None
+
+    def greet(self, args: dict[str, Any]) -> str:
+        adapters = self.owner.adapters
+        name = hello_name(args, adapters, PROTOCOL)
+        if self.peer() != AdapterUser(name):
+            raise RequestError(f"adapter {name!r} is registered to another user")
+        self.adapter = name
+        self.owner.greeted[name] += 1
+        return adapters[name].device
+
+    def left(self) -> None:
+        if self.adapter is not None:
+            self.owner.adapter_left(self.adapter)
+
+    def party(self) -> Adapter | Client | None:
+        return None if self.adapter is None else self.owner.adapters.get(self.adapter)
+
+    def still(self) -> Callable[[], None]:
+        return lambda: None
+
+    def its_phone(self) -> str | None:
+        return None
+
+    def only_device(self) -> str:
+        try:
+            return only_device(self.owner.devices)
+        except ConfigError as e:
+            raise RequestError(str(e)) from None
+
     def who(self) -> access.Who:
         match self.peer():
             case Cli():
@@ -510,7 +549,7 @@ class Connection:
             raise RequestError("this op needs hello first")
         return self.adapter
 
-    def user(self) -> AdapterUser:
+    def holder(self) -> Holder:
         return AdapterUser(self.bound())
 
     def shelved(self) -> Files:
@@ -531,11 +570,14 @@ class Connection:
 
     def leaseless(self) -> bool:
         who = self.who()
-        return isinstance(who, access.Adapter) and isinstance(who.screen, Whole | Apps)
+        return isinstance(who, access.Adapter | Client) and isinstance(
+            who.screen, Whole | Apps
+        )
 
     def screen(self) -> str:
-        if self.alone():
-            return self.owner.adapters[self.bound()].device
+        party = self.party()
+        if party is not None and self.alone():
+            return party.device
         return self.held().device
 
     def longest(self) -> int:
@@ -544,13 +586,13 @@ class Connection:
         return self.held().timeout
 
     def listed(self) -> frozenset[str]:
-        spec = self.owner.adapters.get(self.bound())
-        screen = None if spec is None else spec.screen
+        party = self.party()
+        screen = None if party is None else party.screen
         return screen.packages if isinstance(screen, Apps) else frozenset()
 
     def may_capture(self, package: str) -> bool:
-        spec = self.owner.adapters.get(self.bound())
-        match None if spec is None else spec.screen:
+        party = self.party()
+        match None if party is None else party.screen:
             case Whole("all"):
                 return True
             case Whole(capture) | Apps(capture=capture):
@@ -559,7 +601,7 @@ class Connection:
 
     def reach(self) -> Reach | None:
         who = self.who()
-        if isinstance(who, access.Adapter) and isinstance(who.screen, Apps):
+        if isinstance(who, access.Adapter | Client) and isinstance(who.screen, Apps):
             return Reach(self.listed, frozenset({Needs.ITS_NODES, Needs.ITS_FRONT}))
         if self.lease is None or self.lease.macro is None or self.alone():
             return None
@@ -594,7 +636,7 @@ class Connection:
 
         if self.alone():
             found, version = await self.owner.alone(
-                self.screen(), self.user(), looked, None
+                self.screen(), self.holder(), looked, None, None, self.still()
             )
         else:
             found, version = await self.owner.op(self.held(), looked)
@@ -647,7 +689,7 @@ class Connection:
                 if not self.alone():
                     raise RequestError("an op inside a lease takes no seen")
                 (outcome, screen), version = await self.owner.alone(
-                    self.screen(), self.user(), then, seen, look
+                    self.screen(), self.holder(), then, seen, look, self.still()
                 )
         except Stale as e:
             if e.__cause__ is not None:
@@ -691,14 +733,106 @@ class Connection:
             stop()
 
 
+class ClientConnection(Connection):
+    def __init__(self, owner: "Owner", writer: asyncio.StreamWriter, uid: int):
+        super().__init__(owner, writer, uid)
+        self.said: Client | None = None
+        self.token = b""
+
+    async def handle(self, request: Message) -> None:
+        if self.said is None:
+            try:
+                args = request_args(request, OPS, PROTOCOL, PROTOCOL)
+                if request["op"] != "hello":
+                    raise RequestError("this op needs hello first")
+                self.named(args)
+            except RequestError as e:
+                self.turn_away(request.get("id"), e)
+                return
+        await super().handle(request)
+
+    async def refuse(self, id: object, error: str) -> None:
+        if self.said is None:
+            self.turn_away(id, RequestError(error))
+        else:
+            await super().refuse(id, error)
+
+    def turn_away(self, id: object, error: RequestError) -> None:
+        self.owner.audit.turn_away()
+        named = {} if error.reason is None else {"reason": error.reason}
+        self.send({"id": id, "ok": False, "error": str(error)} | named)
+
+    def named(self, args: dict[str, Any]) -> Client:
+        require_protocol(args, PROTOCOL)
+        name = token_client(self.owner.tokens, _arg(args, "token", str))
+        if name is None:
+            raise RequestError("no client has this token", "unknown_token")
+        return self.owner.clients[name]
+
+    def greet(self, args: dict[str, Any]) -> str:
+        self.said = self.named(args)
+        self.token = self.owner.tokens[self.said.name]
+        self.shown = self.owner.client_screens[self.said.name]
+        self.owner.client_connections.add(self)
+        return self.said.device
+
+    def party(self) -> Client | None:
+        said = self.said
+        if said is None or self.owner.tokens.get(said.name) != self.token:
+            return None
+        now = self.owner.clients[said.name]
+        return now if now.device == said.device else None
+
+    def end_if_revoked(self) -> None:
+        if self.said is not None and self.party() is None:
+            self.writer.close()
+
+    def welcome(self) -> bool:
+        return self.uid == self.owner.peers.door
+
+    def left(self) -> None:
+        self.owner.client_connections.discard(self)
+
+    def peer(self) -> ClientToken | None:
+        return None if self.said is None else ClientToken(self.said.name)
+
+    def who(self) -> access.Who:
+        if self.said is None:
+            return access.Unnamed()
+        return self.party() or access.Unregistered()
+
+    def still(self) -> Callable[[], None]:
+        holder, asked = self.holder(), self.who()
+
+        def check() -> None:
+            if self.who() != asked:
+                raise changed(holder.client)
+
+        return check
+
+    def device(self, op: object, args: object) -> str | None:
+        return self.its_phone()
+
+    def its_phone(self) -> str | None:
+        return None if self.said is None else self.said.device
+
+    def only_device(self) -> str:
+        return self.greeted().device
+
+    def greeted(self) -> Client:
+        if self.said is None:
+            raise RequestError("this op needs hello first")
+        return self.said
+
+    def holder(self) -> ClientToken:
+        return ClientToken(self.greeted().name)
+
+    def held(self) -> Lease:
+        raise RequestError("a client writes with seen, the version of a read")
+
+
 async def hello(connection: Connection, args: dict[str, Any]) -> Message:
-    adapters = connection.owner.adapters
-    name = hello_name(args, adapters, PROTOCOL)
-    if connection.peer() != AdapterUser(name):
-        raise RequestError(f"adapter {name!r} is registered to another user")
-    connection.adapter = name
-    connection.owner.greeted[name] += 1
-    return {"device": adapters[name].device, "protocol": PROTOCOL}
+    return {"device": connection.greet(args), "protocol": PROTOCOL}
 
 
 async def wait_ready(connection: Connection, args: dict[str, Any]) -> Message:
@@ -904,7 +1038,7 @@ async def lease_open(connection: Connection, args: dict[str, Any]) -> Message:
         device = _device(connection, args)
         _typed(args, "script")
     else:
-        holder = connection.user()
+        holder = AdapterUser(connection.bound())
         for name in ("device", "script"):
             if args.get(name) is not None:
                 raise RequestError(f"{name} is for the CLI only")
@@ -1024,7 +1158,7 @@ async def screen_info(connection: Connection, args: dict[str, Any]) -> Message:
 
 
 async def screen_capture(connection: Connection, args: dict[str, Any]) -> Message:
-    kept = connection.bound(), connection.screen()
+    kept = connection.holder(), connection.screen()
     found, version = await connection.look(
         lambda call: picture.capture(call, connection.may_capture), Needs.ITS_FRONT
     )
@@ -1064,7 +1198,7 @@ async def screen_toast(connection: Connection, args: dict[str, Any]) -> Message:
 
 
 async def screen_done(connection: Connection, args: dict[str, Any]) -> Message:
-    connection.owner.end_hold_of(connection.bound(), "done")
+    connection.owner.end_hold_of(connection.holder(), "done")
     return {}
 
 
@@ -1106,7 +1240,7 @@ async def _tap_picture(connection: Connection, args: dict[str, Any]) -> Message:
     at = _arg(args, "at", dict)
     id = _named(at, "capture")
     pixel = picture.Pixel(_arg(at, "x", int), _arg(at, "y", int))
-    kept = connection.owner.captures.get((connection.bound(), connection.screen()))
+    kept = connection.owner.captures.get((connection.holder(), connection.screen()))
     witness = connection.witness()
     if witness is not None:
         witness.saw = kept.record if kept is not None and kept.id == id else None
@@ -1163,10 +1297,7 @@ async def input_swipe(connection: Connection, args: dict[str, Any]) -> Message:
 
 def _device(connection: Connection, args: dict[str, Any]) -> str:
     if "device" not in args:
-        try:
-            args["device"] = only_device(connection.owner.devices)
-        except ConfigError as e:
-            raise RequestError(str(e)) from None
+        args["device"] = connection.only_device()
     device = _named(args, "device")
     if device not in connection.owner.devices:
         raise RequestError(
@@ -1192,7 +1323,9 @@ async def device_plan(connection: Connection, args: dict[str, Any]) -> Message:
 
 async def device_reconcile(connection: Connection, args: dict[str, Any]) -> Message:
     device = _device(connection, args)
+    still = connection.still()
     run, findings = await connection.owner.reconcile_now(device)
+    still()
     return {
         "device": device,
         "run": run,
@@ -1209,7 +1342,9 @@ async def device_shell(connection: Connection, args: dict[str, Any]) -> Message:
         or not all(isinstance(arg, str) for arg in argv)
     ):
         raise RequestError("argv is not a list of strings")
-    ran = await connection.owner.run_shell(device, argv, _typed(args, "stdin"))
+    ran = await connection.owner.run_shell(
+        device, argv, _typed(args, "stdin"), connection.peer(), connection.still()
+    )
     evidence = connection.evidence()
     if evidence is not None:
         evidence.gave(Output(ran.stdout, ran.stderr))
@@ -1217,8 +1352,8 @@ async def device_shell(connection: Connection, args: dict[str, Any]) -> Message:
 
 
 async def access_list(connection: Connection, args: dict[str, Any]) -> Message:
-    adapters = connection.owner.adapters.items()
-    return {"adapters": {name: rights_json(adapter) for name, adapter in adapters}}
+    owner = connection.owner
+    return access_json(owner.adapters, owner.clients, connection.its_phone())
 
 
 async def audit_verify(connection: Connection, args: dict[str, Any]) -> Message:
@@ -1228,7 +1363,9 @@ async def audit_verify(connection: Connection, args: dict[str, Any]) -> Message:
 
 async def audit_find(connection: Connection, args: dict[str, Any]) -> Message:
     value = _named(args, "value")
-    hashed, lines = await asyncio.to_thread(connection.owner.audit.find, value)
+    hashed, lines = await asyncio.to_thread(
+        connection.owner.audit.find, value, connection.its_phone()
+    )
     for line in lines:
         connection.send({"event": "record", "line": line})
         await connection.writer.drain()
@@ -1237,7 +1374,9 @@ async def audit_find(connection: Connection, args: dict[str, Any]) -> Message:
 
 async def audit_content(connection: Connection, args: dict[str, Any]) -> Message:
     id = _arg(args, "record", int)
-    found = await asyncio.to_thread(connection.owner.audit.content, id)
+    found = await asyncio.to_thread(
+        connection.owner.audit.content, id, connection.its_phone()
+    )
     if found.record is not None:
         connection.send({"event": "record", "record": found.record})
         await connection.writer.drain()
@@ -1349,10 +1488,13 @@ async def _talk(
 
 
 async def _serve(
-    owner: "Owner", reader: asyncio.StreamReader, writer: asyncio.StreamWriter
+    owner: "Owner",
+    connected: type[Connection],
+    reader: asyncio.StreamReader,
+    writer: asyncio.StreamWriter,
 ) -> None:
-    connection = Connection(owner, writer, peer_uid(writer.get_extra_info("socket")))
-    if connection.peer() is None:
+    connection = connected(owner, writer, peer_uid(writer.get_extra_info("socket")))
+    if not connection.welcome():
         writer.close()
         return
     try:
@@ -1392,8 +1534,7 @@ async def _serve(
         if connection.talk is not None:
             connection.talk.close()
         owner.control_closed(connection)
-        if connection.adapter is not None:
-            owner.adapter_left(connection.adapter)
+        connection.left()
         writer.close()
         if connection.talk is not None:
             try:
@@ -1403,8 +1544,10 @@ async def _serve(
                 del owner.talks[connection.talk]
 
 
-async def listen(owner: "Owner", path: Path) -> asyncio.Server:
+async def listen(
+    owner: "Owner", path: Path, connected: type[Connection] = Connection
+) -> asyncio.Server:
     path.unlink(missing_ok=True)
     return await asyncio.start_unix_server(
-        lambda reader, writer: _serve(owner, reader, writer), path, limit=MAX_LINE
+        partial(_serve, owner, connected), path, limit=MAX_LINE
     )
