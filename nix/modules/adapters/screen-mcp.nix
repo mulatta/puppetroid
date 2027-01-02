@@ -9,12 +9,8 @@ let
   cfg = config.puppetroid;
   adapters = lib.filterAttrs (_: a: a.screenMcp.enable) cfg.adapters;
   checkClients = import ./clients.nix { inherit lib; };
+  checkApps = import ../app-list.nix { inherit lib; };
   packageName = import ../package-name.nix { inherit lib; };
-  beyond =
-    a:
-    lib.optionals (lib.isList a.screenMcp.apps && lib.isList a.screenMcp.capture) (
-      lib.subtractLists a.screenMcp.apps a.screenMcp.capture
-    );
 in
 {
   options.puppetroid.adapters = mkOption {
@@ -133,18 +129,15 @@ in
         let
           at = "puppetroid.adapters.${name}";
         in
-        [
-          {
-            assertion = a.screenMcp.apps != null;
-            message = "${at}.screenMcp.apps is not set. List the packages that the agent may use, such as [ \"com.example.shop\" ], or write \"all\" to give it every app of the phone, the settings and each messenger included.";
-          }
+        checkApps {
+          inherit at;
+          who = "agent";
+          prefix = "screenMcp.";
+        } a.screenMcp
+        ++ [
           {
             assertion = a.screenMcp.apps != [ ];
             message = "${at}.screenMcp.apps is empty, so the agent could open nothing. List the packages that it may use, or write \"all\".";
-          }
-          {
-            assertion = beyond a == [ ];
-            message = "${at}.screenMcp.capture: ${lib.concatStringsSep ", " (beyond a)} is not in screenMcp.apps, so the agent may not use it. Add it there, or remove it here.";
           }
           {
             assertion = !a.chat.enable;

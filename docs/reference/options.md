@@ -1827,7 +1827,7 @@ fixed user, because the owner looks it up by name\. With
 ` calls.enable ` the module declares it, and otherwise
 the host does\. The module adds it to the group
 ` puppetroid-adapters `, whose members may open the owner’s
-socket\. It is not ` root ` or ` puppetroid `, and two adapters do
+socket\. It is not ` root `, ` puppetroid ` or ` puppetroid-door `, and two adapters do
 not share one, or evaluation fails\.
 
 
@@ -2027,6 +2027,322 @@ integer of at least 10000000
 
 *Declared by:*
  - [nix/modules/default\.nix](../../nix/modules/default.nix)
+
+
+
+## puppetroid\.clients
+
+
+
+The persons and agents that work on a phone with a token, by name\. The
+owner holds each to its rights, see
+[The client socket](\.\./design/owner\.md\#the-client-socket)\. Only the
+user ` puppetroid-door ` can open that socket, and no service runs as
+that user yet\. A name matches ` [a-z][a-z0-9-]{0,31} `, or evaluation
+fails\.
+
+
+
+*Type:*
+attribute set of (submodule)
+
+
+
+*Default:*
+
+```nix
+{ }
+```
+
+
+
+*Example:*
+
+```nix
+{
+  agent = {
+    device = "phone";
+    tokenHash = "sha256:9f86d081884c7d659a2feaa0c55ad015a3bf4f1b2b0b822cd15d6c15b0f00a08";
+    apps = [ "com.example.shop" ];
+  };
+}
+
+```
+
+*Declared by:*
+ - [nix/modules/clients\.nix](../../nix/modules/clients.nix)
+
+
+
+## puppetroid\.clients\.\<name>\.apps
+
+
+
+The packages of the apps that the client may open, read and act
+on, ` "all" ` for the whole screen, or ` [ ] ` for a client that only
+has other rights\. The host has to choose, because a client with
+the whole screen can read and write in every messenger\. The
+owner holds the client to the list as it holds an adapter, see
+[The apps of an adapter](\.\./design/screen\.md\#the-apps-of-an-adapter)\.
+Each app of the list adds ` apps.<package>.state = "installed" `
+to ` device `, and ` "all" ` adds ` screen = true `\.
+
+
+
+*Type:*
+null or value “all” (singular enum) or list of string matching the pattern \[A-Za-z]\[A-Za-z0-9_]\*(\\\.\[A-Za-z]\[A-Za-z0-9_]\*)\*
+
+
+
+*Default:*
+none, and evaluation fails until it is set
+
+
+
+*Example:*
+
+```nix
+[
+  "com.example.shop"
+]
+```
+
+*Declared by:*
+ - [nix/modules/clients\.nix](../../nix/modules/clients.nix)
+
+
+
+## puppetroid\.clients\.\<name>\.audit
+
+
+
+Whether the client may read the audit of its phone\. The audit holds what every other party saw on that phone, typed
+and ran, with its pictures and outputs\. This right also opens
+` access.list `, the rights of each party of that phone\.
+
+
+
+*Type:*
+boolean
+
+
+
+*Default:*
+
+```nix
+false
+```
+
+*Declared by:*
+ - [nix/modules/clients\.nix](../../nix/modules/clients.nix)
+
+
+
+## puppetroid\.clients\.\<name>\.capture
+
+
+
+The packages of the apps that the client may take a picture of
+and tap by a point of that picture\. ` "all" ` is every app that
+` apps ` lets it use\. A picture shows more than the nodes\.
+An app that ` apps ` lacks fails evaluation\. See
+[A picture of the screen](\.\./design/screen\.md\#a-picture-of-the-screen)\.
+
+
+
+*Type:*
+value “all” (singular enum) or list of string matching the pattern \[A-Za-z]\[A-Za-z0-9_]\*(\\\.\[A-Za-z]\[A-Za-z0-9_]\*)\*
+
+
+
+*Default:*
+
+```nix
+[ ]
+```
+
+
+
+*Example:*
+
+```nix
+[
+  "com.example.map"
+]
+```
+
+*Declared by:*
+ - [nix/modules/clients\.nix](../../nix/modules/clients.nix)
+
+
+
+## puppetroid\.clients\.\<name>\.configure
+
+
+
+Whether the client may compare the phone with its declaration and run reconcile\. It opens ` device.observe `, ` device.plan ` and ` device.reconcile `\.
+
+
+
+*Type:*
+boolean
+
+
+
+*Default:*
+
+```nix
+false
+```
+
+*Declared by:*
+ - [nix/modules/clients\.nix](../../nix/modules/clients.nix)
+
+
+
+## puppetroid\.clients\.\<name>\.device
+
+
+
+The phone of the client\. Each request runs on it, and a request
+that names another phone is refused\. Two phones need two clients\.
+It names a device that this machine declares, or evaluation
+fails\.
+
+
+
+*Type:*
+string
+
+*Declared by:*
+ - [nix/modules/clients\.nix](../../nix/modules/clients.nix)
+
+
+
+## puppetroid\.clients\.\<name>\.readOnly
+
+
+
+Whether the client may only look\. It then starts no app, and it
+taps, types, swipes, scrolls and presses nothing\.
+
+
+
+*Type:*
+boolean
+
+
+
+*Default:*
+
+```nix
+false
+```
+
+*Declared by:*
+ - [nix/modules/clients\.nix](../../nix/modules/clients.nix)
+
+
+
+## puppetroid\.clients\.\<name>\.services
+
+
+
+Whether the client may run the commands of a service, such as ` chats allow `\. Nothing uses this right yet\.
+
+
+
+*Type:*
+boolean
+
+
+
+*Default:*
+
+```nix
+false
+```
+
+*Declared by:*
+ - [nix/modules/clients\.nix](../../nix/modules/clients.nix)
+
+
+
+## puppetroid\.clients\.\<name>\.shell
+
+
+
+Whether the client may run a command in the phone’s shell with ` device.shell `\. No list of ` apps ` binds a command, so this right reaches
+everything that the shell user of the phone does\.
+
+
+
+*Type:*
+boolean
+
+
+
+*Default:*
+
+```nix
+false
+```
+
+*Declared by:*
+ - [nix/modules/clients\.nix](../../nix/modules/clients.nix)
+
+
+
+## puppetroid\.clients\.\<name>\.take
+
+
+
+Whether the client may take the phone from another party\. Nothing uses this right yet\.
+
+
+
+*Type:*
+boolean
+
+
+
+*Default:*
+
+```nix
+false
+```
+
+*Declared by:*
+ - [nix/modules/clients\.nix](../../nix/modules/clients.nix)
+
+
+
+## puppetroid\.clients\.\<name>\.tokenHash
+
+
+
+The SHA-256 hash of the client’s token, made as for
+` puppetroid.adapters.<name>.chat.clients `\. A token does
+not end by itself\. Another hash, or a config without the client,
+ends it at the next reload, closes its connections, and refuses its
+ops that wait\. Two clients do not share a hash, or evaluation
+fails\.
+
+
+
+*Type:*
+string matching the pattern sha256:\[0-9a-f]{64}
+
+
+
+*Example:*
+
+```nix
+"sha256:9f86d081884c7d659a2feaa0c55ad015a3bf4f1b2b0b822cd15d6c15b0f00a08"
+```
+
+*Declared by:*
+ - [nix/modules/clients\.nix](../../nix/modules/clients.nix)
 
 
 
@@ -2871,8 +3187,6 @@ false
 
 ## puppetroid\.devices\.\<name>\.cliLeaseTimeout
 
-
-
 The longest time in seconds that the CLI may ask for with one lease,
 as [` puppetroid run --lease `](\.\./design/cli\.md\#run) does\. A value
 below ` leaseTimeout ` counts as ` leaseTimeout `\. A
@@ -3227,6 +3541,8 @@ integer between 1 and 86400 (both inclusive)
 
 
 ## puppetroid\.devices\.\<name>\.lockOnUnplug
+
+
 
 ` true ` locks the phone when it loses USB power\. The owner installs
 the companion, allows it as a notification listener, and makes it

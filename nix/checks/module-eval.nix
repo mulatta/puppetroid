@@ -94,6 +94,45 @@ let
 
   plain = machine { };
 
+  client =
+    settings:
+    machine {
+      clients.agent = lib.mkMerge [
+        {
+          device = "phone1";
+          tokenHash = hash "0";
+        }
+        settings
+      ];
+    };
+
+  clients = machine {
+    clients = {
+      agent = {
+        device = "phone1";
+        tokenHash = hash "0";
+        apps = [
+          "com.example.shop"
+          "com.example.map"
+          "com.example.shop"
+        ];
+        capture = [ "com.example.map" ];
+        readOnly = true;
+      };
+      alice = {
+        device = "phone1";
+        tokenHash = hash "1";
+        apps = "all";
+        capture = "all";
+        take = true;
+        shell = true;
+        configure = true;
+        audit = true;
+        services = true;
+      };
+    };
+  };
+
   invented = runCommand "puppetroid-invented" { } "mkdir $out";
 
   hash = digit: "sha256:${lib.strings.replicate 64 digit}";
@@ -1197,6 +1236,130 @@ assert expect "an MCP adapter that may capture an app it may not use"
   }))
   [
     "puppetroid.adapters.agent.screenMcp.capture: com.example.map is not in screenMcp.apps, so the agent may not use it. Add it there, or remove it here."
+  ];
+assert expect "what the owner reads of the clients, and the door"
+  {
+    inherit (json clients) clients door;
+    inherit ((json clients).devices.phone1) screen;
+    shop = (json clients).devices.phone1.apps."com.example.shop";
+    user = clients.users.users.puppetroid-door.isSystemUser;
+    group = lib.elem "puppetroid-door" clients.systemd.services.puppetroid.serviceConfig.SupplementaryGroups;
+    none = (json plain).clients;
+  }
+  {
+    clients = {
+      agent = {
+        tokenHash = hash "0";
+        device = "phone1";
+        apps = [
+          "com.example.map"
+          "com.example.shop"
+        ];
+        capture = [ "com.example.map" ];
+        readOnly = true;
+        take = false;
+        shell = false;
+        configure = false;
+        audit = false;
+        services = false;
+      };
+      alice = {
+        tokenHash = hash "1";
+        device = "phone1";
+        apps = "all";
+        capture = "all";
+        readOnly = false;
+        take = true;
+        shell = true;
+        configure = true;
+        audit = true;
+        services = true;
+      };
+    };
+    door = "puppetroid-door";
+    screen = true;
+    shop = {
+      state = "installed";
+    };
+    user = true;
+    group = true;
+    none = { };
+  };
+assert expect "the same phone with the apps of a client and of an MCP adapter"
+  (json (client {
+    apps = [ "com.example.shop" ];
+  })).devices
+  (json (screened {
+    screenMcp.apps = [ "com.example.shop" ];
+  })).devices;
+assert expect "the same phone with a client and an MCP adapter that have the whole screen"
+  (json (client {
+    apps = "all";
+  })).devices
+  (json (screened {
+    screenMcp.apps = "all";
+  })).devices;
+assert expect "a client that the host gives no choice, nothing, too much, or another's token"
+  (map failed [
+    (client { })
+    (client { apps = [ ]; })
+    (client {
+      apps = [ "com.example.shop" ];
+      capture = [ "com.example.map" ];
+    })
+    (client {
+      apps = "all";
+      device = lib.mkForce "phone2";
+    })
+    (machine {
+      clients = lib.genAttrs [ "first" "second" ] (_: {
+        device = "phone1";
+        tokenHash = hash "0";
+        apps = "all";
+      });
+    })
+    (machine {
+      clients.First = {
+        device = "phone1";
+        tokenHash = hash "0";
+        apps = "all";
+      };
+    })
+  ])
+  [
+    [
+      "puppetroid.clients.agent.apps is not set. List the packages that the client may use, such as [ \"com.example.shop\" ], or write \"all\" to give it every app of the phone, the settings and each messenger included."
+    ]
+    [
+      "puppetroid.clients.agent: apps is empty and no other right is set, so the client could do nothing."
+    ]
+    [
+      "puppetroid.clients.agent.capture: com.example.map is not in apps, so the client may not use it. Add it there, or remove it here."
+    ]
+    [ "puppetroid.clients.agent.device: no device phone2 is declared on this machine." ]
+    [
+      "Two clients in puppetroid.clients have the same tokenHash, so a token would not name one client."
+    ]
+    [
+      "A name in puppetroid.clients does not start with a lower-case letter and go on with up to 31 lower-case letters, digits and hyphens."
+    ]
+  ];
+assert expect "a client that only has a right beside the screen" (failed (client {
+  apps = [ ];
+  audit = true;
+})) [ ];
+assert expect "the user of the door as an operator and as an adapter's"
+  (map failed [
+    (machine { operators = [ "puppetroid-door" ]; })
+    (machine { adapters.door.device = "phone1"; })
+  ])
+  [
+    [
+      "puppetroid.operators: puppetroid-door is the user of the door, and the door is no operator."
+    ]
+    [
+      "puppetroid.adapters.door.user: an adapter runs as a user of its own, not as puppetroid-door."
+    ]
   ];
 assert expect "an MCP adapter that names no list of packages to capture" (map fails [
   (mcp { capture = "every"; })

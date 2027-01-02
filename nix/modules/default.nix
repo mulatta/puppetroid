@@ -28,6 +28,8 @@ let
 
   packageName = import ./package-name.nix { inherit lib; };
 
+  sorted = apps: if lib.isList apps then lib.sort lib.lessThan (lib.unique apps) else apps;
+
   listed = a: lib.optionals (a.screenMcp.enable && lib.isList a.screenMcp.apps) a.screenMcp.apps;
 
   resourceNames =
@@ -177,11 +179,7 @@ let
         apps = lib.sort lib.lessThan (lib.unique (listed a));
       }
       // lib.optionalAttrs (a.screenMcp.enable && a.screenMcp.capture != [ ]) {
-        capture =
-          if a.screenMcp.capture == "all" then
-            "all"
-          else
-            lib.sort lib.lessThan (lib.unique a.screenMcp.capture);
+        capture = sorted a.screenMcp.capture;
       }
       // lib.optionalAttrs (a.grants != { }) {
         grants = lib.mapAttrs (_: grant: {
@@ -192,6 +190,15 @@ let
       }
     ) cfg.adapters;
     inherit (cfg) operators;
+    door = "puppetroid-door";
+    clients = lib.mapAttrs (
+      _: c:
+      c
+      // {
+        apps = sorted c.apps;
+        capture = sorted c.capture;
+      }
+    ) cfg.clients;
     audit = { inherit (cfg.audit) contentDays pictureBytes outputBytes; };
   };
 in
@@ -204,6 +211,7 @@ in
     ./adapters/chat.nix
     ./adapters/screen-mcp.nix
     ./adapters/sms.nix
+    ./clients.nix
     ./voice.nix
   ];
 
@@ -394,7 +402,7 @@ in
                   {option}`calls.enable` the module declares it, and otherwise
                   the host does. The module adds it to the group
                   `puppetroid-adapters`, whose members may open the owner's
-                  socket. It is not `root` or `puppetroid`, and two adapters do
+                  socket. It is not `root`, `puppetroid` or `puppetroid-door`, and two adapters do
                   not share one, or evaluation fails.
                 '';
               };
@@ -539,6 +547,17 @@ in
   config = lib.mkIf cfg.enable {
     puppetroid.devices = lib.mkMerge (
       lib.mapAttrsToList (_: a: { ${a.device} = a.requires; }) cfg.adapters
+      ++ lib.mapAttrsToList (_: c: {
+        ${c.device} =
+          if lib.isList c.apps then
+            {
+              apps = lib.genAttrs c.apps (_: {
+                state = "installed";
+              });
+            }
+          else
+            lib.mkIf (c.apps == "all") { screen = true; };
+      }) cfg.clients
     );
 
     assertions = [
@@ -579,11 +598,22 @@ in
       assertion = lib.elem a.device declared;
       message = "puppetroid.adapters.${name}.device: no device ${a.device} is declared on this machine.";
     }) cfg.adapters
+    ++ lib.mapAttrsToList (name: c: {
+      assertion = lib.elem c.device declared;
+      message = "puppetroid.clients.${name}.device: no device ${c.device} is declared on this machine.";
+    }) cfg.clients
+    ++ [
+      {
+        assertion = !lib.elem "puppetroid-door" cfg.operators;
+        message = "puppetroid.operators: puppetroid-door is the user of the door, and the door is no operator.";
+      }
+    ]
     ++ lib.mapAttrsToList (name: a: {
       assertion =
         !lib.elem a.user [
           "root"
           "puppetroid"
+          "puppetroid-door"
         ];
       message = "puppetroid.adapters.${name}.user: an adapter runs as a user of its own, not as ${a.user}.";
     }) cfg.adapters
@@ -724,7 +754,10 @@ in
         ExecReload = "${pkgs.coreutils}/bin/kill -HUP $MAINPID";
         User = "puppetroid";
         Group = "puppetroid";
-        SupplementaryGroups = [ adaptersGroup ];
+        SupplementaryGroups = [
+          adaptersGroup
+          "puppetroid-door"
+        ];
         RuntimeDirectory = "puppetroid";
         RuntimeDirectoryMode = "0751";
         StateDirectory = "puppetroid";
