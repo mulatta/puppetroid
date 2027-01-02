@@ -3,7 +3,7 @@
 | Program | Package | For |
 | --- | --- | --- |
 | `puppetroid` | `puppetroid-client` | A person or an agent with a token, from any machine. It reaches the phone through [the gateway](gateway.md) and nothing else |
-| `puppetroid-owner` | `puppetroid` | The host. It runs the owner and the gateway, and an operator repairs the owner with it. See [The program of the host](#the-program-of-the-host) |
+| `puppetroid-owner` | `puppetroid` | The host. It runs the owner and the gateway, and root repairs a phone with it while the owner is stopped. See [The program of the host](#the-program-of-the-host) |
 
 ## The client
 
@@ -200,156 +200,40 @@ hold, and exits 1.
 ## The program of the host
 
 `puppetroid-owner` is on the PATH of the host. Its unit files start the owner, the gateway and the
-commands of the services with it. Root and the users in `operators` also run commands of a phone with it,
-over the owner's socket and without a token:
+commands of the services with it. It works on a phone only with `--direct`, for root and while the
+owner is stopped. Everybody else works on the phone with a token and [the client](#the-client):
 
 | Command | What it does |
 | --- | --- |
-| `puppetroid-owner observe [<device>]`, `plan`, `apply` | As `puppetroid observe`, `plan` and `apply` |
-| `puppetroid-owner access` | Asks the owner for the rights of the adapters and of the clients and prints one right on each line, such as `messenger on phone1: macro send taps submit_button` and `client agent on phone1: the screen of com.example.shop`. The lines are sorted by adapter and then by client, so `diff` compares two outputs. `--config <file>` prints the rights of a `config.json` on this machine, such as one that is not deployed yet, and asks no owner. It reads the rights alone, so the APKs and the credentials that the config names need not exist here. It refuses rights that the owner would refuse |
-| `puppetroid-owner status [<device>]` | Planned with the deferred `status` op of [Open decisions](../plan/open-decisions.md#open-decisions). Prints `status.json` |
 | `puppetroid-owner serve` | Runs the owner |
 | `puppetroid-owner gateway --listen <host:port>` | Runs [the gateway](gateway.md). `--socket` names another socket than `/run/puppetroid/client.sock` |
-| `puppetroid-owner shell [<device>] -- <argv>`, `puppetroid-owner shell [<device>] < <script>`, `puppetroid-owner shell [<device>] -i -- <argv> < <input>` | Runs one command in the phone's shell through the owner, prints its output, and exits with its status. When the audit could not keep the output, it prints none of it, says so with the status, and exits 1. Without a command, `sh` runs standard input as a script, and with `-i` standard input goes to the command. Without `<device>`, the owner picks its only device. See [Maintenance ops](owner.md#maintenance-ops). `--socket` names another socket than `/run/puppetroid/owner.sock` |
-| `puppetroid-owner run [<device>] -c <code>`, `puppetroid-owner run [<device>] -f <file>`, `puppetroid-owner run [<device>] < <script>` | Runs a Python script whose functions drive the phone's screen through the owner, inside one lease. Exits 0 when the script ends, 1 when it fails, and with the script's own status when it exits. See [A script inside a lease](#a-script-inside-a-lease) |
-| `puppetroid-owner audit verify`, `audit find`, `audit show <id>` | As `puppetroid audit`, for the records of every phone |
-| `puppetroid-owner adapter-cli serve <program>`, `puppetroid-owner adapter-cli call <socket> -- <arguments>` | The two ends of an adapter's CLI socket. See [Adapter options](adapters.md#adapter-options) |
-| `puppetroid-owner <name> <arguments>` | Runs `puppetroid-<name> <arguments>`, the adapter's CLI wrapper that the module puts on the host's PATH, such as `puppetroid-owner kakaotalk chats list`. Any name that is not one of the commands above counts as an adapter's name, so the CLI knows no adapter names, and a name without a wrapper on PATH stops with a message that names `puppetroid-<name>` |
+| `puppetroid-owner adapter-cli serve <program>` | Runs one command of a service for the owner. See [The commands of a service](owner.md#the-commands-of-a-service) |
+| `puppetroid-owner observe --direct [<device>]`, `plan`, `apply` | As `puppetroid observe`, `plan` and `apply`, for root and without the owner |
+| `puppetroid-owner access --config <file>` | Prints the rights of a `config.json` on this machine, such as one that is not deployed yet, in the lines of `puppetroid access`. The lines are sorted by adapter and then by client, so `diff` compares two outputs. It asks no owner. It reads the rights alone, so the APKs and the credentials that the config names need not exist here. It refuses rights that the owner would refuse |
 | `puppetroid-owner handoff take <device>`, `puppetroid-owner handoff return <device>` | Planned. Starts and ends a handoff. See [Handoff](../plan/handoff.md#handoff) |
-| `puppetroid view <host> <device>` | Planned. Takes a handoff on `<host>` over SSH, which returns the serial, opens the SSH forwards, checks them, and runs scrcpy. When scrcpy exits, it returns the handoff and closes the forwards. If the operator's machine goes away, the handoff timeout returns it. See [Remote view](../plan/handoff.md#remote-view) |
 
-`observe`, `plan`, and `apply` send [device ops](owner.md#device-ops-for-the-cli) to
-the owner, which reads its own config and records each request in the audit.
-Without `<device>` they work on the one device that the owner declares. With
-several devices they stop and name them, and with none they say so.
+The module also puts `puppetroid-<name>` on the PATH for each chat adapter and for the call
+service. Root and the user of the service run its commands with it. A client with `services` runs
+them with `puppetroid admin <name>`.
 
-With `--direct`, the CLI talks to the phone itself through the adb server on
+With `--direct`, the program talks to the phone itself through the adb server on
 adb's default port, which adb starts if none runs, reads the config itself,
 and nothing reaches the audit. Direct mode is for macOS, for development, and
-for repairing the owner, so it runs only while the owner is stopped:
+for repairing the owner. Another user than root gets an error that names the command of the client.
+It runs only while the owner is stopped:
 
-- Before it reads the config or opens adb, the CLI connects to the owner's
+- Before it reads the config or opens adb, the program connects to the owner's
   socket, `/run/puppetroid/owner.sock` or the one `--socket` names. It goes
   on only when the socket is missing or refuses the connection, which means
   that no process listens on it.
-- When the connection succeeds, it stops and says to leave out `--direct`.
-  When the connection fails another way, such as a permission the user
-  lacks, it stops and names the error.
-- Only the owner's user and root can create or remove a file in
-  `/run/puppetroid`, so a user without those rights cannot make a running
-  owner look stopped. A lock the owner holds would tell the same, but the
-  owner holds none, and the socket needs no new state.
+- When the connection succeeds, it stops and says that the owner runs.
+  When the connection fails another way, it stops and names the error.
 
 `--config` defaults to `$PUPPETROID_CONFIG`, then `/etc/puppetroid/config.json`.
-`observe`, `plan`, and `apply` take it only with `--direct`, because the
-owner reads its own.
-
-`observe`, `plan`, `apply`, `access`, `shell`, `run`, `audit verify`,
-`audit find`, and `audit show` take `--socket`. When no owner
-answers on the socket, they say that the owner is not running and exit 1.
-There is no command that lists records, because the log stack does that.
 
 When the phone answers with text that puppetroid cannot read, such as a
-`zen_mode` of `null` or a SurfaceFlinger dump with no display, `observe` and
-`plan` print one line and exit 1. `apply` prints the finding `COMMAND_FAILED`
-and exits 2, and with `--direct` it prints one line and exits 1.
+`zen_mode` of `null` or a SurfaceFlinger dump with no display, `observe`,
+`plan` and `apply` print one line and exit 1.
 
-`plan`, `apply`, and `audit verify` print for people by default and print
-JSON with `--json`. `observe` always prints JSON, and with `--json` on one
-line.
-
-`puppetroid-owner --help` says what each command and option does and lists the
-adapter CLIs it finds on PATH, the executables named `puppetroid-<name>`,
-the way `git help` lists external commands. It hides `adapter-cli`, which
-only units and wrappers run. Help reads no `hosts.json`, so it works when
-that file is broken. A name that is neither a command nor a wrapper on PATH
-stops with a message that lists the commands.
-
-### A script inside a lease
-
-`puppetroid-owner run` runs the same functions in the process of an operator on the host, inside
-[one lease](owner.md#a-lease-of-the-cli):
-
-- It opens the lease with the script, which the owner keeps in one `maintenance` record, and sends
-  each op with the `ref` `run:<id>` of that record. It closes the lease when
-  the script ends, raises, or exits. When the program dies, its connection
-  closes, and the owner ends the lease.
-- It waits for the write turn without a limit, and an interrupt gives up
-  its place. The lease lasts the device's `leaseTimeout`, or the seconds of
-  `--lease`, which the owner refuses above the device's `cliLeaseTimeout`. The
-  lease's record keeps the length, and the run's record keeps it when
-  `--lease` gave it. A run that takes longer loses the lease, and its next
-  function fails.
-- The exceptions are `puppetroid.script.Unsupported`, `puppetroid.script.Failed` and
-  `puppetroid.adapter.Refused`.
-
-### Hosts
-
-An operator runs the same commands on their own machine, such as a Mac
-with no phone, and the CLI runs each one on the phone's host over SSH.
-Every command then goes through that host's owner, so the audit records it
-as the operator's user on that host.
-
-Two files configure the CLI, and they have different owners:
-
-| File | Whose | What it holds |
-| --- | --- | --- |
-| `/etc/puppetroid/config.json` | The owner's, written by the Nix module | The devices, adapters and operators of this host. `serve` reads it, and so do `observe`, `plan` and `apply` with `--direct` |
-| `$XDG_CONFIG_HOME/puppetroid/hosts.json`, by default `~/.config/puppetroid/hosts.json` | The operator's | The hosts the CLI forwards commands to. Only the CLI reads it |
-
-The second file has its own name and shape, so an owner that runs without
-NixOS can keep its config under `~/.config/puppetroid/config.json` without
-the two being confused:
-
-```json
-{ "default": "phone-host", "hosts": { "phone-host": { "ssh": "operator@phone-host.example" } } }
-```
-
-- `hosts` maps a name to an object with only `ssh`, the destination that
-  `ssh` takes, such as `user@host` or a `Host` of `~/.ssh/config`. A
-  destination that starts with `-` is refused, so it cannot pass as an
-  option of `ssh`.
-- `default`, optional, names one of `hosts`.
-- The CLI checks the shape when it reads the file and stops with the path
-  and the problem. A missing file is no hosts and no default.
-
-The CLI picks where a command runs before anything else:
-
-1. `--host <name>`, which comes before the command, names a host of the
-   file. A name the file lacks stops the CLI with the names it has.
-2. Without `--host`, the file's `default`.
-3. Without either, or with `--local`, the command runs here, as on the
-   phone's host itself.
-
-`access --config` always runs here, because it reads a file of this machine, and
-it takes no `--host`. `serve`, `gateway` and
-`adapter-cli` always run here too. The host's units and the
-adapters' wrappers start them, and an operator's `hosts.json` on the host
-must not send them elsewhere.
-
-On a host, the CLI runs `ssh <destination> puppetroid-owner --local <arguments>`,
-with the arguments quoted for the remote shell, so `puppetroid-owner shell --
-sh -c 'echo $HOME'` reaches the phone unchanged. `--local` keeps the host
-from forwarding the command again when the operator's `hosts.json`
-reaches the host too, such as through shared dotfiles. Standard output,
-standard error and the exit status of `ssh` are the CLI's own, and `ssh`
-exits with 255 when it cannot reach the host. The CLI parses the command
-here first, so a usage error stops it before `ssh` runs. It also reads the
-input of the commands that take one here, with the same rules as on the
-host, and sends it on standard input:
-
-- `shell` sends the script, the input of `-i`, or nothing. Input over
-  16 KiB, and a terminal without a command, stop the CLI before `ssh`
-  runs.
-- `run` reads the script here, from `-c`, from the file of `-f`, or from
-  standard input, and sends it on standard input, never as an argument. The
-  host runs it against its own owner, so the script reads no file of the
-  operator's machine. A script over 16 KiB, and a terminal without a
-  script, stop the CLI before `ssh` runs.
-- `audit find` reads the value here, without echo on a terminal, and sends
-  it on standard input, never as an argument.
-- Every other command, and an adapter's name, passes standard input as it
-  is.
-
-There is no environment variable for the host, so the file is the one
-place that says where commands go.
+`plan` and `apply` print for people by default and print JSON with `--json`. `observe` always
+prints JSON, and with `--json` on one line.

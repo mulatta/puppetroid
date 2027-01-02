@@ -61,10 +61,8 @@ adapter's user and its service. With `calls.enable`, it runs
 its systemd service, because such an adapter picks its own language, state
 directory, and the API it opens to consumers.
 
-`<name>` is not one of the CLI's own commands, which
-`nix/modules/commands.json` lists, or Nix evaluation fails, because
-`puppetroid <name>` runs the adapter's wrapper only for a name that is no
-command. A unit test checks that file against the CLI's parser.
+`<name>` is not `owner`, or Nix evaluation fails, because `puppetroid-owner` is the program of
+the owner.
 
 [The options reference](../reference/options.md) lists each option of
 `puppetroid.adapters.<name>` with its type, its default and its rule.
@@ -92,29 +90,26 @@ that service:
   `@privileged`, `@resources`, and `io_uring_setup`.
 - A command `puppetroid-<name>` on the PATH runs the program as the adapter's
   user, so `chats` and `account` read the same state directory as the
-  service. Root and the adapter's user run the program directly. An
-  operator's command sends its arguments to the socket
-  `/run/puppetroid-<name>/cli.sock`, see below.
+  service. Only root and the adapter's user run it. A
+  client with `services` runs the same commands through the owner.
 
-With `operators` set, the module adds a socket unit
-`puppetroid-<name>-cli.socket` with `Accept=yes`, owned by the group
-`puppetroid-operators` with mode 0660, and a template unit
-`puppetroid-<name>-cli@.service` with the adapter's user, its state
+For [the commands of a service](owner.md#the-commands-of-a-service), the module adds a socket unit
+`puppetroid-<name>-command.socket` with `Accept=yes`, owned by the owner's user with mode 0600, and
+a template unit `puppetroid-<name>-command@.service` with the adapter's user, its state
 directory, and the sandbox of `puppetroid-<name>.service`. Each connection
 starts one instance of the template, which runs `puppetroid-owner adapter-cli
 serve` with the program. That command reads one line, a JSON list of the
 arguments, runs the program with them, and writes one line,
-`{"status", "stdout", "stderr"}`. `puppetroid-owner adapter-cli call` is the other
-end, and it prints what came back and exits with `status`.
+`{"status", "stdout", "stderr"}`.
 
 The relay logs one JSON line for each connection to the journal, with the
-identifier `puppetroid-<name>-cli`:
+identifier `puppetroid-<name>-command`:
 
 ```json
-{"uid": 1000, "command": "chats allow", "status": 0}
+{"uid": 960, "command": "chats allow", "status": 0}
 ```
 
-`uid` is the caller's, from `SO_PEERCRED`, and `status` is the program's exit
+`uid` is the owner's, from `SO_PEERCRED`, and `status` is the program's exit
 status, or 1 for a request that is no list of strings. Nothing logs the
 arguments, because a chat ID can be a phone number. The relay does not take
 the first words of the arguments as the command, because a word that follows
@@ -129,13 +124,11 @@ relay keeps what came back only when it is lower-case words, and logs `null`
 otherwise, for arguments that the parser refused, and for a program that
 names no command.
 
-`journalctl -t puppetroid-<name>-cli` shows these lines. The line goes to the
-journal and not to [the audit](audit.md#the-audit), because the audit records the ops
-on the owner's socket and the adapter's CLI changes the adapter's store, which
-the owner never sees.
+`journalctl -t puppetroid-<name>-command` shows these lines.
+[The audit](audit.md#the-audit) names the client that asked.
 
-An operator reaches the adapter's store through this socket and not through
-the group of the store, for these reasons:
+A client reaches the adapter's store through the owner and this socket, and not through
+the files of the store, for these reasons:
 
 - The store is SQLite in WAL mode, and opening it writes. A copy of a store
   with files that the user can only read refuses `chats list` with `attempt
@@ -144,15 +137,10 @@ the group of the store, for these reasons:
 - `chats allow`, `deny`, and `alias` write the store, and they are the
   everyday tasks.
 - Write access to the store hands over every message and every received file
-  in it. Through the socket an operator gets only what the CLI prints, and
+  in it. Through the socket a client gets only what the command prints, and
   the store stays readable by the adapter's user alone.
 
-With `operators` set, the module also turns on polkit and adds a rule that
-lets the group `puppetroid-operators` start, stop and restart the
-`puppetroid-<name>.service` of each chat adapter and of the call service with
-`systemctl`. The rule names these services and the three verbs, so an operator
-cannot stop the owner, another unit, or the CLI socket, and cannot `kill` the
-adapter. An operator resets an account without root:
+Root resets an account on the host:
 
 ```sh
 systemctl stop puppetroid-<name>.service
@@ -161,12 +149,7 @@ systemctl start puppetroid-<name>.service
 ```
 
 `account reset` refuses while the service runs, because the service holds
-the store's lock. The reset runs through the socket in the instance of the
-template, which takes the lock once the service has stopped. systemd asks
-polkit whether a caller who is not root may manage a unit, so a polkit rule is
-the smallest grant. A sudo rule would also
-work, but it hands the operator a command that runs as root, and a host
-without sudo would not have it.
+the store's lock.
 
 The check `chat` runs such an adapter in a VM, and `module-eval`
 holds its unit and assertions.

@@ -673,8 +673,8 @@ the hashes of a recording, because the owner was away all that time, only the
 file goes. The row stays, `verify` prints `missing` for it, and the service
 deletes it once the owner took the hashes.
 
-No route of the API serves a recording. These commands read them, as root, as
-the user of the service, or as one of `puppetroid.operators`:
+No route of the API serves a recording. These commands read them, as root or as
+the user of the service. A client with `services` runs them with `puppetroid admin calls`:
 
 ```console
 $ puppetroid-calls recordings list
@@ -713,13 +713,13 @@ $ puppetroid-calls recordings export 57 | base64 -d > call.flac
   owner does not take it or its audit file does not take the record. For a
   recording that is `cut` or has dropped audio it says on standard error what
   the recording lacks, also when it then prints no file. Last it prints the file in base64, because the socket of
-  an operator's command carries text. It reads the file that it checked and
+  a client's command carries text. It reads the file that it checked and
   keeps it open all the while, so a recording that expires in between is still
   printed whole. That record names the adapter.
-  An operator cannot send it to another owner than the service's: through
+  A client cannot send it to another owner than the service's: through
   that socket `export` refuses the options that name one.
-  The line of the command in `journalctl -t puppetroid-calls-cli` names the
-  user who ran it. For an operator the whole file passes through the memory of
+  The record of `service.run` names the
+  client that ran it. For a client the whole file passes through the memory of
   that socket's relay, about 120 MB for an hour of both sides.
 
 What can go wrong, and what is left:

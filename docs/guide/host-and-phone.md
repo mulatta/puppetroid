@@ -71,13 +71,13 @@ puppetroid reads every secret from a file that the owner's unit loads with
 the owner's user can read, and no secret enters the owner's environment, the
 store, or the config JSON. puppetroid names no tool that writes the files.
 sops-nix, agenix, clan vars, another secret manager, or a file written by hand
-can write them. On macOS, the CLI in direct mode reads the same files from the
+can write them. On macOS, `puppetroid-owner` with `--direct` reads the same files from the
 directory that `CREDENTIALS_DIRECTORY` names in the shell.
 
 | Credential | Option | Holds | Read by |
 | --- | --- | --- | --- |
-| `serial-<name>` | `devices.<name>.serialFile` | The serial of device `<name>` | The owner, and the CLI in direct mode |
-| `wifi-<name>-<label>-ssid`, `wifi-<name>-<label>-psk` | `devices.<name>.wifi.<label>.ssidFile`, `.passphraseFile` | The SSID and passphrase of the Wi-Fi network `<label>` of device `<name>`. An SSID names a place, so it stays out of the repository too. The [access point](#access-point) passes its own SSID and passphrase this way | The owner, and the CLI in direct mode |
+| `serial-<name>` | `devices.<name>.serialFile` | The serial of device `<name>` | The owner, and `puppetroid-owner` with `--direct` |
+| `wifi-<name>-<label>-ssid`, `wifi-<name>-<label>-psk` | `devices.<name>.wifi.<label>.ssidFile`, `.passphraseFile` | The SSID and passphrase of the Wi-Fi network `<label>` of device `<name>`. An SSID names a place, so it stays out of the repository too. The [access point](#access-point) passes its own SSID and passphrase this way | The owner, and `puppetroid-owner` with `--direct` |
 | `adb-key` | `adbKeyFile` | The private key that the phones authorized | The adb server that the owner starts, which gets its path in `ADB_VENDOR_KEYS`. The owner reads no key and gives the variable to no other process |
 | `audit-hash-key` | `audit.hashKeyFile` | The key of the hashes in [audit records](../design/audit.md#the-audit). Its content without a trailing newline is the key | The owner |
 | `companion-keystore`, `companion-keystore-password` | `companion.keystoreFile`, `companion.keystorePasswordFile` | The key that signs the companion | `apksigner` in `ExecStartPre=` |

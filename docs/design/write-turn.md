@@ -13,7 +13,7 @@ with [Handoff](../plan/handoff.md#handoff). `spec/write_turn.qnt` already models
 | --- | --- | --- | --- |
 | `idle` | Nobody | Start, or the end of any other state | A reconcile run, `lease.open`, `device.shell`, `notifications.act`, a phone op outside a lease, or the stop of a warm server. Planned: `handoff.request` or `handoff.take` |
 | `reconciling` | Reconcile | A scheduled or triggered run while `idle` | The run ends or fails: `idle` |
-| `leased` | The holder of the lease, an adapter or a CLI peer, one op or `notifications.act` at a time | `lease.open` while `idle` | `lease.close`, the connection closes, the lease timeout, or a new config that drops the operator or no longer registers the adapter on the device: `draining` toward `idle`. Planned: `handoff.request` from the holder, or `handoff.take`, leads to `draining` toward `handoff`, and the adapter loses its lease |
+| `leased` | The holder of the lease, an adapter, one op or `notifications.act` at a time | `lease.open` while `idle` | `lease.close`, the connection closes, the lease timeout, or a new config that no longer registers the adapter on the device: `draining` toward `idle`. Planned: `handoff.request` from the holder, or `handoff.take`, leads to `draining` toward `handoff`, and the adapter loses its lease |
 | `draining` | The adapter's commands that were already running, and no new one | The end of a lease | The last running command ends or reaches its timeout: `idle`, after the server is stopped and `idleScreen` is restored. Planned: `handoff` after a drain toward it, and `handoff.take` turns a drain toward `idle` into one toward `handoff` |
 | `handoff`, planned | One operator, through the relay | `handoff.request`, or `handoff.take` from `idle`, `leased`, or `draining` | `handoff.return` or the handoff timeout: `returning` |
 | `returning`, planned | Reconcile | The end of a handoff | One reconcile run ends or fails: `idle`, without restoring `idleScreen` |
@@ -23,14 +23,13 @@ A request that the state does not allow waits for `idle`, up to its own
 limit. `device.take` is the exception, and so is the planned `handoff.take`. The turn goes to the
 parties in the order in which they asked. An adapter that leases again at once
 therefore waits behind a reconcile run that was requested during its first
-lease. [A lease of the CLI](owner.md#a-lease-of-the-cli) waits in the same order.
+lease.
 
 Beside the state, the owner keeps one value for who uses the screen: nobody, a lease,
 [the hold of an agent](screen.md#the-hold-of-an-agent), or a client that took the phone.
-A hold covers the time between
-two phone ops outside a lease, when the state is `idle`. During a hold only two kinds of
-parties get the turn, whoever asked before them: first a lease of the CLI, which ends
-the hold, and then the ops of the holder. When a hold ends, those of the holder that
+A hold covers the time between two phone ops outside a lease, when the state is `idle`.
+During a hold only the ops of the holder get the turn, whoever asked before them, and a
+client that takes the phone ends the hold. When a hold ends, those of the holder that
 still wait go behind everyone else who waits. Otherwise an agent with several calls at
 once would begin its next hold before a run that waited for the last one.
 
@@ -205,7 +204,7 @@ for every order of events:
   `idleScreen`.
 - A party that waits gets the turn before every party that asked after it, or
   gives up its place, provided that each party before it gives the turn back. During a
-  hold, a lease of the CLI and the ops of the holder pass it.
+  hold, the ops of the holder pass it.
 - During a hold nobody else writes the device.
 - After a take whose answer has `stopped` true, only the taker writes the device until it
   no longer has the phone.
@@ -216,9 +215,9 @@ for every order of events:
 
 `spec/write_turn.qnt` models the write turn in Quint: reconcile runs, the scheduled ones
 and those `device.reconcile` asks for, adapters' leases and their ops, `device.shell`,
-`notifications.act`, a handoff, an operator who holds a lease as an adapter does,
-adapters that read outside a lease and write with `seen`, their holds, leases with
-`unless_in_use`, a take, and the warm server. A write of a lease or with `seen` may first tap a
+`notifications.act`, a handoff, adapters that read outside a lease and write with `seen`,
+their holds, leases with `unless_in_use`, a take, and the warm server. A write of a lease
+or with `seen` may first tap a
 [known popup](screen.md#known-popups). An action in the adapter's own lease is one of
 its ops there.
 
@@ -233,15 +232,15 @@ adapter takes the phone as a client does.
 Which ops take the turn comes from `spec/owner.qnt`, and a unit test compares
 that set with the ops whose `turn` is `takes` in `contract/public/owner.json`.
 
-The flake check `spec` checks these properties with TLC for two devices, two adapters on
-one of them, and an operator, in 303807 distinct states. It checks that every state
-reaches `idle` and that every hold ends for one device, two adapters and an operator, in
-2553 states, because the check did not end within 10 minutes for two devices. It also
+The flake check `spec` checks these properties with TLC for two devices and two adapters
+on one of them. It checks that every state reaches `idle` and that every hold ends for one
+device and two adapters, because the check did not end within 10 minutes for two devices.
+It also
 fails when the simulator cannot reach a state that a `reached…` value of the model
 names, because an invariant holds for free over states that no step reaches.
 
 `spec/wait_queue.qnt` models the queue alone, with a run, a lease of an
-adapter, a lease of the CLI and two ops of an agent, in 3088 states. It
+adapter and two ops of an agent. It
 checks the order, and that everyone who waits gets the turn. The order of five
 waiting parties would multiply the states of the write turn by up to 326.
 

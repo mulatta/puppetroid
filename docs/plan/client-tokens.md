@@ -238,7 +238,7 @@ Removes: `operators`, its group and its polkit rule, `hosts.json` and the comman
 `Cli`, the lease of the command line, and the sockets of the adapters' commands for a group.
 `--direct` stays for root while the owner is stopped, and refuses every other user.
 
-- [ ] Unit: a config with `operators` stops the evaluation with a message that names
+- [x] Unit: a config with `operators` stops the evaluation with a message that names
       `clients`.
 - [ ] Model: `write_turn.qnt` holds without operators.
 - [ ] Live: a user of the host without a token gets nothing from either socket, and neither

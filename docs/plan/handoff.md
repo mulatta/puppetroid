@@ -31,8 +31,7 @@ adapter, the relay, and the reconcile run after the return.
    `idleScreen` on a return, because the operator may have left the screen
    where the adapter must continue.
 
-`handoff.take` and `handoff.return` are accepted from the users in
-`operators`, by `SO_PEERCRED`. The start and the end of the relay of
+`handoff.take` and `handoff.return` need a right of a client, which is not designed yet. The start and the end of the relay of
 [Remote view](#remote-view) are audit records, like a maintenance op.
 
 ## Remote view
@@ -43,8 +42,8 @@ An operator sees and controls the screen with scrcpy, unchanged, from another
 machine. scrcpy needs an adb server: it pushes its server to the phone and
 opens a tunnel through adb. The owner's adb server is private, so during a
 handoff the owner opens a relay socket,
-`/run/puppetroid/handoff/<device>.sock`, owned by the group
-`puppetroid-operators`. The relay copies bytes to the owner's adb server and
+`/run/puppetroid/handoff/<device>.sock`. Who may open it is open, because no group of the
+host stands for the operators anymore. The relay copies bytes to the owner's adb server and
 closes when the handoff ends.
 
 `puppetroid view <host> <device>` on the operator's machine opens two SSH
