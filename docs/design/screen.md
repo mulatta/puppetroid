@@ -305,14 +305,16 @@ comes, the owner compares `seen` with the count, and again after it started
 a server for the op. When they differ, it runs
 nothing and answers `failed` with the reason `stale` and the current
 `version`. Otherwise it runs the op, which moves the count, so the caller's
-next write needs a new read. Only an adapter or a client with the whole screen or
-with a list of apps may send `seen`, and only outside a lease. The CLI gets
+next write needs a new read. Only an adapter with the whole screen or with a list of
+apps may send `seen`, and only outside a lease. The CLI gets
 `seen is for an adapter with the screen`, and a write with `seen` inside a
 lease gets `an op inside a lease takes no seen`. An adapter that writes with neither
-a lease nor `seen` gets `this op needs lease.open first`. A client has no lease, so
-each of its writes carries `seen`, and one without it gets
-`a client writes with seen, the version of a read`. The record of the op keeps
+a lease nor `seen` gets `this op needs lease.open first`. The record of the op keeps
 `seen` as given.
+
+A client sends no `seen` and gets no `version`. Each of its writes names a screen, and
+the owner compares the version of that screen with the count. See [The screens of a
+client](owner.md#the-screens-of-a-client).
 
 ## The hold of an agent
 
@@ -524,7 +526,9 @@ The owner keeps the picture in
 [the content of the audit](audit.md#the-content-of-an-op), as the adapter got it.
 For a later tap it keeps the ID, the
 version, the window in front, and the cut and the size of the picture, for the newest
-capture of each adapter and of each client.
+capture of each adapter. A client gets a name in place of the ID, and the owner keeps the
+same for each picture among [the screens of the
+client](owner.md#the-screens-of-a-client).
 
 ### A tap at a point of a picture
 
@@ -535,7 +539,8 @@ touch, the owner asks for the window in front once more. It answers `stale` and 
 nothing when one of these holds:
 
 - the count of writes moved since the capture
-- the adapter took a newer picture, or the owner started again
+- the adapter took a newer picture, or the owner started again. For a client, a newer
+  picture changes nothing, and a name from before the start is `unknown_screen`
 - the app in front, the size, the rotation, or a window differs
 
 When the host no longer names the app, the answer is `capture_not_allowed`. A tap moves
@@ -874,8 +879,11 @@ Android version, or for a bug in a method that puppetroid calls.
   itself is not used, because it reaches the phone outside the owner.
 - **The owner knows no agent and no session.** It keeps what belongs to the
   device: the turn, the hold of an adapter, the `version`, and how long the
-  server runs. The MCP adapter keeps what belongs to an agent: its refs and the
-  screens it showed.
+  server runs. It also keeps [the screens of a
+  client](owner.md#the-screens-of-a-client), because a client may come over a new
+  connection with each request. It does not tell two conversations of one client apart.
+  The MCP adapter keeps the refs and the screens of its own clients, which share one
+  connection.
 - **The MCP tools take a point only of a picture.** A popup that closes on its own does
   not move the `version`, so a tap at its old point lands on what lies under it. That
   happened on a real phone and opened a web page. So a point counts the pixels of one
@@ -884,7 +892,8 @@ Android version, or for a bug in a method that puppetroid calls.
   that a node names, the tools ask for the node.
 - **A ref takes the place of a node ID in the owner.** An earlier version of this
   plan had node IDs in `screen.read`, valid for one `version`. The adapter's
-  refs name a node by its identity and need nothing of the owner.
+  refs name a node by its identity and need nothing of the owner. The `element` of a
+  client works in the same way, with the table in the owner.
 
 ## What real apps do
 

@@ -62,11 +62,12 @@ type Who = Client | Adapter | Unnamed | Unregistered
 
 @dataclass(frozen=True)
 class Shown:
-    name: str
     version: int
-    record: int
-    nodes: tuple[Node, ...]
-    capture: str | None
+    package: str
+    record: int | None
+    nodes: bytes | None
+    elements: Mapping[str, int]
+    taken: Taken | None
 ```
 
 Every op takes its phone from `Client.device`. A request that names another phone is refused,
@@ -165,16 +166,18 @@ apart.
 for a tap on a picture, the window is another one. An app that redraws its own window goes
 unnoticed.
 
-- [ ] Unit: a write on a screen that changed runs nothing. A name of another client, of an
+- [x] Unit: a write on a screen that changed runs nothing. A name of another client, of an
       older start, or that dropped out of the table is refused. So is one from before the
       client lost a right.
-- [ ] Unit: a redraw in the same window goes through. The test keeps the limit in sight.
-- [ ] Model: `shown_screen.qnt` holds with the table in the owner, and each of its rules
+- [x] Unit: a redraw in the same window goes through. The test keeps the limit in sight.
+- [x] Model: `shown_screen.qnt` holds with the table in the owner, and each of its rules
       breaks it when taken out.
 - [ ] Live: two connections of one client. The first reads, the second taps, and the audit
       links the tap to the read without a guess.
-- [ ] Perf: the memory of the owner with 20 clients that each fill their table with the
-      largest screen of the tests. The step sets the limit from the first run.
+- [x] Perf: the memory of the owner with 20 clients that each fill their table with the
+      largest screen of the tests. The step sets the limit from the first run. With 64
+      different screens of 1000 nodes for each client, the owner grew by 51 MB, and the
+      tables hold 12 MB of it.
 
 ### 4. The door, and MCP through it
 

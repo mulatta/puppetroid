@@ -63,10 +63,10 @@ The fields of an `op` record:
   | --- | --- | --- |
   | Plain | The value as given. A value of another kind than the argument's, or one that its `enum` does not list, is a keyed hash | Every argument not below, such as the `grant` of `lease.open` |
   | Place | Nothing. The place is in [the content](#the-content-of-an-op) | `x`, `y` and `at` of `input.tap`, and `from` and `to` of `input.swipe` |
-  | Private | `h:` and the keyed hash | The `key` of `notifications.reply` and `notifications.act`, which can hold a chat's ID, the `shortcut` of `share.send`, which is one, the `file` of `files.put` and `files.fetched`, the `address` of `sms.send`, the `url` of `app.start`, which can hold a token or the place or chat that a shared link names, and the `value` of `audit.find` |
+  | Private | `h:` and the keyed hash | The `key` of `notifications.reply` and `notifications.act`, which can hold a chat's ID, the `shortcut` of `share.send`, which is one, the `file` of `files.put` and `files.fetched`, the `address` of `sms.send`, the `url` of `app.start`, which can hold a token or the place or chat that a shared link names, the `value` of `audit.find`, and the `screen` of a client's write, which can be anything that an agent wrote there. `audit.find` finds the writes on a screen by its name |
   | Text | The keyed hash, and the length in `<name>_len`. Neither is there when [a password field](#the-content-of-an-op) may have got the text | The `text` of `notifications.reply`, `sms.send`, and `input.text` |
   | Code | The keyed hash, and the length in `<name>_len`. For a list of words both are of the line that a shell would read. The value is in [the content](#the-content-of-an-op) | The `argv` and the `stdin` of `device.shell`, and the `script` of `lease.open`. Any of them can hold a password or a message |
-  | Selector | The selector, with `text` and `desc` at every depth as keyed hashes | The `selector` of `screen.wait`, `input.tap`, `input.text`, and `input.swipe`, the `container` and `target` of `screen.scroll`, and the `within` of `screen.read` |
+  | Selector | The selector, with `text` and `desc` at every depth as keyed hashes | The `selector` of `screen.wait`, `input.tap`, `input.text`, and `input.swipe`, the `container` and `target` of `screen.scroll`, and the `within` of `screen.read`. When a client names a node by its `element`, the record also has the `selector` that the owner made of it |
   | Call | The value as given when it is the ID of a call that this run of the owner recorded, and otherwise the keyed hash | The `call` of `call.answer`, `call.end`, `call.audio` and `call.recording` |
   | Request | The value as given when it is 32 hex digits, and otherwise the keyed hash | The `request` of `call.dial` |
   | Digest | The value as given when it is `sha256:` and 64 hex digits, and otherwise the keyed hash | The `pcm` and the `file` of `call.recording` |
@@ -110,16 +110,18 @@ The fields of an `op` record:
   which the adapter does not learn. An op that asked the phone nothing, such as
   one that the gate refused, has none, and so has one whose question failed.
 - `capture` is there when `screen.capture` answered a picture: its `id`, which `at` of a
-  later `input.tap` names, the keyed `hash` of its base64, and its size in `bytes`. The
+  later `input.tap` of an adapter names, the keyed `hash` of its base64, and its size in `bytes`. The
   picture is part of [the content](#the-content-of-an-op).
 - `saw` is there for a write on the screen. It is the `id` of the record whose answer
-  gave the caller the screen that it acted on: the picture that `at` names, or the
+  gave the caller the screen that it acted on. For a client it is the record of the
+  screen that the write names, over any of its connections, so the owner guesses nothing.
+  For an adapter it is the picture that `at` names, or the
   `record` that the caller gave back as `saw`, or otherwise the last nodes or picture
-  that the connection got of the device. For a client it is the last that the client got, over any
-  of its connections. A `screen.wait` that found no node showed
+  that the connection got of the device. A `screen.wait` that found no node showed
   none. The MCP adapter gives `saw` with each write,
-  because its clients share a connection, and gets the `record` beside each screen for it. A write without `saw` in its record acted on
-  no screen that the connection got. The argument itself is in `args` as the caller
+  because its clients share a connection, and gets the `record` beside each screen for it.
+  A write without `saw` in its record acted on no screen that the connection got, or on one
+  of an app that the client may not use. The argument itself is in `args` as the caller
   sent it.
 - `content` is the hash of [the content](#the-content-of-an-op) of the
   same op.
@@ -147,7 +149,7 @@ record, and the place of a touch is not in it at all. The owner keeps them in cl
 | `args` | The arguments that the record holds as keyed hashes, and the places `x` and `y`, `at`, `from` and `to`. The text of `input.text` is here only when the owner saw that its field is no password field. A step of a selector has no `text` when its `class` is an input field or its whole text is the `•••` that Android shows for a password, with or without the last letter, since the length of a password is in it |
 | `touched` | The text, the description and the `bounds` of the node that a tap, a swipe or a typed text went to. The text of an input field and a text of `•••` are left out, for the same reason. An op that names a point has none |
 | `password` | `true` when the text went to a password field |
-| `read` | The `app` and the nodes that the answer held, with each field that is not empty or false. A node of another app names its `package`. A password field has no text, and `password` is `true` |
+| `read` | The `app` and the nodes that the answer held, with each field that is not empty or false. The `element` of a node and the `before` of a client's answer are not here. The record of `saw` has the nodes of `before`. A node of another app names its `package`. A password field has no text, and `password` is `true` |
 | `matches` | The nodes of an `ambiguous` or a `disabled` answer, like `read` |
 | `picture` | For `screen.capture`, the `sha256` of the JPEG, its size in `bytes`, its `width` and `height`, and the `top` and the `screen` of the phone that it shows, in the phone's pixels |
 | `output` | For `device.shell`, the `sha256` and the size in `bytes` of the file that holds its standard output and its standard error. An op that gave neither has none |

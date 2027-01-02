@@ -157,16 +157,20 @@ adapter, a lease of the CLI and two ops of an agent, in 3088 states. It
 checks the order, and that everyone who waits gets the turn. The order of five
 waiting parties would multiply the states of the write turn by up to 326.
 
-`spec/shown_screen.qnt` models what lies between an agent and that count:
-two conversations on one client of [the MCP adapter](mcp.md#the-mcp-adapter), its
-table of named screens, calls that overlap, answers that never arrive,
-another writer, and a restart of the adapter. `writesOnAGottenScreen` says
-that a write runs only when its conversation got a screen of the current
-version, so no other write followed that screen. TLC checks it in 784566
-distinct states, with three writes and four screens.
-`spec/shown_screen_test.qnt` shows the traces that break it when the adapter
-keeps one last read per client, as it did, and when the names are a counter
-that starts again with the adapter.
+`spec/shown_screen.qnt` models what lies between a client and that count: two
+conversations on one client and one on another, the owner's [table of named
+screens](owner.md#the-screens-of-a-client), calls that overlap, answers that never
+arrive, another writer, a right that goes away, a screen that drops out of the table, and
+a restart of the owner. A conversation may name a screen of the other client, as if it
+had guessed the name. `writesOnAGottenScreen` says that a write runs only when its
+conversation got a screen of the current version, so no other write followed that screen.
+`writesOnNoScreenFromBeforeALoss` says that the client got that screen under the rights
+that it has now. TLC checks both in 1707364 distinct states, with two writes, three
+screens and one loss for each client.
+`spec/shown_screen_test.qnt` shows the trace that breaks one of them when a write takes
+the last screen of its client and names none, when all clients share a table, when the
+names are a counter that starts again with the owner, when a loss keeps the table, and
+when a read that began before the loss puts its screen into the new table.
 
 `spec/write_turn_test.qnt` shows the traces that break the properties when
 `draining`, the stored `returning`, the stop of the server, or the turn of

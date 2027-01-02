@@ -114,9 +114,12 @@ refused or misread: an op or an argument that goes away or is renamed, a
 kind that changes, an argument that becomes required, or a peer that may no
 longer call an op. A new op, a new optional argument, or a new peer of an op
 keeps it. `token` of `hello`, the peers of a client, and `clients` in the
-result of `access.list` came this way. `adapter` of `hello` is optional since then,
-because a client has no name to say, and the owner still refuses a `hello` on
-`owner.sock` without it. A `claim` on an op keeps it too. It changes no request and no
+result of `access.list` came this way. So did `screen` and `element` on the writes and
+`name`, `element` and `before` in the results, which only a client sends and gets.
+`adapter` of `hello` is optional since then, because a client has no name to say, and the owner still refuses a `hello` on
+`owner.sock` without it. `version` in the results of the reads, `capture` of
+`screen.capture` and `selector` of `input.text` are optional for the same reason. Every
+caller on `owner.sock` still gets the first two and has to send the third. A `claim` on an op keeps it too. It changes no request and no
 result, and the host's config, which the version cannot describe, decides
 whom the owner refuses. A new version would make every adapter fail at
 `hello` until it is rebuilt, the adapters that act on nothing included.
@@ -228,7 +231,7 @@ whenever the owner named one.
 | --- | --- |
 | `lease` | needs a lease of its connection, and runs inside that lease's turn |
 | `lease or alone` | runs inside a lease of its connection; a client, and an adapter with `screen` and no lease, may run it alone. It then waits for the turn, has it for this op, and begins or goes on with [the adapter's hold](../docs/design/screen.md#the-hold-of-an-agent) |
-| `lease or seen` | runs inside a lease of its connection; a client, and an adapter with `screen` and no lease, may run it alone with `seen`, in its hold too, and the owner refuses it with `stale` when another write ran since that version |
+| `lease or seen` | runs inside a lease of its connection; an adapter with `screen` and no lease may run it alone with `seen`, and a client with the name of a `screen`, in its hold too, and the owner refuses it with `stale` when another write ran since that version |
 | `takes` | waits for the turn and holds it: `lease.open` until the lease ends, `device.reconcile` for one run, `device.shell` for one command, `notifications.act` for one action, unless the adapter that calls it holds the lease: the action is then an op of that lease |
 | `none` | neither waits for the turn nor holds it |
 
@@ -288,6 +291,7 @@ that:
 - while a reconcile run holds the turn, an op whose turn is `takes`, and an
   op of an adapter with `screen` that runs alone, does not answer and writes
   nothing until the run ends, and every other op answers;
+- an example with `screen` is sent by a client that got a screen of that name;
 - the values of each example have the listed kinds, a value of another kind
   is refused, and no op reads an argument that is not listed;
 - the record of each example keeps each argument by its rule;
