@@ -128,8 +128,8 @@ TEXTS = {
     ),
     "ended_missed": Text(
         ("detail",),
-        "The voice program stopped while the phone rang, so the agent did not answer."
-        " Nobody knows whether a person took the call.",
+        "The call was over before the agent answered it. Nobody knows whether a person"
+        " took the call.",
     ),
     "ended_lost": Text(("detail",), "The call broke off. {detail}"),
     "result": Text(

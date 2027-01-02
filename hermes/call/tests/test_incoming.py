@@ -106,7 +106,7 @@ class Unanswered(PhoneCase):
     async def test_a_call_that_nobody_answered_is_told_without_a_session(self):
         for why, detail, named in (
             ("not_answered", "stt", "did not work"),
-            ("missed", None, "stopped while the phone rang"),
+            ("missed", None, "was over before the agent answered"),
         ):
             with self.subTest(why=why):
                 await self.voice.goes_unanswered(why, detail, CALLER)

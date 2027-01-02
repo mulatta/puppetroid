@@ -15,6 +15,7 @@ class Noted:
     id: str
     number: str | None = field(repr=False)
     time: int
+    told: bool = False
 
 
 class Note:

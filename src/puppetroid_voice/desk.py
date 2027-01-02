@@ -1,11 +1,11 @@
 import asyncio
-from collections.abc import AsyncGenerator, Callable, Generator, Mapping
+from collections.abc import AsyncGenerator, Callable, Generator, Iterable, Mapping
 from contextlib import (
     AbstractAsyncContextManager,
     asynccontextmanager,
     contextmanager,
 )
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from time import time
 from typing import Literal
 
@@ -77,8 +77,9 @@ class Desk:
         self._took = took
         self._note = note or Note(None)
         self._rings: dict[str, Noted] = {}
-        self._told: set[str] = set()
+        self._held: set[str] = set()
         self._missed: list[Noted] = []
+        self._telling: asyncio.Task[None] | None = None
         self._keys: Mapping[str, Credential] = {}
         self._incoming: Brief | None = None
         self._present = False
@@ -108,35 +109,52 @@ class Desk:
         while True:
             while (brief := self._answering()) is None:
                 await self._news.wait()
-            if (noted := self._rings.get(ring.id)) is None:
+            noted = self._rings.get(ring.id)
+            if noted is None or noted.told:
                 return
+            self._held.add(ring.id)
             fault = await self._vendors.fault(brief)
             if self._answering() is brief:
                 break
+            self._frees(noted)
         call = Conversation(
             brief, self.feed.tell, "incoming", ring.number, began=noted.time
         )
         if fault is None:
             self._begins(call, ring.answer())
             return
+        if self._frees(noted):
+            return
         self._keeps(call)
         call.misses("not_answered", fault)
-        self._told.add(ring.id)
+        self._rings[ring.id] = replace(noted, told=True)
         self._notes()
 
+    def _frees(self, noted: Noted) -> bool:
+        self._held.discard(noted.id)
+        if noted.id in self._rings:
+            return False
+        self._misses([noted])
+        return True
+
     async def _follows_rings(self) -> None:
-        is_first = True
         async for rings in self._line.ringing():
             self._sees(rings)
             there = {ring.id for ring in rings}
-            over = [one for id, one in self._rings.items() if id not in there]
+            self._misses(
+                one
+                for id, one in self._rings.items()
+                if id not in there and not one.told and id not in self._held
+            )
             self._rings = {id: self._rings[id] for id in there}
-            self._told &= there
-            if is_first and over:
-                self._missed = over
-                self._group.create_task(self._tells_missed())
-            is_first = False
+            self._held &= there
             self._notes()
+
+    def _misses(self, over: Iterable[Noted]) -> None:
+        self._missed += over
+        if self._missed and (self._telling is None or self._telling.done()):
+            self._telling = self._group.create_task(self._tells_missed())
+        self._notes()
 
     def _sees(self, rings: list[Ring]) -> None:
         for ring in rings:
@@ -144,12 +162,11 @@ class Desk:
         self._notes()
 
     def _notes(self) -> None:
-        untold = [one for id, one in self._rings.items() if id not in self._told]
-        self._note.write([*self._missed, *untold])
+        self._note.write([*self._missed, *self._rings.values()])
 
     async def _tells_missed(self) -> None:
         while self._missed:
-            while (brief := self._incoming_now()) is None:
+            while (brief := self._answering()) is None:
                 await self._news.wait()
             ring = self._missed.pop(0)
             call = Conversation(
