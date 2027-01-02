@@ -903,12 +903,17 @@
         "seen": {
           "kind": "integer",
           "audit": "plain",
-          "description": "The `version` of the screen that the caller saw last. Only a client, which has to, and an adapter with the whole screen or with a list of apps send it, and only outside a lease. See [A phone op outside a lease](../design/screen.md#a-phone-op-outside-a-lease)."
+          "description": "The `version` of the screen that the caller saw last. Only an adapter with the whole screen or with a list of apps sends it, and only outside a lease. See [A phone op outside a lease](../design/screen.md#a-phone-op-outside-a-lease). A client sends `screen` instead."
         },
         "saw": {
           "kind": "integer",
           "audit": "plain",
-          "description": "The `record` of the answer that showed the screen on which the caller acts, or null for none. The audit links the two. Without `saw`, the owner takes the last screen that the connection got. A `record` that this connection did not get is not linked, and the write runs. For a client, each connection that came with its token counts as this connection."
+          "description": "The `record` of the answer that showed the screen on which the caller acts, or null for none. The audit links the two. Without `saw`, the owner takes the last screen that the connection got. A `record` that this connection did not get is not linked, and the write runs. For a client, the owner knows it from `screen`."
+        },
+        "screen": {
+          "kind": "string",
+          "audit": "private",
+          "description": "The `name` of the screen on which a client acts. A client sends it with each write, and the owner finds the version and the record of that screen. Every other caller leaves it out. See [The screens of a client](../design/owner.md#the-screens-of-a-client)."
         },
         "then": {
           "kind": "string",
@@ -950,7 +955,11 @@
         },
         "version": {
           "kind": "integer",
-          "description": "With the reason `stale` or `outside_grant`, or with `unread` `outside_grant`, the count of the writes that ran on the device."
+          "description": "With the reason `stale` or `outside_grant`, or with `unread` `outside_grant`, the count of the writes that ran on the device. A client never gets it."
+        },
+        "name": {
+          "kind": "string",
+          "description": "For a client, with the reason `outside_grant` or with `unread` `outside_grant`: the name of this screen, for its next write."
         },
         "popup": {
           "kind": "string",
@@ -958,7 +967,7 @@
         },
         "screen": {
           "kind": "object",
-          "description": "With `then`, what the owner read after the write: `nodes`, `package`, `version`, and `rested`, which says whether the screen came to rest within `rest`."
+          "description": "With `then`, what the owner read after the write: `nodes`, `package`, `version`, and `rested`, which says whether the screen came to rest within `rest`. A client gets `name` in place of `version`, an `element` on each node that has one, and `before`: the `package` and the `nodes` of the screen that it named, when it got all of them and the line has room."
         },
         "unread": {
           "kind": "string",
@@ -966,12 +975,18 @@
         },
         "record": {
           "kind": "integer",
-          "description": "For a client, or an adapter with the whole screen or a list of apps, when the result shows nodes or a picture: the `id` of its audit record. A write on this screen gives it back as `saw`."
+          "description": "For an adapter with the whole screen or a list of apps, when the result shows nodes or a picture: the `id` of its audit record. A write on this screen gives it back as `saw`."
         }
-      }
+      },
+      "refusals": [
+        {
+          "reason": "unknown_screen",
+          "description": "The client sent no `screen`, or no screen that it got lately has this name."
+        }
+      ]
     },
     "screen.read": {
-      "description": "Returns the `nodes` of the screen in document order, the `package` of the window that it read, and `version`. While an app is in front that the caller may not use, the op answers the `outcome` `failed`, the `reason` `outside_grant` and `version`, and none of its other fields. See [The apps of an adapter](../design/screen.md#the-apps-of-an-adapter).",
+      "description": "Returns the `nodes` of the screen in document order, the `package` of the window that it read, and `version`. While an app is in front that the caller may not use, the op answers the `outcome` `failed`, the `reason` `outside_grant` and `version`, or for a client `name` in place of `version`, and none of its other fields. See [The apps of an adapter](../design/screen.md#the-apps-of-an-adapter).",
       "peers": [
         "screen",
         "cli",
@@ -995,7 +1010,7 @@
         "nodes": {
           "kind": "array",
           "required": true,
-          "description": "The nodes, in document order."
+          "description": "The nodes, in document order. For a client, a node that can be tapped, edited or checked has an `element`, its number, when the owner can name it alone."
         },
         "package": {
           "kind": "string",
@@ -1004,17 +1019,20 @@
         },
         "version": {
           "kind": "integer",
-          "required": true,
-          "description": "The count of the writes that ran on the device. See [A phone op outside a lease](../design/screen.md#a-phone-op-outside-a-lease)."
+          "description": "The count of the writes that ran on the device. See [A phone op outside a lease](../design/screen.md#a-phone-op-outside-a-lease). A client gets `name` instead."
+        },
+        "name": {
+          "kind": "string",
+          "description": "For a client, in place of `version`: the name of this screen, for its next write. See [The screens of a client](../design/owner.md#the-screens-of-a-client)."
         },
         "record": {
           "kind": "integer",
-          "description": "For a client, or an adapter with the whole screen or a list of apps, when the result shows nodes or a picture: the `id` of its audit record. A write on this screen gives it back as `saw`."
+          "description": "For an adapter with the whole screen or a list of apps, when the result shows nodes or a picture: the `id` of its audit record. A write on this screen gives it back as `saw`."
         }
       }
     },
     "screen.wait": {
-      "description": "Waits until the node that `selector` names is `present` or `absent`, or until the screen is `idle`. While an app is in front that the caller may not use, the op answers the `outcome` `failed`, the `reason` `outside_grant` and `version`, and none of its other fields. See [The apps of an adapter](../design/screen.md#the-apps-of-an-adapter).",
+      "description": "Waits until the node that `selector` names is `present` or `absent`, or until the screen is `idle`. While an app is in front that the caller may not use, the op answers the `outcome` `failed`, the `reason` `outside_grant` and `version`, or for a client `name` in place of `version`, and none of its other fields. See [The apps of an adapter](../design/screen.md#the-apps-of-an-adapter).",
       "peers": [
         "screen",
         "cli",
@@ -1058,17 +1076,20 @@
         },
         "version": {
           "kind": "integer",
-          "required": true,
-          "description": "The count of the writes that ran on the device. See [A phone op outside a lease](../design/screen.md#a-phone-op-outside-a-lease)."
+          "description": "The count of the writes that ran on the device. See [A phone op outside a lease](../design/screen.md#a-phone-op-outside-a-lease). A client gets none."
+        },
+        "name": {
+          "kind": "string",
+          "description": "For a client, with the reason `outside_grant`: the name of this screen, for its next write."
         },
         "record": {
           "kind": "integer",
-          "description": "For a client, or an adapter with the whole screen or a list of apps, when the result shows nodes or a picture: the `id` of its audit record. A write on this screen gives it back as `saw`."
+          "description": "For an adapter with the whole screen or a list of apps, when the result shows nodes or a picture: the `id` of its audit record. A write on this screen gives it back as `saw`."
         }
       }
     },
     "screen.info": {
-      "description": "Returns the `width` and `height` of the display in pixels, its `rotation` in quarter turns from the natural orientation, the `package` of the window in front, and `version`. While an app is in front that the caller may not use, the op answers the `outcome` `failed`, the `reason` `outside_grant` and `version`, and none of its other fields. See [The apps of an adapter](../design/screen.md#the-apps-of-an-adapter).",
+      "description": "Returns the `width` and `height` of the display in pixels, its `rotation` in quarter turns from the natural orientation, the `package` of the window in front, and `version`. While an app is in front that the caller may not use, the op answers the `outcome` `failed`, the `reason` `outside_grant` and `version`, or for a client `name` in place of `version`, and none of its other fields. See [The apps of an adapter](../design/screen.md#the-apps-of-an-adapter).",
       "peers": [
         "screen",
         "cli",
@@ -1099,8 +1120,11 @@
         },
         "version": {
           "kind": "integer",
-          "required": true,
-          "description": "The count of the writes that ran on the device. See [A phone op outside a lease](../design/screen.md#a-phone-op-outside-a-lease)."
+          "description": "The count of the writes that ran on the device. See [A phone op outside a lease](../design/screen.md#a-phone-op-outside-a-lease). A client gets none."
+        },
+        "name": {
+          "kind": "string",
+          "description": "For a client, with the reason `outside_grant`: the name of this screen, for its next write."
         }
       }
     },
@@ -1115,8 +1139,7 @@
       "result": {
         "capture": {
           "kind": "string",
-          "required": true,
-          "description": "The ID of the picture, for `at` of `input.tap`. Only the newest picture of an adapter or a client takes a tap."
+          "description": "The ID of the picture, for `at` of `input.tap`. Only the newest picture of an adapter takes a tap. A client gets `name` instead."
         },
         "picture": {
           "kind": "string",
@@ -1140,17 +1163,20 @@
         },
         "version": {
           "kind": "integer",
-          "required": true,
-          "description": "The count of the writes that ran on the device. See [A phone op outside a lease](../design/screen.md#a-phone-op-outside-a-lease)."
+          "description": "The count of the writes that ran on the device. See [A phone op outside a lease](../design/screen.md#a-phone-op-outside-a-lease). A client gets `name` instead."
+        },
+        "name": {
+          "kind": "string",
+          "description": "For a client, in place of `version`: the name of this screen, for its next write. See [The screens of a client](../design/owner.md#the-screens-of-a-client)."
         },
         "record": {
           "kind": "integer",
-          "description": "For a client, or an adapter with the whole screen or a list of apps, when the result shows nodes or a picture: the `id` of its audit record. A write on this screen gives it back as `saw`."
+          "description": "For an adapter with the whole screen or a list of apps, when the result shows nodes or a picture: the `id` of its audit record. A write on this screen gives it back as `saw`."
         }
       }
     },
     "screen.toast": {
-      "description": "Returns the `text` of the last toast since the server started, or null, and `version`. While an app is in front that the caller may not use, the op answers the `outcome` `failed`, the `reason` `outside_grant` and `version`, and none of its other fields. See [The apps of an adapter](../design/screen.md#the-apps-of-an-adapter). The op is refused to an adapter or a client with a list of apps, because the server does not keep which app showed the toast.",
+      "description": "Returns the `text` of the last toast since the server started, or null, and `version`. While an app is in front that the caller may not use, the op answers the `outcome` `failed`, the `reason` `outside_grant` and `version`, or for a client `name` in place of `version`, and none of its other fields. See [The apps of an adapter](../design/screen.md#the-apps-of-an-adapter). The op is refused to an adapter or a client with a list of apps, because the server does not keep which app showed the toast.",
       "peers": [
         "screen",
         "cli",
@@ -1171,8 +1197,11 @@
         },
         "version": {
           "kind": "integer",
-          "required": true,
-          "description": "The count of the writes that ran on the device. See [A phone op outside a lease](../design/screen.md#a-phone-op-outside-a-lease)."
+          "description": "The count of the writes that ran on the device. See [A phone op outside a lease](../design/screen.md#a-phone-op-outside-a-lease). A client gets none."
+        },
+        "name": {
+          "kind": "string",
+          "description": "For a client, with the reason `outside_grant`: the name of this screen, for its next write."
         }
       }
     },
@@ -1220,12 +1249,17 @@
         "seen": {
           "kind": "integer",
           "audit": "plain",
-          "description": "The `version` of the screen that the caller saw last. Only a client, which has to, and an adapter with the whole screen or with a list of apps send it, and only outside a lease. See [A phone op outside a lease](../design/screen.md#a-phone-op-outside-a-lease)."
+          "description": "The `version` of the screen that the caller saw last. Only an adapter with the whole screen or with a list of apps sends it, and only outside a lease. See [A phone op outside a lease](../design/screen.md#a-phone-op-outside-a-lease). A client sends `screen` instead."
         },
         "saw": {
           "kind": "integer",
           "audit": "plain",
-          "description": "The `record` of the answer that showed the screen on which the caller acts, or null for none. The audit links the two. Without `saw`, the owner takes the last screen that the connection got. A `record` that this connection did not get is not linked, and the write runs. For a client, each connection that came with its token counts as this connection."
+          "description": "The `record` of the answer that showed the screen on which the caller acts, or null for none. The audit links the two. Without `saw`, the owner takes the last screen that the connection got. A `record` that this connection did not get is not linked, and the write runs. For a client, the owner knows it from `screen`."
+        },
+        "screen": {
+          "kind": "string",
+          "audit": "private",
+          "description": "The `name` of the screen on which a client acts. A client sends it with each write, and the owner finds the version and the record of that screen. Every other caller leaves it out. See [The screens of a client](../design/owner.md#the-screens-of-a-client)."
         },
         "then": {
           "kind": "string",
@@ -1267,7 +1301,11 @@
         },
         "version": {
           "kind": "integer",
-          "description": "With the reason `stale` or `outside_grant`, or with `unread` `outside_grant`, the count of the writes that ran on the device."
+          "description": "With the reason `stale` or `outside_grant`, or with `unread` `outside_grant`, the count of the writes that ran on the device. A client never gets it."
+        },
+        "name": {
+          "kind": "string",
+          "description": "For a client, with the reason `outside_grant` or with `unread` `outside_grant`: the name of this screen, for its next write."
         },
         "popup": {
           "kind": "string",
@@ -1275,7 +1313,7 @@
         },
         "screen": {
           "kind": "object",
-          "description": "With `then`, what the owner read after the write: `nodes`, `package`, `version`, and `rested`, which says whether the screen came to rest within `rest`."
+          "description": "With `then`, what the owner read after the write: `nodes`, `package`, `version`, and `rested`, which says whether the screen came to rest within `rest`. A client gets `name` in place of `version`, an `element` on each node that has one, and `before`: the `package` and the `nodes` of the screen that it named, when it got all of them and the line has room."
         },
         "unread": {
           "kind": "string",
@@ -1287,9 +1325,15 @@
         },
         "record": {
           "kind": "integer",
-          "description": "For a client, or an adapter with the whole screen or a list of apps, when the result shows nodes or a picture: the `id` of its audit record. A write on this screen gives it back as `saw`."
+          "description": "For an adapter with the whole screen or a list of apps, when the result shows nodes or a picture: the `id` of its audit record. A write on this screen gives it back as `saw`."
         }
-      }
+      },
+      "refusals": [
+        {
+          "reason": "unknown_screen",
+          "description": "The client sent no `screen`, or no screen that it got lately has this name."
+        }
+      ]
     },
     "input.tap": {
       "description": "Taps the centre of the node that `selector` names, the point `x` and `y` of the phone, or the point `at` of a picture. With a selector, the owner waits until the screen is at rest. With `at`, it touches nothing and answers `stale` unless the window in front is still the one of the picture. A long press holds for 1 second.",
@@ -1303,7 +1347,7 @@
         "selector": {
           "kind": "selector",
           "audit": "selector",
-          "description": "The node to tap. The request brings one of `selector`, `x` and `y`, and `at`."
+          "description": "The node to tap. The request brings one of `selector`, `x` and `y`, and `at`, or a client `element`."
         },
         "x": {
           "kind": "integer",
@@ -1318,7 +1362,7 @@
         "at": {
           "kind": "object",
           "audit": "place",
-          "description": "A point of a picture: `capture`, the ID that `screen.capture` returned, and `x` and `y`, whole numbers of pixels of that picture from its upper left corner. It goes with `seen` and not with `long`. The owner converts the point to the phone's pixels and refuses one outside the picture. Right before the touch it answers `failed` with `stale` when the app in front, a window, the size or the rotation differs from the picture, or when the adapter took a newer one. It does not notice a change inside the same window. See [A tap at a point of a picture](../design/screen.md#a-tap-at-a-point-of-a-picture)."
+          "description": "A point of a picture: `capture`, the ID that `screen.capture` returned and that a client leaves out, and `x` and `y`, whole numbers of pixels of that picture from its upper left corner. It goes with `seen`, or with the `screen` of a client, and not with `long`. The owner converts the point to the phone's pixels and refuses one outside the picture. Right before the touch it answers `failed` with `stale` when the app in front, a window, the size or the rotation differs from the picture, or when an adapter took a newer one. It does not notice a change inside the same window. See [A tap at a point of a picture](../design/screen.md#a-tap-at-a-point-of-a-picture)."
         },
         "long": {
           "kind": "boolean",
@@ -1329,12 +1373,22 @@
         "seen": {
           "kind": "integer",
           "audit": "plain",
-          "description": "The `version` of the screen that the caller saw last. Only a client, which has to, and an adapter with the whole screen or with a list of apps send it, and only outside a lease. See [A phone op outside a lease](../design/screen.md#a-phone-op-outside-a-lease)."
+          "description": "The `version` of the screen that the caller saw last. Only an adapter with the whole screen or with a list of apps sends it, and only outside a lease. See [A phone op outside a lease](../design/screen.md#a-phone-op-outside-a-lease). A client sends `screen` instead."
         },
         "saw": {
           "kind": "integer",
           "audit": "plain",
-          "description": "The `record` of the answer that showed the screen on which the caller acts, or null for none. The audit links the two. Without `saw`, the owner takes the last screen that the connection got. A `record` that this connection did not get is not linked, and the write runs. For a client, each connection that came with its token counts as this connection."
+          "description": "The `record` of the answer that showed the screen on which the caller acts, or null for none. The audit links the two. Without `saw`, the owner takes the last screen that the connection got. A `record` that this connection did not get is not linked, and the write runs. For a client, the owner knows it from `screen`."
+        },
+        "screen": {
+          "kind": "string",
+          "audit": "private",
+          "description": "The `name` of the screen on which a client acts. A client sends it with each write, and the owner finds the version and the record of that screen. Every other caller leaves it out. See [The screens of a client](../design/owner.md#the-screens-of-a-client)."
+        },
+        "element": {
+          "kind": "integer",
+          "audit": "plain",
+          "description": "The `element` of a node on a screen that the client got, in place of `selector`. For a client only."
         },
         "then": {
           "kind": "string",
@@ -1376,7 +1430,11 @@
         },
         "version": {
           "kind": "integer",
-          "description": "With the reason `stale` or `outside_grant`, or with `unread` `outside_grant`, the count of the writes that ran on the device."
+          "description": "With the reason `stale` or `outside_grant`, or with `unread` `outside_grant`, the count of the writes that ran on the device. A client never gets it."
+        },
+        "name": {
+          "kind": "string",
+          "description": "For a client, with the reason `outside_grant` or with `unread` `outside_grant`: the name of this screen, for its next write."
         },
         "popup": {
           "kind": "string",
@@ -1384,7 +1442,7 @@
         },
         "screen": {
           "kind": "object",
-          "description": "With `then`, what the owner read after the write: `nodes`, `package`, `version`, and `rested`, which says whether the screen came to rest within `rest`."
+          "description": "With `then`, what the owner read after the write: `nodes`, `package`, `version`, and `rested`, which says whether the screen came to rest within `rest`. A client gets `name` in place of `version`, an `element` on each node that has one, and `before`: the `package` and the `nodes` of the screen that it named, when it got all of them and the line has room."
         },
         "unread": {
           "kind": "string",
@@ -1392,9 +1450,23 @@
         },
         "record": {
           "kind": "integer",
-          "description": "For a client, or an adapter with the whole screen or a list of apps, when the result shows nodes or a picture: the `id` of its audit record. A write on this screen gives it back as `saw`."
+          "description": "For an adapter with the whole screen or a list of apps, when the result shows nodes or a picture: the `id` of its audit record. A write on this screen gives it back as `saw`."
         }
-      }
+      },
+      "refusals": [
+        {
+          "reason": "unknown_screen",
+          "description": "The client sent no `screen`, or no screen that it got lately has this name."
+        },
+        {
+          "reason": "unknown_element",
+          "description": "No screen that the client got lately has this `element`."
+        },
+        {
+          "reason": "no_picture",
+          "description": "The client sent `at`, and the `screen` that it named is no picture."
+        }
+      ]
     },
     "input.text": {
       "description": "Replaces the content of the field. It does not use the keyboard, so it takes any text.",
@@ -1408,8 +1480,7 @@
         "selector": {
           "kind": "selector",
           "audit": "selector",
-          "required": true,
-          "description": "The field."
+          "description": "The field. Required, unless a client sends `element`."
         },
         "text": {
           "kind": "string",
@@ -1420,12 +1491,22 @@
         "seen": {
           "kind": "integer",
           "audit": "plain",
-          "description": "The `version` of the screen that the caller saw last. Only a client, which has to, and an adapter with the whole screen or with a list of apps send it, and only outside a lease. See [A phone op outside a lease](../design/screen.md#a-phone-op-outside-a-lease)."
+          "description": "The `version` of the screen that the caller saw last. Only an adapter with the whole screen or with a list of apps sends it, and only outside a lease. See [A phone op outside a lease](../design/screen.md#a-phone-op-outside-a-lease). A client sends `screen` instead."
         },
         "saw": {
           "kind": "integer",
           "audit": "plain",
-          "description": "The `record` of the answer that showed the screen on which the caller acts, or null for none. The audit links the two. Without `saw`, the owner takes the last screen that the connection got. A `record` that this connection did not get is not linked, and the write runs. For a client, each connection that came with its token counts as this connection."
+          "description": "The `record` of the answer that showed the screen on which the caller acts, or null for none. The audit links the two. Without `saw`, the owner takes the last screen that the connection got. A `record` that this connection did not get is not linked, and the write runs. For a client, the owner knows it from `screen`."
+        },
+        "screen": {
+          "kind": "string",
+          "audit": "private",
+          "description": "The `name` of the screen on which a client acts. A client sends it with each write, and the owner finds the version and the record of that screen. Every other caller leaves it out. See [The screens of a client](../design/owner.md#the-screens-of-a-client)."
+        },
+        "element": {
+          "kind": "integer",
+          "audit": "plain",
+          "description": "The `element` of a node on a screen that the client got, in place of `selector`. For a client only."
         },
         "then": {
           "kind": "string",
@@ -1467,7 +1548,11 @@
         },
         "version": {
           "kind": "integer",
-          "description": "With the reason `stale` or `outside_grant`, or with `unread` `outside_grant`, the count of the writes that ran on the device."
+          "description": "With the reason `stale` or `outside_grant`, or with `unread` `outside_grant`, the count of the writes that ran on the device. A client never gets it."
+        },
+        "name": {
+          "kind": "string",
+          "description": "For a client, with the reason `outside_grant` or with `unread` `outside_grant`: the name of this screen, for its next write."
         },
         "popup": {
           "kind": "string",
@@ -1475,7 +1560,7 @@
         },
         "screen": {
           "kind": "object",
-          "description": "With `then`, what the owner read after the write: `nodes`, `package`, `version`, and `rested`, which says whether the screen came to rest within `rest`."
+          "description": "With `then`, what the owner read after the write: `nodes`, `package`, `version`, and `rested`, which says whether the screen came to rest within `rest`. A client gets `name` in place of `version`, an `element` on each node that has one, and `before`: the `package` and the `nodes` of the screen that it named, when it got all of them and the line has room."
         },
         "unread": {
           "kind": "string",
@@ -1483,9 +1568,19 @@
         },
         "record": {
           "kind": "integer",
-          "description": "For a client, or an adapter with the whole screen or a list of apps, when the result shows nodes or a picture: the `id` of its audit record. A write on this screen gives it back as `saw`."
+          "description": "For an adapter with the whole screen or a list of apps, when the result shows nodes or a picture: the `id` of its audit record. A write on this screen gives it back as `saw`."
         }
-      }
+      },
+      "refusals": [
+        {
+          "reason": "unknown_screen",
+          "description": "The client sent no `screen`, or no screen that it got lately has this name."
+        },
+        {
+          "reason": "unknown_element",
+          "description": "No screen that the client got lately has this `element`."
+        }
+      ]
     },
     "input.key": {
       "description": "Presses the key `back`, `home`, or `enter`.",
@@ -1510,12 +1605,17 @@
         "seen": {
           "kind": "integer",
           "audit": "plain",
-          "description": "The `version` of the screen that the caller saw last. Only a client, which has to, and an adapter with the whole screen or with a list of apps send it, and only outside a lease. See [A phone op outside a lease](../design/screen.md#a-phone-op-outside-a-lease)."
+          "description": "The `version` of the screen that the caller saw last. Only an adapter with the whole screen or with a list of apps sends it, and only outside a lease. See [A phone op outside a lease](../design/screen.md#a-phone-op-outside-a-lease). A client sends `screen` instead."
         },
         "saw": {
           "kind": "integer",
           "audit": "plain",
-          "description": "The `record` of the answer that showed the screen on which the caller acts, or null for none. The audit links the two. Without `saw`, the owner takes the last screen that the connection got. A `record` that this connection did not get is not linked, and the write runs. For a client, each connection that came with its token counts as this connection."
+          "description": "The `record` of the answer that showed the screen on which the caller acts, or null for none. The audit links the two. Without `saw`, the owner takes the last screen that the connection got. A `record` that this connection did not get is not linked, and the write runs. For a client, the owner knows it from `screen`."
+        },
+        "screen": {
+          "kind": "string",
+          "audit": "private",
+          "description": "The `name` of the screen on which a client acts. A client sends it with each write, and the owner finds the version and the record of that screen. Every other caller leaves it out. See [The screens of a client](../design/owner.md#the-screens-of-a-client)."
         },
         "then": {
           "kind": "string",
@@ -1557,7 +1657,11 @@
         },
         "version": {
           "kind": "integer",
-          "description": "With the reason `stale` or `outside_grant`, or with `unread` `outside_grant`, the count of the writes that ran on the device."
+          "description": "With the reason `stale` or `outside_grant`, or with `unread` `outside_grant`, the count of the writes that ran on the device. A client never gets it."
+        },
+        "name": {
+          "kind": "string",
+          "description": "For a client, with the reason `outside_grant` or with `unread` `outside_grant`: the name of this screen, for its next write."
         },
         "popup": {
           "kind": "string",
@@ -1565,7 +1669,7 @@
         },
         "screen": {
           "kind": "object",
-          "description": "With `then`, what the owner read after the write: `nodes`, `package`, `version`, and `rested`, which says whether the screen came to rest within `rest`."
+          "description": "With `then`, what the owner read after the write: `nodes`, `package`, `version`, and `rested`, which says whether the screen came to rest within `rest`. A client gets `name` in place of `version`, an `element` on each node that has one, and `before`: the `package` and the `nodes` of the screen that it named, when it got all of them and the line has room."
         },
         "unread": {
           "kind": "string",
@@ -1573,9 +1677,15 @@
         },
         "record": {
           "kind": "integer",
-          "description": "For a client, or an adapter with the whole screen or a list of apps, when the result shows nodes or a picture: the `id` of its audit record. A write on this screen gives it back as `saw`."
+          "description": "For an adapter with the whole screen or a list of apps, when the result shows nodes or a picture: the `id` of its audit record. A write on this screen gives it back as `saw`."
         }
-      }
+      },
+      "refusals": [
+        {
+          "reason": "unknown_screen",
+          "description": "The client sent no `screen`, or no screen that it got lately has this name."
+        }
+      ]
     },
     "input.swipe": {
       "description": "Swipes from one point to another, or across the node that `selector` names in a `direction`. With a selector, the owner waits until the screen is at rest and resolves the node as `input.tap` does. The finger then moves the way `direction` names through the middle of the node, from a fifth of its width or height inside one edge to a fifth inside the other, in 300 ms.",
@@ -1622,12 +1732,22 @@
         "seen": {
           "kind": "integer",
           "audit": "plain",
-          "description": "The `version` of the screen that the caller saw last. Only a client, which has to, and an adapter with the whole screen or with a list of apps send it, and only outside a lease. See [A phone op outside a lease](../design/screen.md#a-phone-op-outside-a-lease)."
+          "description": "The `version` of the screen that the caller saw last. Only an adapter with the whole screen or with a list of apps sends it, and only outside a lease. See [A phone op outside a lease](../design/screen.md#a-phone-op-outside-a-lease). A client sends `screen` instead."
         },
         "saw": {
           "kind": "integer",
           "audit": "plain",
-          "description": "The `record` of the answer that showed the screen on which the caller acts, or null for none. The audit links the two. Without `saw`, the owner takes the last screen that the connection got. A `record` that this connection did not get is not linked, and the write runs. For a client, each connection that came with its token counts as this connection."
+          "description": "The `record` of the answer that showed the screen on which the caller acts, or null for none. The audit links the two. Without `saw`, the owner takes the last screen that the connection got. A `record` that this connection did not get is not linked, and the write runs. For a client, the owner knows it from `screen`."
+        },
+        "screen": {
+          "kind": "string",
+          "audit": "private",
+          "description": "The `name` of the screen on which a client acts. A client sends it with each write, and the owner finds the version and the record of that screen. Every other caller leaves it out. See [The screens of a client](../design/owner.md#the-screens-of-a-client)."
+        },
+        "element": {
+          "kind": "integer",
+          "audit": "plain",
+          "description": "The `element` of a node on a screen that the client got, in place of `selector`. For a client only."
         },
         "then": {
           "kind": "string",
@@ -1669,7 +1789,11 @@
         },
         "version": {
           "kind": "integer",
-          "description": "With the reason `stale` or `outside_grant`, or with `unread` `outside_grant`, the count of the writes that ran on the device."
+          "description": "With the reason `stale` or `outside_grant`, or with `unread` `outside_grant`, the count of the writes that ran on the device. A client never gets it."
+        },
+        "name": {
+          "kind": "string",
+          "description": "For a client, with the reason `outside_grant` or with `unread` `outside_grant`: the name of this screen, for its next write."
         },
         "popup": {
           "kind": "string",
@@ -1677,7 +1801,7 @@
         },
         "screen": {
           "kind": "object",
-          "description": "With `then`, what the owner read after the write: `nodes`, `package`, `version`, and `rested`, which says whether the screen came to rest within `rest`."
+          "description": "With `then`, what the owner read after the write: `nodes`, `package`, `version`, and `rested`, which says whether the screen came to rest within `rest`. A client gets `name` in place of `version`, an `element` on each node that has one, and `before`: the `package` and the `nodes` of the screen that it named, when it got all of them and the line has room."
         },
         "unread": {
           "kind": "string",
@@ -1685,9 +1809,19 @@
         },
         "record": {
           "kind": "integer",
-          "description": "For a client, or an adapter with the whole screen or a list of apps, when the result shows nodes or a picture: the `id` of its audit record. A write on this screen gives it back as `saw`."
+          "description": "For an adapter with the whole screen or a list of apps, when the result shows nodes or a picture: the `id` of its audit record. A write on this screen gives it back as `saw`."
         }
-      }
+      },
+      "refusals": [
+        {
+          "reason": "unknown_screen",
+          "description": "The client sent no `screen`, or no screen that it got lately has this name."
+        },
+        {
+          "reason": "unknown_element",
+          "description": "No screen that the client got lately has this `element`."
+        }
+      ]
     },
     "device.observe": {
       "description": "Reads the phone's state. The result has the shape of a declaration, as [the CLI](../design/cli.md#cli) prints it for `observe`.",

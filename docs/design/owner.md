@@ -329,8 +329,8 @@ Before that the owner answers no other op. It compares the hash of the token
 with each hash of the config in constant time. A token that no client has gets
 an error with the `reason` `unknown_token`. The door is to open a connection for
 each request, so the owner keeps nothing of a client on its connection. The
-client's [hold](screen.md#the-hold-of-an-agent), its newest picture and the
-screens that it got stay when the connection closes.
+client's [hold](screen.md#the-hold-of-an-agent) and [the screens that it
+got](#the-screens-of-a-client) stay when the connection closes.
 
 These rights open these ops:
 
@@ -346,8 +346,8 @@ These rights open these ops:
 
 - Every other op is refused to every client. A client opens no lease, because a
   lease belongs to a connection. It runs each phone op
-  [outside a lease](screen.md#a-phone-op-outside-a-lease), and each write carries
-  `seen`.
+  [outside a lease](screen.md#a-phone-op-outside-a-lease), and each write names
+  [the screen](#the-screens-of-a-client) that it acts on.
 - A list of `apps` holds a client as
   [it holds an adapter](screen.md#the-apps-of-an-adapter). `shell` goes past the
   list, because a command can do anything on the phone.
@@ -368,13 +368,67 @@ every other request for one, and each reload asks for a run too, so the run
 goes on without the client, which gets no findings.
 
 A reload that drops the client, or changes its token or its phone, closes its
-connections, and the ops that wait on them never run. The owner also drops the
-newest picture and the screens that the client got. When the client is gone,
-on another phone or without `apps`, its hold ends too.
+connections, and the ops that wait on them never run. A reload that
+changes anything of a client also drops [the screens that it
+got](#the-screens-of-a-client). When the client is gone, on another phone or without
+`apps`, its hold ends too.
 
 The token itself is in no record, no log line and no error. Before its `hello`
 worked, a connection leaves no record of its own. The owner counts the requests
 that it refused there in [one record for each minute](audit.md#the-audit).
+
+### The screens of a client
+
+Each answer that shows a client a screen gives the screen a `name` of five random
+letters. A client sends the name back as `screen` with each write, over any of its
+connections. It sends no version and no record ID. The owner finds both from the name.
+
+```json
+{"id":2,"op":"screen.read","args":{"all":true}}
+{"id":2,"ok":true,"result":{"name":"gvkqt","package":"org.example.notes","nodes":[{"text":"Send","element":1}]}}
+{"id":2,"op":"input.tap","args":{"screen":"gvkqt","element":1,"then":"read"}}
+```
+
+The nodes above leave out their other fields. The owner keeps one table for each client,
+with the last 64 screens that the client got. A screen that an answer could not hold, or
+that the audit did not keep, is none of them:
+
+- The `name`, the `version` that it stands for, and the ID of the record that holds
+  what the client saw. That record becomes the `saw` of the write.
+- The number of each node that acts, its `element`. A write names a node by
+  `element` in place of `selector`. The owner turns the number into a selector that
+  named this node alone on the screen that showed it, as [the MCP
+  adapter](mcp.md#the-mcp-adapter) does for its refs. A node keeps its number while one
+  of the 64 screens shows it, and a number never goes to another node. So a number of an
+  earlier screen still finds its node. Two reads that overlap may number one node twice,
+  and both numbers find it.
+- The nodes, when the client got the whole screen: a `screen.read` with `all` and
+  without `within`, or the `screen` after a write. The `screen` after the next write then
+  has them as `before`, so that the client can show only what changed. When the line
+  would be too long with `before`, the owner leaves `before` out.
+- For a picture, the window in front and the cut. A tap with `at` names the picture by
+  `screen` and gives `x` and `y` alone. Each picture in the table takes a tap
+  while nothing wrote to the phone and [the window is the
+  same](screen.md#a-tap-at-a-point-of-a-picture).
+
+While an app is in front that the client may not use, the answer has a `name` and
+nothing of the screen. The client can press home on that screen. That holds for
+`screen.wait` and `screen.info` too. They name no screen otherwise, and neither does a
+`stale` answer without a popup.
+
+The owner refuses a write with the `reason` `unknown_screen` and runs nothing when the
+table of the client has no screen of this name. That is so for a name that another client
+got, that came from an earlier start of the owner, or that 64 newer screens pushed out.
+It is also so for each name from before a reload that changed anything of the client: a
+right, the phone, or the token. The owner then starts an empty table. A read that began
+before the reload puts its screen into the old one. `unknown_element` and `no_picture`
+say that no screen in the table has the number, and that the named screen is no picture.
+
+A write on a known screen is `stale` when something wrote to the phone through the owner
+since then. The owner does not notice an app that redraws its own window.
+
+The owner keeps the nodes compressed. A screen of 1000 nodes takes about 530 kB as
+objects and 12 kB compressed.
 
 ## Maintenance ops
 

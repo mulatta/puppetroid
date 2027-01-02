@@ -94,6 +94,7 @@ from .phone import (
     Unknown,
 )
 from .reconcile import CommandFailed
+from .screens import Naming
 from .turn import Lease, LeaseError, Stale
 from .uiautomator import Uiautomator
 
@@ -267,7 +268,6 @@ class Connection:
         self.talk: Talk | None = None
         self.tasks: set[asyncio.Task[None]] = set()
         self.shown: dict[str | None, dict[int, None]] = {}
-        self.captures = owner.captures
 
     def send(self, message: Message) -> None:
         self.writer.write(encode(message))
@@ -285,14 +285,10 @@ class Connection:
         name = request.get("op")
         screened = isinstance(name, str) and name in SCREENED
         device = self.device(name, request.get("args")) if screened else None
-        witness = Witness() if screened else None
+        witness = self.new_witness() if screened else None
         evidence = witness or (Evidence() if name in CODED else None)
         if witness is not None:
-            args = request.get("args")
-            given = self.given(device)
-            last = next(reversed(given), None)
-            named = args.get("saw", last) if isinstance(args, dict) else last
-            witness.saw = named if type(named) is int and named in given else None
+            witness.saw = self.saw(device, request.get("args"))
         SCOPE.set(Scope(self.owner.audit, None, ran, evidence))
         try:
             response, kept = await self.answer(request, needed)
@@ -316,6 +312,9 @@ class Connection:
             line = encode(response)
         result = response.get("result")
         room = MAX_RESPONSE - (0 if witness is None else RECORD_ROOM)
+        after = result.get("screen") if isinstance(result, dict) else None
+        if len(line) > room and after and after.pop("before", None):
+            line = encode(response)
         if len(line) > room and isinstance(result, dict) and "screen" in result:
             del result["screen"]
             result["unread"] = "too_large"
@@ -339,12 +338,9 @@ class Connection:
             result["record"] = written
             line = encode(response)
         lost = await asyncio.wrap_future(self.owner.audit.settled(written))
-        if lost is None and witness is not None and witness.showed_screen():
-            self.give(device, written)
-            self.pictured(device, witness, written)
-            if isinstance(result, dict) and self.leaseless():
-                result["record"] = written
-                line = encode(response)
+        record = written if lost is None else None
+        if witness is not None and self.settled(device, witness, result, record):
+            line = encode(response)
         if lost is not None and response["ok"]:
             if isinstance(result, dict) and "outcome" in result:
                 if witness is not None and witness.shown:
@@ -362,6 +358,36 @@ class Connection:
                 line = encode({"id": response["id"], "ok": False, "error": error})
         self.writer.write(line)
 
+    def new_witness(self) -> Witness:
+        return Witness()
+
+    def saw(self, device: str | None, args: object) -> int | None:
+        given = self.given(device)
+        last = next(reversed(given), None)
+        named = args.get("saw", last) if isinstance(args, dict) else last
+        return named if type(named) is int and named in given else None
+
+    def adapted(self, op: str, args: dict[str, Any]) -> dict[str, Any]:
+        return args
+
+    def settled(
+        self, device: str | None, witness: Witness, result: object, record: int | None
+    ) -> bool:
+        if record is None or not witness.showed_screen():
+            return False
+        self.give(device, record)
+        self.pictured(device, witness, record)
+        if not isinstance(result, dict) or not self.leaseless():
+            return False
+        result["record"] = record
+        return True
+
+    def keep(self, place: tuple[Holder, str], kept: picture.Kept) -> None:
+        self.owner.captures[place] = kept
+
+    def picture(self, id: str) -> picture.Kept | None:
+        return self.owner.captures.get((self.holder(), self.screen()))
+
     def given(self, device: str | None) -> dict[int, None]:
         return self.shown.setdefault(device, {})
 
@@ -375,9 +401,9 @@ class Connection:
         if witness.captured is None or device is None:
             return
         place = self.holder(), device
-        kept = self.captures.get(place)
+        kept = self.owner.captures.get(place)
         if kept is not None and kept.id == witness.captured["id"]:
-            self.captures[place] = replace(kept, record=record)
+            self.owner.captures[place] = replace(kept, record=record)
 
     async def answer(
         self, request: Message, needed: list[str]
@@ -387,6 +413,7 @@ class Connection:
             greeted = self.adapter is not None or not isinstance(self.peer(), Cli)
             first = PROTOCOL if greeted else FIRST
             args = request_args(request, OPS, first, PROTOCOL)
+            args = self.adapted(request["op"], args)
             macro = None if self.lease is None else self.lease.macro
             state = access.State(self.posted, macro)
             decision = access.decide(RULES, self.who(), request["op"], args, state)
@@ -773,8 +800,6 @@ class ClientConnection(Connection):
     def greet(self, args: dict[str, Any]) -> str:
         self.said = self.named(args)
         self.token = self.owner.tokens[self.said.name]
-        self.shown = self.owner.client_screens[self.said.name]
-        self.captures = self.owner.client_captures[self.said.name]
         self.owner.client_connections.add(self)
         return self.said.device
 
@@ -829,8 +854,49 @@ class ClientConnection(Connection):
     def holder(self) -> ClientToken:
         return ClientToken(self.greeted().name)
 
-    def held(self) -> Lease:
-        raise RequestError("a client writes with seen, the version of a read")
+    def new_witness(self) -> Witness:
+        screens = self.owner.screens.get(self.greeted().name)
+        return Witness() if screens is None else Naming(screens=screens)
+
+    def naming(self) -> Naming | None:
+        witness = self.witness()
+        return witness if isinstance(witness, Naming) else None
+
+    def saw(self, device: str | None, args: object) -> int | None:
+        return None
+
+    def adapted(self, op: str, args: dict[str, Any]) -> dict[str, Any]:
+        naming = self.naming()
+        if naming is None or op not in WRITES:
+            return args
+        if access.barred(RULES, self.who(), op, args) is not None:
+            naming.refused(args)
+            return args
+        return naming.adapted(args)
+
+    async def answer(
+        self, request: Message, needed: list[str]
+    ) -> tuple[Message, str | None]:
+        response, kept = await super().answer(request, needed)
+        result, naming = response.get("result"), self.naming()
+        if naming is not None and isinstance(result, dict):
+            args = request.get("args", {})
+            await naming.answered(request["op"], args, result)
+        return response, kept
+
+    def settled(
+        self, device: str | None, witness: Witness, result: object, record: int | None
+    ) -> bool:
+        return isinstance(witness, Naming) and witness.settled(result, record)
+
+    def keep(self, place: tuple[Holder, str], kept: picture.Kept) -> None:
+        naming = self.naming()
+        if naming is not None:
+            naming.taken = kept.taken
+
+    def picture(self, id: str) -> picture.Kept | None:
+        naming = self.naming()
+        return None if naming is None else naming.picture(id)
 
 
 async def hello(connection: Connection, args: dict[str, Any]) -> Message:
@@ -1160,7 +1226,7 @@ async def screen_info(connection: Connection, args: dict[str, Any]) -> Message:
 
 
 async def screen_capture(connection: Connection, args: dict[str, Any]) -> Message:
-    kept = connection.holder(), connection.screen()
+    place = connection.holder(), connection.screen()
     found, version = await connection.look(
         lambda call: picture.capture(call, connection.may_capture), Needs.ITS_FRONT
     )
@@ -1168,7 +1234,7 @@ async def screen_capture(connection: Connection, args: dict[str, Any]) -> Messag
         return _outcome(found) | {"version": version}
     owner, taken = connection.owner, found.taken
     id = secrets.token_hex(8)
-    connection.captures[kept] = picture.Kept(id, version, taken)
+    connection.keep(place, picture.Kept(id, version, taken))
     shown = base64.b64encode(found.jpeg).decode()
     witness = connection.witness()
     if witness is not None:
@@ -1242,7 +1308,7 @@ async def _tap_picture(connection: Connection, args: dict[str, Any]) -> Message:
     at = _arg(args, "at", dict)
     id = _named(at, "capture")
     pixel = picture.Pixel(_arg(at, "x", int), _arg(at, "y", int))
-    kept = connection.captures.get((connection.holder(), connection.screen()))
+    kept = connection.picture(id)
     witness = connection.witness()
     if witness is not None:
         witness.saw = kept.record if kept is not None and kept.id == id else None

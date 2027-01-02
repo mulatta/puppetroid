@@ -249,15 +249,22 @@ LISTED: Table[Apps] = {
 }
 
 
-def decide(
-    rules: Rules, who: Who, op: str, args: Mapping[str, Any], state: State
-) -> Allowed | Refused:
+def barred(rules: Rules, who: Who, op: str, args: Mapping[str, Any]) -> Refused | None:
     peers = rules.peers.get(op, frozenset())
     if not _roles(who) & peers:
         return Refused(_error(who, op, peers))
     if isinstance(who, Client) and args.get("device") not in (None, who.device):
         return Refused(f"client {who.name!r} works on {who.device} only")
-    if Role.SCREEN in peers:
+    return None
+
+
+def decide(
+    rules: Rules, who: Who, op: str, args: Mapping[str, Any], state: State
+) -> Allowed | Refused:
+    refused = barred(rules, who, op, args)
+    if refused is not None:
+        return refused
+    if Role.SCREEN in rules.peers[op]:
         limited = _on_screen(who, op, args, state.macro)
         if isinstance(limited, Refused):
             return limited

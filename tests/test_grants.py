@@ -190,6 +190,10 @@ REFUSED: dict[str, list[dict[str, Any]]] = {
         {"selector": {"res_id": LIST}, "direction": "up", "seen": 0, "saw": 0},
     ],
 }
+for op in SCREEN_OPS:
+    for name, value in (("screen", "zzzzz"), ("element", 1)):
+        if name in OWNER["ops"][op]["args"]:
+            REFUSED[op].append(ALLOWED[op][0] | {name: value})
 MALFORMED: list[tuple[str, dict[str, Any], str]] = [
     ("input.tap", {"selector": {"res_id": [SEND]}}, "res_id is not a str"),
     ("input.tap", {"selector": {"res_id": ""}}, "res_id is empty"),

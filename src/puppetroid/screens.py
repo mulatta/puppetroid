@@ -1,12 +1,189 @@
-from collections import defaultdict
+import asyncio
+import json
+import secrets
+import zlib
+from collections import OrderedDict, defaultdict
+from collections.abc import Mapping
+from dataclasses import dataclass, field, replace
 
 from .adapter.nodes import Node, acts
-from .adapter.request import Message
+from .adapter.request import Message, RequestError, arg
 from .adapter.selector import FIELDS, parse_selector
+from .audit import Witness
+from .picture import Kept, Taken
+
+SCREENS = 64
+LETTERS = "bcdfghjkmnpqrstvwxz"
 
 type Nodes = list[Message]
+type Keys = list[str | None]
 type Named = list[tuple[str, str]]
 type Having = defaultdict[tuple[str, str], list[int]]
+
+
+@dataclass(frozen=True)
+class Shown:
+    version: int
+    package: str = ""
+    record: int | None = None
+    nodes: bytes | None = None
+    elements: Mapping[str, int] = field(default_factory=dict)
+    taken: Taken | None = None
+
+    def before(self) -> Message | None:
+        if self.nodes is None:
+            return None
+        nodes = json.loads(zlib.decompress(self.nodes))
+        return {"package": self.package, "nodes": nodes}
+
+
+def _packed(nodes: Nodes) -> bytes:
+    return zlib.compress(json.dumps(nodes, ensure_ascii=False).encode())
+
+
+class Screens:
+    def __init__(self) -> None:
+        self.shown: OrderedDict[str, Shown] = OrderedDict()
+        self.last = 0
+
+    def add(self, shown: Shown) -> str:
+        name = _letters()
+        while name in self.shown:
+            name = _letters()
+        self.shown[name] = shown
+        while len(self.shown) > SCREENS:
+            self.shown.popitem(last=False)
+        return name
+
+    def named(self, name: object) -> Shown:
+        found = self.shown.get(name) if isinstance(name, str) else None
+        if found is None:
+            raise RequestError(
+                "no screen that this client got lately has this name, so read again",
+                "unknown_screen",
+            )
+        return found
+
+    def number(self, nodes: Nodes, keys: Keys) -> dict[str, int]:
+        known: dict[str, int] = {}
+        for shown in self.shown.values():
+            known.update(shown.elements)
+        elements: dict[str, int] = {}
+        for node, key in zip(nodes, keys, strict=True):
+            if key is None:
+                continue
+            if key not in known:
+                self.last += 1
+                known[key] = self.last
+            node["element"] = elements[key] = known[key]
+        return elements
+
+    def selector(self, element: int) -> Message:
+        for shown in reversed(self.shown.values()):
+            for key, number in shown.elements.items():
+                if number == element:
+                    return json.loads(key)
+        raise RequestError(
+            f"no screen that this client got lately has the element {element}, so read again",
+            "unknown_element",
+        )
+
+
+@dataclass
+class Naming(Witness):
+    screens: Screens = field(default_factory=Screens)
+    given: Shown | None = None
+    taken: Taken | None = None
+    read: Message | None = None
+    got: Shown | None = None
+
+    def adapted(self, args: Message) -> Message:
+        given = self.given = self.screens.named(args.get("screen"))
+        self.saw = given.record
+        if args.get("element") is not None:
+            if args.get("selector") is not None:
+                raise RequestError("give an element or a selector, not both")
+            args["selector"] = self.screens.selector(arg(args, "element", int))
+        named = {k: v for k, v in args.items() if k not in ("screen", "element", "saw")}
+        named["seen"] = given.version
+        if isinstance(named.get("at"), dict):
+            if given.taken is None:
+                raise RequestError("the screen is no picture", "no_picture")
+            named["at"] = named["at"] | {"capture": args["screen"]}
+        return named
+
+    def refused(self, args: Message) -> None:
+        named = args.get("screen")
+        shown = self.screens.shown.get(named) if isinstance(named, str) else None
+        self.saw = None if shown is None else shown.record
+
+    def settled(self, result: object, record: int | None) -> bool:
+        if self.got is None or self.read is None:
+            return False
+        after = result.get("screen") if isinstance(result, dict) else None
+        if self.read is not result and self.read is not after:
+            return False
+        if self.showed_screen():
+            if record is None:
+                return False
+            self.got = replace(self.got, record=record)
+        self.read["name"] = self.screens.add(self.got)
+        return True
+
+    def picture(self, name: str) -> Kept | None:
+        given = self.given
+        if given is None or given.taken is None:
+            return None
+        return Kept(name, given.version, given.taken, given.record)
+
+    async def answered(self, op: str, args: Message, result: Message) -> None:
+        version = result.pop("version", None)
+        if "screen" in result:
+            screen = result["screen"]
+            await self._named(screen, screen.pop("version"), None, True)
+            before = None if self.given is None else self.given.before()
+            if before is not None:
+                screen["before"] = before
+        elif version is None:
+            return
+        elif "outside_grant" in (result.get("unread"), result.get("reason")):
+            self.read, self.got = result, Shown(version)
+        elif op == "screen.read":
+            within = args.get("within")
+            whole = within is None and args.get("all") is True
+            await self._named(result, version, within, whole)
+        elif self.taken is not None:
+            del result["capture"]
+            self.read = result
+            self.got = Shown(version, result["package"], taken=self.taken)
+
+    async def _named(
+        self, read: Message, version: int, within: Message | None, whole: bool
+    ) -> None:
+        nodes, package = read["nodes"], read["package"]
+        packages = self.shown["read"]["nodes"]
+        keys = await asyncio.to_thread(_keys, nodes, package, packages, within)
+        elements = self.screens.number(nodes, keys)
+        self.read = read
+        self.got = Shown(
+            version,
+            package=package,
+            nodes=_packed(nodes) if whole else None,
+            elements=elements,
+        )
+
+
+def _keys(nodes: Nodes, app: str, packages: Nodes, within: Message | None) -> Keys:
+    named = [
+        node | {"package": kept.get("package", app)}
+        for node, kept in zip(nodes, packages, strict=True)
+    ]
+    return [
+        json.dumps(identity, ensure_ascii=False, sort_keys=True)
+        if identity and "package" in identity
+        else None
+        for identity in identities(named, within)
+    ]
 
 
 def _step(node: Node) -> Message:
@@ -147,3 +324,7 @@ def _inner(screen: list[Node], having: Having, row: int) -> Message | None:
             if _names_one(screen, having, identity):
                 return identity
     return None
+
+
+def _letters() -> str:
+    return "".join(secrets.choice(LETTERS) for _ in range(5))

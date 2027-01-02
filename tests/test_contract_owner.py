@@ -180,6 +180,7 @@ BEFORE: dict[str, tuple[str, dict[str, Any]]] = {
 }
 ROW = {"text": "우유"}
 LIST = {"class": "android.widget.FrameLayout"}
+NAME = "zzzzz"
 EXAMPLES: dict[str, list[dict[str, Any]]] = {
     "hello": [
         {"adapter": "plain", "protocol": 2},
@@ -242,6 +243,7 @@ EXAMPLES: dict[str, list[dict[str, Any]]] = {
     ],
     "app.start": [
         {"package": PACKAGE},
+        {"package": PACKAGE, "screen": NAME},
         {"url": "https://example.org/a?b=c"},
         {"url": "puppetroid-test://open", "package": PACKAGE},
         {"package": PACKAGE, "then": "read", "rest": 0},
@@ -259,6 +261,7 @@ EXAMPLES: dict[str, list[dict[str, Any]]] = {
     "screen.done": [{}],
     "screen.scroll": [
         {"container": LIST, "target": ROW},
+        {"container": LIST, "target": ROW, "screen": NAME},
         {"container": LIST, "target": ROW, "then": "read", "rest": 0},
         {"container": LIST, "target": ROW, "direction": "horizontal"},
         {"container": LIST, "target": ROW, "direction": "vertical"},
@@ -267,12 +270,14 @@ EXAMPLES: dict[str, list[dict[str, Any]]] = {
     "input.tap": [
         {"x": 1, "y": 2, "long": False},
         {"selector": ROW},
+        {"element": 1, "screen": NAME},
         {"selector": ROW, "then": "read", "rest": 0},
         {"selector": ROW, "seen": 0, "saw": 0},
         {"at": {"capture": "0123456789abcdef", "x": 1, "y": 2}, "seen": 0, "saw": 0},
     ],
     "input.text": [
         {"selector": {"class": "android.widget.EditText"}, "text": "달걀"},
+        {"element": 3, "text": "eggs", "screen": NAME},
         {
             "selector": {"class": "android.widget.EditText"},
             "text": "달걀",
@@ -288,6 +293,7 @@ EXAMPLES: dict[str, list[dict[str, Any]]] = {
     ],
     "input.key": [
         {"key": "back"},
+        {"key": "back", "screen": NAME},
         {"key": "home"},
         {"key": "enter"},
         {"key": "back", "then": "read", "rest": 0},
@@ -303,6 +309,7 @@ EXAMPLES: dict[str, list[dict[str, Any]]] = {
             "rest": 0,
         },
         {"selector": ROW, "direction": "left"},
+        {"element": 1, "direction": "left", "screen": NAME},
         {"selector": ROW, "direction": "right"},
         {"selector": ROW, "direction": "up"},
         {"selector": ROW, "direction": "down"},
@@ -363,6 +370,8 @@ def claim_of(op: str) -> str:
 def permitted(op: str, example: dict[str, Any]) -> str:
     if "token" in example:
         return "client before hello"
+    if "screen" in example:
+        return "toucher"
     if "seen" in example:
         return "screen"
     if "grant" in example:
@@ -380,7 +389,7 @@ def uncounted(result: dict[str, Any]) -> dict[str, Any]:
     return {
         name: uncounted(value) if name == "screen" else value
         for name, value in result.items()
-        if name not in ("version", "record")
+        if name not in ("version", "record", "name")
     }
 
 
@@ -571,6 +580,8 @@ class Owned(unittest.IsolatedAsyncioTestCase):
     async def connect(self, peer: str) -> Adapter:
         if peer == "client before hello":
             return await self.come("before hello")
+        if peer == "toucher":
+            return await self.come(peer)
         user, name, _ = (PEERS | GRANTED)[peer]
         self.users.connect_as(user)
         connection = await Adapter.connect(self.socket, name)
@@ -580,6 +591,10 @@ class Owned(unittest.IsolatedAsyncioTestCase):
     async def prepare(
         self, connection: Adapter, op: str, peer: str, args: dict[str, Any]
     ) -> None:
+        if peer == "toucher":
+            await connection.call("screen.read", all=True)
+            shown = self.owner.screens[peer].shown
+            _, shown[NAME] = shown.popitem()
         if op in BEFORE and peer in WHOLE_SCREEN:
             before, given = BEFORE[op]
             same = {name: args[name] for name in given.keys() & args.keys()}
@@ -591,6 +606,8 @@ class Owned(unittest.IsolatedAsyncioTestCase):
             await connection.call("lease.open")
         await self.prepare(connection, op, peer, args)
         response = await asyncio.wait_for(connection.request(op, **args), 5)
+        if peer == "toucher":
+            await connection.call("screen.done")
         await connection.close()
         await self.owner.settle()
         return response
@@ -676,10 +693,11 @@ class Contract(Owned):
 
     async def test_each_op_answers_the_clients_it_names_and_refuses_the_rest(self):
         for op, examples in EXAMPLES.items():
-            example = next((e for e in examples if "seen" in e), examples[-1])
+            example = next((e for e in examples if "screen" in e), examples[-1])
             for client, roles in CLIENTS.items():
                 with self.subTest(op=op, client=client):
                     connection = await self.come(client)
+                    await self.prepare(connection, op, client, example)
                     response = await asyncio.wait_for(
                         connection.request(op, **example), 5
                     )

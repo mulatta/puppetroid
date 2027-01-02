@@ -347,8 +347,8 @@ class Rights(Doored):
     async def test_a_client_without_the_right_reaches_no_phone(self):
         for name, op, args in (
             ("idler", "screen.read", {}),
-            ("looker", "input.key", BACK | {"seen": 0}),
-            ("looker", "app.start", {"package": PACKAGE, "seen": 0}),
+            ("looker", "input.key", BACK | {"screen": "zzzzz"}),
+            ("looker", "app.start", {"package": PACKAGE, "screen": "zzzzz"}),
             ("agent", "screen.capture", {}),
             ("agent", "device.shell", {"argv": ["id"]}),
             ("agent", "device.reconcile", {}),
@@ -371,7 +371,7 @@ class Rights(Doored):
 
     async def test_a_client_with_a_list_sees_and_touches_its_apps_alone(self):
         read = await self.get("agent", "screen.read")
-        seen = {"seen": read["version"]}
+        seen = {"screen": read["name"]}
         self.assertIn(ROW["text"], [node["text"] for node in read["nodes"]])
         tapped = await self.get("agent", "input.tap", selector=ROW, **seen)
         self.assertEqual(tapped, {"outcome": "done"})
@@ -381,17 +381,15 @@ class Rights(Doored):
         }
         self.phone.log.clear()
         hidden = await self.get("agent", "screen.read")
-        self.assertEqual(hidden, OUTSIDE | {"version": hidden["version"]})
-        seen = {"seen": hidden["version"]}
+        self.assertEqual(hidden, OUTSIDE | {"name": hidden["name"]})
+        seen = {"screen": hidden["name"]}
         behind = await self.get("agent", "input.tap", selector=ROW, **seen)
         self.assertLessEqual(OUTSIDE.items(), behind.items())
         self.assertNotIn("click", self.touched())
 
-    async def test_a_write_names_the_version_that_it_acts_on(self):
+    async def test_a_write_names_the_screen_that_it_acts_on(self):
         refused = await self.ask("alice", "input.key", **BACK)
-        self.assertEqual(
-            refused["error"], "a client writes with seen, the version of a read"
-        )
+        self.assertEqual(refused["reason"], "unknown_screen")
         self.assertEqual(self.touched(), [])
 
     async def test_each_power_runs_its_ops_on_the_phone_of_the_client(self):
@@ -438,13 +436,13 @@ class Revoked(Doored):
         ):
             with self.subTest(op=op):
                 self.declare(**CLIENTS)
-                version = (await self.get("alice", "screen.read"))["version"]
+                name = (await self.get("alice", "screen.read"))["name"]
                 await self.get("alice", "screen.done")
                 await self.owner.settle()
                 self.phone.log.clear()
                 self.ran.clear()
                 await self.busy()
-                seen = {"seen": version} if op == "input.key" else {}
+                seen = {"screen": name} if op == "input.key" else {}
                 waiting = self.start(await self.come("alice"), op, **args, **seen)
                 await asyncio.sleep(0.05)
                 self.declare(agent=CLIENTS["agent"])
@@ -471,13 +469,13 @@ class Revoked(Doored):
         ):
             with self.subTest(op=op, change=change):
                 self.declare(**CLIENTS)
-                version = (await self.get("alice", "screen.read"))["version"]
+                name = (await self.get("alice", "screen.read"))["name"]
                 await self.get("alice", "screen.done")
                 await self.owner.settle()
                 self.phone.log.clear()
                 self.ran.clear()
                 await self.busy()
-                seen = {"seen": version} if op == "input.key" else {}
+                seen = {"screen": name} if op == "input.key" else {}
                 waiting = self.start(await self.come("alice"), op, **args, **seen)
                 await asyncio.sleep(0.05)
                 self.declare(alice=CLIENTS["alice"] | change)
@@ -516,7 +514,7 @@ class TwoPhones(Doored):
     async def test_a_token_runs_nothing_on_another_phone(self):
         for op, args in (
             ("screen.read", {}),
-            ("input.key", BACK | {"seen": 0}),
+            ("input.key", BACK | {"screen": "zzzzz"}),
             ("device.observe", {}),
             ("device.plan", {}),
             ("device.reconcile", {}),
@@ -571,8 +569,8 @@ class TwoPhones(Doored):
                 self.assertTrue(lines)
                 self.assertEqual({line["device"] for line in lines}, {device})
 
-    async def seen(self, name: str) -> dict[str, int]:
-        return {"seen": (await self.get(name, "screen.read"))["version"]}
+    async def seen(self, name: str) -> dict[str, str]:
+        return {"screen": (await self.get(name, "screen.read"))["name"]}
 
     async def test_the_rights_that_a_client_sees_are_those_of_its_phone(self):
         listed = await self.get("bob", "access.list")
@@ -617,12 +615,12 @@ class Hold(Doored):
         self.assertFalse(any(task.done() for task in tasks))
 
     async def test_another_writer_waits_after_the_connection_that_read_is_closed(self):
-        version = (await self.get("alice", "screen.read"))["version"]
+        name = (await self.get("alice", "screen.read"))["name"]
         await self.until(lambda: not self.owner.client_connections)
         opens = self.start(await self.adapter(), "lease.open")
         other = self.start(await self.come("agent"), "screen.read")
         await self.waits(opens, other)
-        tapped = await self.get("alice", "input.tap", selector=ROW, seen=version)
+        tapped = await self.get("alice", "input.tap", selector=ROW, screen=name)
         self.assertEqual(tapped, {"outcome": "done"})
         await self.waits(opens, other)
         await self.get("alice", "screen.done")
@@ -665,65 +663,6 @@ class Hold(Doored):
         await self.get("alice", "screen.read")
         opens = self.start(await self.adapter(), "lease.open")
         await self.waits(opens)
-
-
-class Screen(Doored):
-    async def captured(self) -> dict[str, Any]:
-        taken = await self.get("alice", "screen.capture")
-        at = {"capture": taken["capture"], "x": 50, "y": 100}
-        return {"at": at, "seen": taken["version"]}
-
-    async def test_a_tap_by_picture_comes_over_another_connection(self):
-        on_picture = await self.captured()
-        self.assertEqual(
-            await self.get("alice", "input.tap", **on_picture), {"outcome": "done"}
-        )
-        record = self.ops("input.tap")[-1]
-        self.assertEqual(record["saw"], self.ops("screen.capture")[-1]["id"])
-
-    async def test_the_picture_of_another_client_takes_no_tap(self):
-        on_picture = await self.captured()
-        await self.get("alice", "screen.done")
-        tapped = await self.get("agent", "input.tap", **on_picture)
-        self.assertEqual(tapped["reason"], "stale")
-        self.assertNotIn("click", self.touched())
-
-    async def test_what_a_client_got_goes_with_its_token_and_its_phone(self):
-        alice = CLIENTS["alice"]
-        for change in (
-            None,
-            {"device": "tablet"},
-            {"tokenHash": client("other")["tokenHash"]},
-        ):
-            with self.subTest(change=change):
-                self.declare(alice=alice)
-                on_picture = await self.captured()
-                got = self.ops("screen.capture")[-1]["id"]
-                await self.get("alice", "screen.done")
-                self.declare(**({} if change is None else {"alice": alice | change}))
-                self.declare(alice=alice)
-                self.phone.log.clear()
-                tapped = await self.get("alice", "input.tap", **on_picture)
-                self.assertEqual(tapped["reason"], "stale")
-                self.assertNotIn("click", self.touched())
-                seen = {"seen": tapped["version"], "saw": got}
-                await self.get("alice", "input.key", **BACK, **seen)
-                self.assertNotIn("saw", self.ops("input.key")[-1])
-                await self.get("alice", "screen.done")
-
-    async def test_what_a_client_got_stays_when_a_reload_changes_its_rights(self):
-        on_picture = await self.captured()
-        self.declare(alice=CLIENTS["alice"] | {"shell": False})
-        tapped = await self.get("alice", "input.tap", **on_picture)
-        self.assertEqual(tapped, {"outcome": "done"})
-
-    async def test_a_write_names_the_record_of_a_screen_of_another_connection(self):
-        first = await self.get("alice", "screen.read")
-        await self.get("alice", "screen.read")
-        await self.get(
-            "alice", "input.key", **BACK, seen=first["version"], saw=first["record"]
-        )
-        self.assertEqual(self.ops("input.key")[-1]["saw"], first["record"])
 
 
 if __name__ == "__main__":

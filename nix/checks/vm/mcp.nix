@@ -645,11 +645,11 @@ let
         status, said_to_root = machine.execute(asked)
         assert status != 0 or json.loads(said_to_root)["error"] == "closed", said_to_root
         [first] = client(["screen.read", {}])
-        version = first["result"]["version"]
+        name = first["result"]["name"]
         opened, read, touched, shell, _ = client(
-            ["app.start", {"package": "${testPackage}", "seen": version, "then": "read"}],
+            ["app.start", {"package": "${testPackage}", "screen": name, "then": "read"}],
             ["screen.read", {}],
-            ["input.tap", {"x": 1, "y": 1, "seen": version}],
+            ["input.tap", {"x": 1, "y": 1, "screen": name}],
             ["device.shell", {"argv": ["id"]}],
             ["screen.done", {}],
         )
@@ -663,12 +663,37 @@ let
         assert front == settings and len(texts) > 5, (front, texts)
         hidden, tapped, _ = client(
             ["screen.read", {}],
-            ["input.tap", {"selector": {"text": texts[-1]}, "seen": read["result"]["version"]}],
+            ["input.tap", {"selector": {"text": texts[-1]}, "screen": read["result"]["name"]}],
             ["screen.done", {}],
         )
         assert [a["result"]["reason"] for a in (hidden, tapped)] == ["outside_grant"] * 2, (hidden, tapped)
         assert settings not in json.dumps([hidden, tapped]) and not [t for t in texts if t in json.dumps([hidden, tapped], ensure_ascii=False)], (hidden, tapped)
         assert in_front() == (settings, texts), (texts, in_front())
+
+    with subtest("one connection of a client reads, another taps, and the audit links the tap to that read"):
+        [hidden] = client(["screen.read", {}])
+        opened, read, later = client(
+            ["app.start", {"package": "${testPackage}", "screen": hidden["result"]["name"], "then": "read"}],
+            ["screen.read", {"all": True}],
+            ["screen.read", {"all": True}],
+        )
+        assert opened["result"]["outcome"] == "done", opened
+        shown = read["result"]
+        [button] = [n["element"] for n in shown["nodes"] if n["res_id"] == f"{ids}/send"]
+        assert shown["name"] != later["result"]["name"] and not {"version", "record"} & shown.keys(), (read, later)
+        tap = {"element": button, "then": "read"}
+        tapped, again, _ = client(
+            ["input.tap", {"screen": shown["name"], **tap}],
+            ["input.tap", {"screen": shown["name"], **tap}],
+            ["screen.done", {}],
+        )
+        assert tapped["result"]["outcome"] == "done", tapped
+        assert tapped["result"]["screen"]["before"]["nodes"] == shown["nodes"], tapped
+        assert again["result"] == {"outcome": "failed", "reason": "stale"}, again
+        made = calls("client:reader")
+        first_read, _ = [r["id"] for r in made if r["op"] == "screen.read"][-2:]
+        linked = [(r["result"], r["saw"]) for r in made if r["op"] == "input.tap"][-2:]
+        assert linked == [("done", first_read), ("failed: stale", first_read)], (linked, first_read)
 
     with subtest("a tap that waits reaches the phone, and never after the client is revoked"):
         declared = machine.succeed("cat /etc/puppetroid/config.json")
@@ -684,7 +709,7 @@ let
         def waiting_tap(name, meanwhile):
             [hidden] = client(["screen.read", {}])
             opened, read, _ = client(
-                ["app.start", {"package": "${testPackage}", "seen": hidden["result"]["version"], "then": "read"}],
+                ["app.start", {"package": "${testPackage}", "screen": hidden["result"]["name"], "then": "read"}],
                 ["screen.read", {}],
                 ["screen.done", {}],
             )
@@ -693,7 +718,7 @@ let
             machine.succeed(f"systemd-run --unit={name}-lease -p User=test-adapter lease-adapter test {shlex.quote(json.dumps(lease))}")
             with machine.nested("waiting for the lease"):
                 retry(lambda _: leases() > held)
-            tap = [["input.tap", {"selector": {"res_id": f"{ids}/send"}, "seen": read["result"]["version"]}]]
+            tap = [["input.tap", {"selector": {"res_id": f"{ids}/send"}, "screen": read["result"]["name"]}]]
             machine.succeed(f"systemd-run --unit={name} -p User=puppetroid-door -p StandardOutput=file:/run/{name}.jsonl client-socket {token} {shlex.quote(json.dumps(tap))}")
             machine.sleep(3)
             machine.fail(f"ps -eww -o args | grep -F -f {token}")
