@@ -131,6 +131,7 @@ CONFIG = {
             "admin": {"apps": [], "configure": True},
             "auditor": {"apps": [], "audit": True},
             "helper": {"apps": [], "services": True},
+            "taker": {"apps": [], "take": True},
         }.items()
     },
 }
@@ -166,6 +167,7 @@ CLIENTS: dict[str, frozenset[str]] = {
     "admin": frozenset({"client.configure"}),
     "auditor": frozenset({"client.audit"}),
     "helper": frozenset({"client.services"}),
+    "taker": frozenset({"client.take"}),
 }
 GRANTED = {"grants": ("macros", "macros", frozenset({"adapter", "screen"}))}
 CLAIMED: dict[str, str] = {
@@ -327,6 +329,8 @@ EXAMPLES: dict[str, list[dict[str, Any]]] = {
     "device.observe": [{"device": "phone", "packages": [MSG]}, {}],
     "device.plan": [{"device": "phone"}, {}],
     "device.reconcile": [{"device": "phone"}, {}],
+    "device.take": [{"device": "phone"}, {}],
+    "device.give_back": [{"device": "phone"}, {}],
     "device.shell": [
         {"device": "phone", "argv": ["sh", "-c", "cat; id"], "stdin": "getprop\n"},
         {"argv": ["sh"]},
@@ -374,6 +378,8 @@ def claim_of(op: str) -> str:
 def permitted(op: str, example: dict[str, Any]) -> str:
     if "token" in example:
         return "client before hello"
+    if OPS[op]["peers"] == ["client.take"]:
+        return "taker"
     if "screen" in example:
         return "toucher"
     if "seen" in example:
@@ -506,6 +512,7 @@ class Owned(unittest.IsolatedAsyncioTestCase):
             audit=self.recorded.audit,
             shell=self.shell,
             open_share=self.open_share,
+            stop_shells=lambda name: True,
         )
         self.owner.load()
         self.owner.commands = root
@@ -577,6 +584,8 @@ class Owned(unittest.IsolatedAsyncioTestCase):
                     phone.send(type="part", id=asked["id"], size=len(PICTURE))
                 case "reply" | "act" | "answer" | "end":
                     phone.send(type="result", id=asked["id"], outcome="executed")
+                case "withdraw":
+                    phone.send(type="withdrawn", id=asked["id"], streams=[])
                 case "send":
                     phone.send(type="sent", id=asked["id"], outcome="executed")
                 case "piece" if asked["last"]:
@@ -626,6 +635,8 @@ class Owned(unittest.IsolatedAsyncioTestCase):
         response = await asyncio.wait_for(connection.request(op, **args), 5)
         if peer == "toucher":
             await connection.call("screen.done")
+        if op == "device.take" and peer == "taker":
+            await connection.call("device.give_back")
         await connection.close()
         await self.owner.settle()
         return response
@@ -724,6 +735,8 @@ class Contract(Owned):
                     )
                     if "client.apps" in roles:
                         await connection.call("screen.done")
+                    if "client.take" in roles:
+                        await connection.call("device.give_back")
                     await connection.close()
                     await self.owner.settle()
 
@@ -829,7 +842,7 @@ class Contract(Owned):
 
     async def test_an_op_that_takes_the_turn_waits_for_a_run_and_others_do_not(self):
         for op, entry in OPS.items():
-            if entry["turn"] == "lease":
+            if entry["turn"] in ("lease", "cuts"):
                 continue
             example = EXAMPLES[op][-1]
             with self.subTest(op=op):

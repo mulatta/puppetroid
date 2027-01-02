@@ -23,6 +23,8 @@ class Role(StrEnum):
     CLIENT_AUDIT = "client.audit"
     CLIENT_SERVICES = "client.services"
 
+    CLIENT_TAKE = "client.take"
+
 
 class Channel(StrEnum):
     NOTIFICATIONS = "notifications"
@@ -43,6 +45,7 @@ OPENED = {
     Power.CONFIGURE: Role.CLIENT_CONFIGURE,
     Power.AUDIT: Role.CLIENT_AUDIT,
     Power.SERVICES: Role.CLIENT_SERVICES,
+    Power.TAKE: Role.CLIENT_TAKE,
 }
 
 
@@ -310,6 +313,8 @@ def _roles(who: Who) -> frozenset[Role]:
 
 
 def _error(who: Who, op: str, peers: frozenset[Role]) -> str:
+    if peers == {Role.CLIENT_TAKE} and not isinstance(who, Client):
+        return f"{op} is for a client only"
     match who:
         case Adapter(name):
             if Role.HELLO in peers:

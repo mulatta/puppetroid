@@ -157,7 +157,9 @@ class LeaseRecord:
     grant: str | None = None
 
 
-type HoldEnd = Literal["done", "idle", "timeout", "lease", "gone", "unregistered"]
+type HoldEnd = Literal[
+    "done", "idle", "timeout", "lease", "gone", "unregistered", "taken", "returned"
+]
 
 
 @dataclass(frozen=True)
@@ -165,8 +167,10 @@ class HoldRecord:
     kind: ClassVar[str] = "hold"
     peer: str
     device: str
-    event: Literal["began", "ended"]
+    event: Literal["began", "took", "ended"]
     why: HoldEnd | None = None
+    taken_from: str | None = None
+    cut: str | None = None
 
 
 @dataclass(frozen=True)
@@ -518,6 +522,8 @@ def summary(response: Mapping[str, Any]) -> tuple[str, int | None]:
         return outcome, counted
     if "met" in result:
         return ("met" if result["met"] else "not met"), counted
+    if "stopped" in result:
+        return ("stopped" if result["stopped"] else "may go on"), counted
     if "status" in result:
         return f"exit {result['status']}", counted
     return "ok", counted
@@ -847,6 +853,7 @@ class Scope:
     parent: int | None = None
     ids: list[int] | None = None
     evidence: "Evidence | None" = None
+    op: str | None = None
 
 
 SCOPE: ContextVar[Scope | None] = ContextVar("SCOPE", default=None)

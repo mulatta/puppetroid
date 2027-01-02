@@ -3,7 +3,8 @@ import math
 import secrets
 import time
 from collections import deque
-from collections.abc import Callable, Coroutine, Iterator
+from collections.abc import Callable, Coroutine, Generator, Iterator
+from contextlib import contextmanager
 from dataclasses import dataclass, field
 from enum import StrEnum
 from typing import Any, Literal
@@ -11,14 +12,23 @@ from typing import Any, Literal
 from .adapter.access import Macro
 from .adapter.request import IN_USE, NO_LEASE, SCREEN_IN_USE, TIMED_OUT
 from .audit import HoldEnd
+from .cut import ACTION, Action
 from .peer import Cli, Holder, Peer
 from .phone import Popup
+from .reconcile import CommandFailed
+
+TAKEN = "the phone was taken"
 
 
 class LeaseError(Exception):
     def __init__(self, error: str, reason: str | None = None):
         super().__init__(error)
         self.reason = reason
+
+
+class Taken(LeaseError):
+    def __init__(self) -> None:
+        super().__init__(TAKEN)
 
 
 class State(StrEnum):
@@ -64,7 +74,10 @@ class Lease:
 class Hold:
     holder: Holder
     idle: int
-    timeout: int
+    timeout: float
+    taken: bool = False
+    stopped: bool = False
+    sure: asyncio.Future[None] | None = None
     began: float = math.inf
     rested: float | None = None
     timer: asyncio.TimerHandle | None = None
@@ -81,6 +94,8 @@ class Single:
     answer: asyncio.Future[Any]
     holder: Peer | None = None
     hold: Hold | None = None
+    op: str | None = None
+    acts: bool = True
 
 
 class Stale(Exception):
@@ -111,6 +126,7 @@ class DeviceTurn:
     version: int = field(default_factory=lambda: secrets.randbits(52))
     idle: asyncio.TimerHandle | None = None
     running: asyncio.Lock = field(default_factory=asyncio.Lock)
+    action: Action | None = None
 
     def ask(self, party: Party) -> None:
         if party not in self.waiting:
@@ -140,8 +156,11 @@ class DeviceTurn:
         hold = self.hold
         if hold is None:
             return self.waiting[0] if self.waiting else None
+        own = next(self._of(hold), None)
+        if hold.taken:
+            return own
         of_cli = (p for p in self.leases() if isinstance(p.holder, Cli))
-        return next(of_cli, None) or next(self._of(hold), None)
+        return next(of_cli, None) or own
 
     def _of(self, hold: Hold) -> Iterator[Lease | Single]:
         for party in self.waiting:
@@ -164,16 +183,38 @@ class DeviceTurn:
                 party.used = True
         elif isinstance(party, Single):
             self.state = State.SINGLE
-            if party.hold is not None:
-                if self.hold is None:
+            self.action = Action(party.op, party.holder)
+            if self.hold is None:
+                if party.hold is not None:
                     party.hold.began = time.monotonic()
                     self.user = party.hold
-                else:
-                    self.hold.rested = None
+            elif party.acts if self.hold.taken else party.hold is not None:
+                self.hold.rested = None
         else:
             self.state = State.RECONCILING
+            self.action = Action("device.reconcile", None)
         self._refuse_while_in_use()
         return party
+
+    @contextmanager
+    def acting(self, action: Action) -> Generator[None]:
+        self.action = action
+        token = ACTION.set(action)
+        try:
+            yield
+        except (CommandFailed, ValueError, OSError) as e:
+            if action.cut:
+                raise action.cut from e
+            raise
+        finally:
+            self.action = None
+            ACTION.reset(token)
+
+    def take(self, hold: Hold) -> None:
+        self.end_hold()
+        hold.began = time.monotonic()
+        self.user = hold
+        self.version += 1
 
     def withdraw(self, party: Party) -> None:
         if party in self.waiting:
@@ -204,7 +245,10 @@ class DeviceTurn:
 
     def hold_ends(self, hold: Hold) -> tuple[float, HoldEnd]:
         longest = hold.began + hold.timeout
-        busy = hold.rested is None or next(self._of(hold), None) is not None
+        busy = hold.rested is None or any(
+            not hold.taken or isinstance(party, Single) and party.acts
+            for party in self._of(hold)
+        )
         idle = math.inf if busy else hold.rested + hold.idle
         return (idle, "idle") if idle < longest else (longest, "timeout")
 

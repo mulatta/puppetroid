@@ -137,7 +137,7 @@ SCREENED = frozenset(
 WRITES = frozenset(
     op
     for op, entry in OWNER["ops"].items()
-    if entry["turn"] in ("takes", "lease or seen")
+    if entry["turn"] in ("takes", "cuts", "lease or seen")
     or "claim" in entry
     or op in MAINTENANCE
 )
@@ -313,7 +313,8 @@ class Connection:
         evidence = witness or (Evidence() if name in CODED else None)
         if witness is not None:
             witness.saw = self.saw(device, request.get("args"))
-        SCOPE.set(Scope(self.owner.audit, None, ran, evidence))
+        op = name if isinstance(name, str) else None
+        SCOPE.set(Scope(self.owner.audit, None, ran, evidence, op))
         try:
             response, kept = await self.answer(request, needed)
             line = encode(response)
@@ -1436,6 +1437,18 @@ async def device_reconcile(connection: Connection, args: dict[str, Any]) -> Mess
     }
 
 
+async def device_take(connection: Connection, args: dict[str, Any]) -> Message:
+    device = _device(connection, args)
+    hold, cut = await connection.owner.take(device, connection.holder())
+    return {"cut": cut, "stopped": hold.stopped, "left": hold.idle}
+
+
+async def device_give_back(connection: Connection, args: dict[str, Any]) -> Message:
+    _device(connection, args)
+    connection.owner.end_hold_of(connection.holder(), "returned", taken=True)
+    return {}
+
+
 async def device_shell(connection: Connection, args: dict[str, Any]) -> Message:
     device = _device(connection, args)
     argv = _words(args, 1)
@@ -1546,6 +1559,8 @@ OPS: dict[object, Op] = {
     "device.reconcile": device_reconcile,
     "device.shell": device_shell,
     "service.run": service_run,
+    "device.take": device_take,
+    "device.give_back": device_give_back,
     "access.list": access_list,
     "audit.verify": audit_verify,
     "audit.find": audit_find,

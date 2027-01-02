@@ -76,6 +76,7 @@ PEERS = {
     "client.configure": "a client with `configure`",
     "client.audit": "a client with `audit`",
     "client.services": "a client with `services`",
+    "client.take": "a client with `take`",
 }
 CLAIMS = {
     "sms": "`sms`",
@@ -102,6 +103,9 @@ TURNS = {
         " ends, `device.reconcile` for one run, `device.shell` for one command,"
         " and `notifications.act` for one action. When the adapter that calls"
         " `notifications.act` holds the lease, the action is an op of that lease"
+    ),
+    "cuts": (
+        "cuts off what another party does, and takes the turn from whoever has it"
     ),
     "none": "neither waits for the turn nor holds it",
 }

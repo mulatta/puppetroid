@@ -1977,6 +1977,58 @@
         }
       }
     },
+    "device.take": {
+      "description": "Takes the phone at once. The running action of another party is cut off, and nobody else gets [the write turn](../design/write-turn.md#a-person-takes-the-phone) until the taker gives the phone back or leaves it idle. The answer comes when the old action has stopped, and after 10 seconds at the latest. When the taker has the phone already, the op cuts nothing and starts the idle time again.",
+      "peers": ["client.take"],
+      "turn": "cuts",
+      "args": {
+        "device": {
+          "kind": "string",
+          "audit": "device",
+          "description": "The phone of the client, which may leave it out."
+        }
+      },
+      "result": {
+        "cut": {
+          "kind": {
+            "one_of": [
+              "string",
+              "null"
+            ]
+          },
+          "required": true,
+          "description": "The op that was cut off, `device.reconcile` for every reconcile run, or null when none ran."
+        },
+        "stopped": {
+          "kind": "boolean",
+          "required": true,
+          "description": "True when the owner knows that nothing of the old action runs on the phone. False when it cannot know, and the phone is the taker's all the same. See [What a take stops](../design/write-turn.md#what-a-take-stops)."
+        },
+        "left": {
+          "kind": "integer",
+          "required": true,
+          "description": "The seconds after which the phone goes back by itself when the taker does nothing on it. A read does not count as doing something."
+        }
+      },
+      "refusals": [
+        {
+          "description": "Another client took the phone before the answer."
+        }
+      ]
+    },
+    "device.give_back": {
+      "description": "Gives a phone back that the client took, so that who waits for it gets it. An op that still runs goes on to its end. When the client has not taken the phone, the op does nothing.",
+      "peers": ["client.take"],
+      "turn": "none",
+      "args": {
+        "device": {
+          "kind": "string",
+          "audit": "device",
+          "description": "The phone of the client, which may leave it out."
+        }
+      },
+      "result": {}
+    },
     "device.shell": {
       "description": "Runs one command in the phone's shell.",
       "peers": [

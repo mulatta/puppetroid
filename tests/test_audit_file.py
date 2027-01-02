@@ -54,6 +54,7 @@ REFUSED = {
     "lease.open",
     "device.reconcile",
     "device.shell",
+    "device.take",
     "app.start",
     "screen.scroll",
     "input.tap",

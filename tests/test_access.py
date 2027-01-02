@@ -109,7 +109,7 @@ GROUPS = {
         "audit.content",
         "access.list",
     ),
-    "client": ("script.open", "service.run"),
+    "client": ("script.open", "service.run", "device.take", "device.give_back"),
 }
 
 
@@ -205,6 +205,8 @@ TABLE: dict[str, Row] = {
     },
     "unlinked": registered("unlinked"),
 }
+for row in TABLE.values():
+    row["client"] = Answer("{op} is for a client only")
 NO_SESSION, NO_KEY = Answer("session is not a str"), Answer("key is not a str")
 NAMED: list[tuple[str, dict[str, Any], Answer]] = [
     ("messenger", AT, held(CLAIM)),
