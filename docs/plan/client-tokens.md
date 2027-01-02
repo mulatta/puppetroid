@@ -125,11 +125,11 @@ Three checks belong to every step. They are not repeated below.
 Builds: the server on the phone stays while [a hold](../design/screen.md#the-hold-of-an-agent)
 lasts, and ends with it. `serverIdle` goes on to say what happens without a hold.
 
-- [ ] Unit: the second op of a hold starts no server. The end of a hold for each of its
+- [x] Unit: the second op of a hold starts no server. The end of a hold for each of its
       reasons stops it.
-- [ ] Live: on the emulator an agent reads ten times over MCP. The audit shows one start.
+- [x] Live: on the emulator an agent reads ten times over MCP. The audit shows one start.
       An accessibility service of the test app is bound again when the hold is over.
-- [ ] Perf: the median of 20 reads outside a lease, which is 0.66 to 0.72 s on `main`.
+- [x] Perf: the median of 20 reads outside a lease, which is 0.66 to 0.72 s on `main`.
       More than 0.2 s fails.
 
 ### 2. Clients and their rights
@@ -147,10 +147,10 @@ are counted in one record for each minute.
       reads no record and no picture of it.
 - [x] Unit: the hold belongs to the client and its phone. Another writer still waits after
       the connection that read has closed. `done` and the end of the time let it go.
-- [ ] Live: on the emulator a client with one app reads it, and another app in front shows
+- [x] Live: on the emulator a client with one app reads it, and another app in front shows
       nothing. After a revocation the phone's input record shows no touch. A canary token is
       in no file of the audit, no journal line and no process list.
-- [ ] Live: 10000 wrong tokens add less than 100 kB to the audit.
+- [x] Live: 10000 wrong tokens add less than 100 kB to the audit.
 - [x] Perf: the time of `hello`. More than 5 ms at the median fails.
 
 ### 3. Screens in the owner
