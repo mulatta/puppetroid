@@ -281,6 +281,16 @@ class Connection:
     async def handle(self, request: Message) -> None:
         started = time.monotonic()
         ran: list[int] = []
+        try:
+            await self._handle(request, started, ran)
+        except Exception as e:  # noqa: BLE001
+            bare = {name: request.get(name) for name in ("op", "ref")}
+            error = _broken(e)
+            written = self.record(bare, f"error: {error}", None, started, ran)
+            await asyncio.wrap_future(self.owner.audit.settled(written))
+            self.send({"id": request.get("id"), "ok": False, "error": error})
+
+    async def _handle(self, request: Message, started: float, ran: list[int]) -> None:
         needed: list[str] = []
         name = request.get("op")
         screened = isinstance(name, str) and name in SCREENED
@@ -303,11 +313,7 @@ class Connection:
                     request, ended, None, started, ran, needed=needed, evidence=evidence
                 )
                 raise
-            asyncio.get_running_loop().call_exception_handler(
-                {"message": "a request broke the owner", "exception": e}
-            )
-            error = f"the owner failed: {type(e).__name__}"
-            response = {"id": request.get("id"), "ok": False, "error": error}
+            response = {"id": request.get("id"), "ok": False, "error": _broken(e)}
             kept = None
             line = encode(response)
         result = response.get("result")
@@ -1553,6 +1559,13 @@ async def _talk(
     lost = await carried(reader, wire, talk.told)
     if lost is not None:
         log(f"{connection.peer_name()} lost its audio connection: {lost}")
+
+
+def _broken(error: Exception) -> str:
+    asyncio.get_running_loop().call_exception_handler(
+        {"message": "a request broke the owner", "exception": error}
+    )
+    return f"the owner failed: {type(error).__name__}"
 
 
 def _fault(request: Message) -> str | None:

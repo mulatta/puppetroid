@@ -342,6 +342,23 @@ class Token(Gatewayed):
         writer.write(json.dumps(greeting).encode() + b"\n")
         self.assertTrue(json.loads(await reader.readline())["ok"])
 
+    async def test_a_request_that_breaks_the_owner_anywhere_gets_an_answer(self):
+        for connect in (self.adapter, lambda: self.come("alice")):
+            connection = await connect()
+            for depth in (1000, 2000, 5000):
+                deep = json.loads(
+                    '{"text":"a","within":' * depth + '{"text":"a"}' + "}" * depth
+                )
+                with self.subTest(depth=depth):
+                    before = len(self.ops("screen.read"))
+                    asked = connection.request("screen.read", within=deep)
+                    answer = await asyncio.wait_for(asked, 5)
+                    failed = "the owner failed: RecursionError"
+                    self.assertEqual(answer, {"ok": False, "error": failed})
+                    [record] = self.ops("screen.read")[before:]
+                    self.assertEqual(record["result"], f"error: {failed}")
+            await connection.close()
+
 
 class Rights(Gatewayed):
     async def test_a_client_without_the_right_reaches_no_phone(self):

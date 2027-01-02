@@ -212,7 +212,9 @@ A request that breaks the owner's own code, such as an answer of the phone
 that does not decode, gets the error `the owner failed:` and the name of the
 exception's class. The exception's text goes only to the owner's log. A write
 may have run before that error, so its caller reads the screen before it
-repeats the write.
+repeats the write. A request whose arguments cannot be recorded, such as a
+selector that is nested 2000 deep, gets the same error and a record without
+arguments.
 
 [The reference of the owner's ops](../reference/owner.md) lists `hello`,
 `device.wait_ready`, the ops on notifications, `health.report` and the lease
