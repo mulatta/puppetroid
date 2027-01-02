@@ -1,4 +1,3 @@
-import contextlib
 import io
 import json
 import socket
@@ -8,8 +7,6 @@ import threading
 import unittest
 from pathlib import Path
 
-from isolation import isolate_user_config
-
 from puppetroid import cli
 from puppetroid.adapter import COMMAND_FD
 
@@ -17,10 +14,6 @@ ECHO = (
     "import sys; print(' '.join(sys.argv[1:])); print('to stderr', file=sys.stderr);"
     " raise SystemExit(len(sys.argv) - 1)"
 )
-
-
-def setUpModule() -> None:
-    isolate_user_config()
 
 
 def reporting(command: str) -> str:
@@ -54,10 +47,11 @@ class AdapterCli(unittest.TestCase):
         return thread
 
     def call(self, *argv: str) -> tuple[int, str, str]:
-        out, err = io.StringIO(), io.StringIO()
-        with contextlib.redirect_stdout(out), contextlib.redirect_stderr(err):
-            status = cli.main(["adapter-cli", "call", str(self.path), "--", *argv])
-        return status, out.getvalue(), err.getvalue()
+        with socket.socket(socket.AF_UNIX) as caller:
+            caller.connect(str(self.path))
+            caller.sendall(json.dumps(argv).encode() + b"\n")
+            ran = json.loads(caller.makefile().readline())
+        return ran["status"], ran["stdout"], ran["stderr"]
 
     def test_the_program_runs_with_the_arguments_and_its_output_comes_back(self):
         self.serve_once(sys.executable, "-c", ECHO)
@@ -110,13 +104,6 @@ class AdapterCli(unittest.TestCase):
         self.assertEqual(
             self.logged(thread), [{"uid": 1000, "command": None, "status": 1}]
         )
-
-    def test_a_socket_that_refuses_is_one_line_and_exit_1(self):
-        self.listener.close()
-        self.path.unlink()
-        status, out, err = self.call("chats", "list")
-        self.assertEqual((status, out), (cli.ERROR, ""))
-        self.assertTrue(err.startswith("puppetroid-owner: "), err)
 
 
 if __name__ == "__main__":

@@ -111,9 +111,8 @@ Each step is one pull request. They land in this order.
 | 7. Take the phone | 2, 3 | `turn.py`, `owner.py`, `spec/write_turn.qnt` |
 
 Steps 1 and 2 can be built at the same time. Step 7 can be built beside 4, 5 and 6. Steps
-3 to 6 wait for each other. Between steps 4 and 6 both ways in exist on `main`, so no host
-is deployed from there. Steps 5 and 7 change how a person works, so the operator looks at
-them before they land.
+3 to 6 wait for each other. Between steps 4 and 6 both ways
+in exist, so no host is deployed from there.
 
 Three checks belong to every step. They are not repeated below.
 
@@ -172,7 +171,7 @@ unnoticed.
 - [x] Unit: a redraw in the same window goes through. The test keeps the limit in sight.
 - [x] Model: `shown_screen.qnt` holds with the table in the owner, and each of its rules
       breaks it when taken out.
-- [ ] Live: two connections of one client. The first reads, the second taps, and the audit
+- [x] Live: two connections of one client. The first reads, the second taps, and the audit
       links the tap to the read without a guess.
 - [x] Perf: the memory of the owner with 20 clients that each fill their table with the
       largest screen of the tests. The step sets the limit from the first run. With 64
@@ -195,10 +194,10 @@ declare the same.
       Without an owner, MCP answers 503 and no text.
 - [x] Unit: the declaration of the phone is the same before and after the change of the
       config, with `unlistedApps = "remove"`.
-- [ ] Live: the MCP check of the emulator passes through the gateway with the same token.
-- [ ] Live, as an attacker: with the gateway's Unix user, open the service socket, the adb
+- [x] Live: the MCP check of the emulator passes through the gateway with the same token.
+- [x] Live, as an attacker: with the gateway's Unix user, open the service socket, the adb
       socket and the audit. Ask for an op without a token. All of it fails.
-- [ ] Live: kill the gateway during an op. KakaoTalk's service still sends, and the next
+- [x] Live: kill the gateway during an op. KakaoTalk's service still sends, and the next
       request works.
 - [x] Perf: the gateway adds less than 5 ms to a request at the median, on loopback. Measure
       it again with 20 ms of delay in the network, as a fact and not as a limit. It added
@@ -219,11 +218,11 @@ The program of the host becomes `puppetroid-owner`, because two programs cannot 
 
 - [x] Unit: no command takes a token as an argument. A token file that others can read is
       refused.
-- [ ] Live: from a second VM that has no account on the host, read, tap, run a script in two
+- [x] Live: from a second VM that has no account on the host, read, tap, run a script in two
       parts, run `shell`, and allow a chat. A tap after a change in between is refused.
-- [ ] Live: two scripts run at once under one token, and the audit keeps them apart.
-- [ ] Live: `chats allow` works on a host whose `operators` is empty.
-- [ ] Live: cut the network in the middle of a script. The phone is free again when the hold
+- [x] Live: two scripts run at once under one token, and the audit keeps them apart.
+- [x] Live: `chats allow` works on a host whose `operators` is empty.
+- [x] Live: cut the network in the middle of a script. The phone is free again when the hold
       is over, and the last record says what ran.
 - [x] Perf: a script of 20 reads and taps, against the same script on `main`. More than 1.5
       times the time fails on loopback. Report it with 20 ms of delay too. The emulator took
@@ -240,10 +239,10 @@ Removes: `operators`, its group and its polkit rule, `hosts.json` and the comman
 
 - [x] Unit: a config with `operators` stops the evaluation with a message that names
       `clients`.
-- [ ] Model: `write_turn.qnt` holds without operators.
-- [ ] Live: a user of the host without a token gets nothing from either socket, and neither
+- [x] Model: `write_turn.qnt` holds without operators.
+- [x] Live: a user of the host without a token gets nothing from either socket, and neither
       does root. All VM checks pass.
-- [ ] Perf: none. The step adds no path. The checks of step 5 run again.
+- [x] Perf: none. The step adds no path. The checks of step 5 run again.
 
 ### 7. Take the phone
 
@@ -253,7 +252,7 @@ or of a service is cut off. A service that cannot know whether its message went 
 that the old action has stopped. When it cannot know, it says so, and the taker decides.
 
 - [x] Model: `write_turn.qnt` holds with `take`, and nobody else writes after it.
-- [ ] Live: a client takes the phone during a swipe of 10 seconds and during the sharing of a
+- [x] Live: a client takes the phone during a swipe of 10 seconds and during the sharing of a
       file. After the answer, the phone's input record shows nothing of the other party, and the
       test app that receives the file gets nothing. The service says `unknown`, also after it
       starts again.

@@ -2,7 +2,7 @@ import unittest
 from collections.abc import Callable
 from typing import Any
 
-from puppetroid.script import Device, Failed, Unsupported
+from puppetroid.adapter.screen import Device, Failed, Unsupported
 
 ROW = {"text": "우유"}
 NODE = {"class": "android.widget.TextView", "text": "우유", "bounds": [0, 56, 240, 104]}

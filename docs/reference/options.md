@@ -3447,8 +3447,7 @@ and write its screen through ` lease.open ` and the
 may require it, and
 [the write turn](\.\./design/write-turn\.md\#the-write-turn) lets one
 of them write at a time\. It changes nothing on the phone and needs
-no companion, and reconcile does not read it\. The CLI leases
-without it\.
+no companion, and reconcile does not read it\.
 
 
 

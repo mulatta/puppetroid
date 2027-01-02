@@ -24,7 +24,6 @@ DECLARED = {
         name: {"device": "phone", "user": name, "requires": {"screen": True}}
         for name in ("test", "agent")
     },
-    "operators": ["alice"],
 }
 
 
@@ -32,7 +31,6 @@ class Seen(OnePhone):
     async def asyncSetUp(self):
         await super().asyncSetUp()
         self.users.uids["agent"] = self.users.stranger
-        self.users.uids["alice"] = self.users.stranger + 1
         self.config.write_text(json.dumps(DECLARED))
         self.assertTrue(self.owner.load(), self.owner.config_error)
         self.phone.answers = {
@@ -52,12 +50,6 @@ class Seen(OnePhone):
         agent = await Adapter.connect(self.socket, "agent")
         self.addAsyncCleanup(agent.close)
         return agent
-
-    async def operator(self) -> Adapter:
-        self.users.connect_as("alice")
-        operator = await Adapter.connect(self.socket)
-        self.addAsyncCleanup(operator.close)
-        return operator
 
     async def version(self, agent: Adapter) -> int:
         return (await agent.call("screen.read"))["version"]
@@ -104,7 +96,7 @@ class Count(Seen):
         self.owner.shell = lambda name, argv, stdin: subprocess.CompletedProcess(
             argv, 0, "", ""
         )
-        alice = await self.operator()
+        alice = await self.client()
         await alice.call("device.shell", argv=["true"])
         self.assertEqual(await self.version(agent), before + 2)
 
@@ -229,12 +221,6 @@ class Write(Seen):
         error = await self.error(holder, "input.tap", **TAP, seen=seen)
         self.assertIn("seen", error)
         self.assertEqual(self.clicks(), [])
-
-    async def test_the_cli_writes_with_no_seen_and_reads_with_no_lease(self):
-        alice = await self.operator()
-        self.assertIn("seen", await self.error(alice, "input.tap", **TAP, seen=0))
-        self.assertIn("lease.open", await self.error(alice, "screen.read"))
-        self.assertEqual(self.phone.calls, [])
 
     async def test_an_op_outside_a_lease_stops_the_server_after_it(self):
         agent = await self.agent()

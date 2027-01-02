@@ -308,16 +308,14 @@ class Decide(unittest.TestCase):
 
     def test_who_has_the_whole_screen_names_no_grant(self):
         driver = access.Adapter("driver", screen=Whole())
-        for who in (driver, access.Cli()):
-            with self.subTest(who=who):
-                self.assertEqual(
-                    decide(RULES, who, "lease.open", {"grant": "send"}, state(None)),
-                    Refused("grant is for an adapter with grants"),
-                )
-                self.assertEqual(
-                    decide(RULES, who, "lease.open", {"grant": None}, state(None)),
-                    Allowed(),
-                )
+        self.assertEqual(
+            decide(RULES, driver, "lease.open", {"grant": "send"}, state(None)),
+            Refused("grant is for an adapter with grants"),
+        )
+        self.assertEqual(
+            decide(RULES, driver, "lease.open", {"grant": None}, state(None)),
+            Allowed(),
+        )
 
     def test_outside_a_lease_with_a_grant_every_op_is_refused(self):
         for op, rows in ALLOWED.items():

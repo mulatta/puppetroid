@@ -536,6 +536,10 @@ in
         message = "puppetroid.companion: keystoreFile and keystorePasswordFile are set together.";
       }
     ]
+    ++ lib.mapAttrsToList (name: d: {
+      assertion = d.cliLeaseTimeout == null;
+      message = "puppetroid.devices.${name}.cliLeaseTimeout is gone with the lease of the command line. Remove it. holdTimeout limits how long a client keeps the phone.";
+    }) cfg.devices
     ++ map (name: {
       assertion = builtins.match "[a-z][a-z0-9_]*" name != null;
       message = "puppetroid.devices.${name}: a device name matches [a-z][a-z0-9_]*.";

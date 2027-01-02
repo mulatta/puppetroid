@@ -3,10 +3,11 @@ module wait_queue {
 
   const PARTIES: Set[Party]
   const AGENT_OPS: Set[Party]
-  const CLI_LEASES: Set[Party]
+  const AGENT_LEASES: Set[Party]
   const FIFO: bool
   const HOLD_ENDS_BEHIND: bool
 
+  pure val OF_AGENT: Set[Party] = AGENT_OPS.union(AGENT_LEASES)
   pure val NOBODY: Party = "nobody"
   pure val IDLE_STOP: Party = "idle stop"
 
@@ -35,16 +36,12 @@ module wait_queue {
     l.indices().fold(-1, (first, i) =>
       if (among.contains(l[i]) and (first == -1 or i < first)) i else first)
 
-  pure def granted(l: List[Party], inHold: bool): int = {
-    val lease = l.firstOf(CLI_LEASES)
-    if (not(inHold)) l.firstOf(PARTIES)
-    else if (lease != -1) lease
-    else l.firstOf(AGENT_OPS)
-  }
+  pure def granted(l: List[Party], inHold: bool): int =
+    l.firstOf(if (inHold) OF_AGENT else PARTIES)
 
   pure def othersFirst(l: List[Party]): List[Party] =
     if (HOLD_ENDS_BEHIND)
-      l.select(p => not(AGENT_OPS.contains(p))).concat(l.select(p => AGENT_OPS.contains(p)))
+      l.select(p => not(OF_AGENT.contains(p))).concat(l.select(p => OF_AGENT.contains(p)))
     else l
 
   action init = all {
@@ -85,7 +82,7 @@ module wait_queue {
     all {
       holder' = p,
       queueIs(if (ends) othersFirst(rest) else rest, AGENT_OPS.contains(p)),
-      owed' = (if (ends) rest.members().exclude(AGENT_OPS) else owed.exclude(Set(p))),
+      owed' = (if (ends) rest.members().exclude(OF_AGENT) else owed.exclude(Set(p))),
       overtaken' = (overtaken or (not(held) and ahead.get(p) != Set())),
       overdue' = (overdue or (AGENT_OPS.contains(p) and not(held) and owed != Set())),
     }
@@ -110,7 +107,7 @@ module wait_queue {
   action holdEnds: bool = all {
     held,
     queueIs(othersFirst(waiting), false),
-    owed' = waiting.members().exclude(AGENT_OPS),
+    owed' = waiting.members().exclude(OF_AGENT),
     holder' = holder,
     overtaken' = overtaken,
     overdue' = overdue,
@@ -175,9 +172,9 @@ module wait_queue {
 
 module wait_queue_as_coded {
   import wait_queue(
-    PARTIES = Set("reconcile", "lease", "cli lease", "op", "next op"),
+    PARTIES = Set("reconcile", "lease", "own lease", "op", "next op"),
     AGENT_OPS = Set("op", "next op"),
-    CLI_LEASES = Set("cli lease"),
+    AGENT_LEASES = Set("own lease"),
     FIFO = true,
     HOLD_ENDS_BEHIND = true,
   ).*

@@ -283,8 +283,7 @@ let
           may require it, and
           [the write turn](../design/write-turn.md#the-write-turn) lets one
           of them write at a time. It changes nothing on the phone and needs
-          no companion, and reconcile does not read it. The CLI leases
-          without it.
+          no companion, and reconcile does not read it.
         '';
       };
       panel = mkOption {
@@ -447,6 +446,11 @@ let
         bounds how long reconcile is held off. An adapter that sets it in
         `requires` fails evaluation and parsing.
       '';
+    };
+    options.cliLeaseTimeout = mkOption {
+      type = types.nullOr types.raw;
+      default = null;
+      visible = false;
     };
     options.serverIdle = mkOption {
       type = types.ints.between 0 86400;

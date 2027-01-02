@@ -686,21 +686,18 @@ class Peers(OwnerSocket):
         await adapter.call("hello", adapter="sms", protocol=2)
         await adapter.call("notifications.subscribe")
 
-    async def test_root_and_the_owner_are_no_adapter(self):
+    async def test_root_and_the_owner_are_not_served(self):
         for uid in (0, os.getuid()):
             with self.subTest(uid=uid):
                 self.users.peer = uid
-                cli = await Adapter.connect(self.socket)
-                self.addAsyncCleanup(cli.close)
-                response = await cli.request("hello", adapter="sms", protocol=2)
-                self.assertFalse(response["ok"])
+                reader, writer = await asyncio.open_unix_connection(self.socket)
+                self.addCleanup(writer.close)
+                self.assertEqual(await asyncio.wait_for(reader.read(), 5), b"")
 
-    async def test_only_the_cli_gets_an_op_without_hello(self):
+    async def test_no_adapter_gets_an_op_without_hello(self):
         self.enterContext(mock.patch.dict(socket_module.OPS, {"test.free": free}))
         self.enterContext(
-            mock.patch.dict(
-                contract.PEERS, {"test.free": frozenset({Role.ADAPTER, Role.CLI})}
-            )
+            mock.patch.dict(contract.PEERS, {"test.free": frozenset({Role.ADAPTER})})
         )
         adapter = await Adapter.connect(self.socket)
         self.addAsyncCleanup(adapter.close)
@@ -708,10 +705,6 @@ class Peers(OwnerSocket):
         self.assertIn("hello", response["error"])
         await adapter.call("hello", adapter="messenger", protocol=2)
         self.assertEqual(await adapter.call("test.free"), {})
-        self.users.peer = os.getuid()
-        cli = await Adapter.connect(self.socket)
-        self.addAsyncCleanup(cli.close)
-        self.assertEqual(await cli.call("test.free"), {})
 
     def registered_to(self, user: str) -> None:
         moved = json.loads(json.dumps(CONFIG))

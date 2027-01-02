@@ -17,6 +17,7 @@ from fakecompanion import Adapter, Users
 from fakepicture import front, shot
 from fakescreen import DUMP, PACKAGE
 from fakeserver import FakeServer
+from ownerclient import token
 from recorded import Recorded
 from test_screen_apps_owner import NOTES, OTHER, OUTSIDE, ROW, SETTINGS, SHOP
 
@@ -38,10 +39,6 @@ REFUSED = {
 }
 
 
-def token(name: str) -> str:
-    return f"canary-token-of-{name}"
-
-
 def client(name: str, **given: Any) -> dict[str, Any]:
     digest = hashlib.sha256(token(name).encode()).hexdigest()
     return {"tokenHash": f"sha256:{digest}", "device": "phone", "apps": []} | given
@@ -60,7 +57,6 @@ CONFIG: dict[str, Any] = {
     "adapters": {
         "test": {"device": "phone", "user": "test", "requires": {"screen": True}}
     },
-    "operators": ["operator"],
     "gateway": "gateway",
     "clients": CLIENTS,
 }
@@ -73,7 +69,7 @@ class Gatewayed(unittest.IsolatedAsyncioTestCase):
         self.config.write_text(json.dumps(CONFIG))
         self.stderr = self.enterContext(contextlib.redirect_stderr(io.StringIO()))
         credentials(self, {f"serial-{name}": s for name, s in SERIALS.items()})
-        self.users = Users("test", "operator", "gateway")
+        self.users = Users("test", "gateway")
         self.enterContext(
             mock.patch.object(socket_module, "peer_uid", self.users.peer_uid)
         )
@@ -165,12 +161,6 @@ class Gatewayed(unittest.IsolatedAsyncioTestCase):
         self.addAsyncCleanup(adapter.close)
         return adapter
 
-    async def operator(self) -> Adapter:
-        self.users.connect_as("operator")
-        operator = await Adapter.connect(self.service)
-        self.addAsyncCleanup(operator.close)
-        return operator
-
     def start(
         self, connection: Adapter, op: str, **args: Any
     ) -> asyncio.Task[dict[str, Any]]:
@@ -248,7 +238,7 @@ class Token(Gatewayed):
 
     async def test_only_the_user_of_the_gateway_is_served(self):
         self.users.uids["root"] = 0
-        for user in ("root", "operator", "test"):
+        for user in ("root", "test"):
             with self.subTest(user=user):
                 self.users.connect_as(user)
                 reader, writer = await asyncio.open_unix_connection(self.gateway)
@@ -264,7 +254,6 @@ class Token(Gatewayed):
     async def test_the_user_of_the_gateway_is_nobody_else(self):
         for taken in (
             {"adapters": {"a": {"device": "phone", "user": "gateway"}}},
-            {"operators": ["gateway"]},
             {"gateway": "ghost"},
         ):
             with self.subTest(taken=taken):
@@ -616,8 +605,6 @@ class TwoPhones(Gatewayed):
                 "powers": sorted(POWERS),
             },
         )
-        listed = await (await self.operator()).call("access.list")
-        self.assertEqual(set(listed["clients"]), set(CLIENTS))
 
 
 class Hold(Gatewayed):

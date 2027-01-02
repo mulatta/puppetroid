@@ -203,12 +203,10 @@ class ServerIdle(Seen):
         self,
     ):
         await self.warmed(0)
-        alice = await self.operator()
-        await alice.call("lease.open")
-        await alice.call("screen.read")
-        self.config.write_text(
-            json.dumps({"version": 1, "devices": {}, "operators": ["alice"]})
-        )
+        agent = await self.agent()
+        await agent.call("lease.open")
+        await agent.call("screen.read")
+        self.config.write_text(json.dumps({"version": 1, "devices": {}}))
         self.assertTrue(self.owner.load(), self.owner.config_error)
         self.owner.on_devices({})
         self.owner.on_devices(PLUGGED)
@@ -237,8 +235,8 @@ class ServerIdle(Seen):
         for seed in range(ORDERS):
             await self.asyncSetUp()
             await self.warmed()
-            self.alice = await self.operator()
-            await self.alice.request("lease.close")
+            self.holder = await self.agent()
+            await self.holder.request("lease.close")
             on = {Event.PLUG, Event.DECLARE}
             chosen = random.Random(seed)
             events, runs = [], False
@@ -248,6 +246,8 @@ class ServerIdle(Seen):
                 if works and not on & {Event.DECLARE, Event.LEASE}:
                     continue
                 on ^= {event} - {Event.READ}
+                if Event.DECLARE not in on:
+                    on.discard(Event.LEASE)
                 events.append(event.name)
                 await self.happens(event, event in on)
                 for step in self.phone.log:
@@ -266,20 +266,19 @@ class ServerIdle(Seen):
             case Event.PLUG:
                 self.owner.on_devices(PLUGGED if begins else {})
             case Event.DECLARE:
-                devices = json.loads(warm(10)) if begins else {"devices": {}}
-                self.config.write_text(
-                    json.dumps(DECLARED | {"adapters": {}} | devices)
-                )
+                gone = {"devices": {}, "adapters": {}}
+                given = json.loads(warm(10)) if begins else gone
+                self.config.write_text(json.dumps(DECLARED | given))
                 self.assertTrue(self.owner.load(), self.owner.config_error)
                 self.owner.request_all("reload")
             case Event.LEASE if begins:
-                await self.alice.call("lease.open")
-                await self.alice.call("screen.read")
+                await self.holder.call("lease.open")
+                await self.holder.call("screen.read")
             case Event.LEASE:
-                await self.alice.request("lease.close")
+                await self.holder.request("lease.close")
             case Event.READ:
                 leased = isinstance(self.owner.turns["phone"].user, Lease)
-                await self.version(self.alice if leased else await self.agent())
+                await self.version(self.holder if leased else await self.agent())
         await asyncio.sleep(0.005)
 
 

@@ -13,7 +13,7 @@ from .adapter.access import Macro
 from .adapter.request import IN_USE, NO_LEASE, SCREEN_IN_USE, TIMED_OUT
 from .audit import HoldEnd
 from .cut import ACTION, Action
-from .peer import Cli, Holder, Peer
+from .peer import Holder
 from .phone import Popup
 from .reconcile import CommandFailed
 
@@ -58,7 +58,7 @@ REFUSED = Ended(IN_USE, SCREEN_IN_USE)
 @dataclass(eq=False)
 class Lease:
     device: str
-    holder: Peer
+    holder: Holder
     timeout: int
     macro: Macro | None = None
     unless_in_use: bool = False
@@ -93,7 +93,7 @@ class Hold:
 class Single:
     run: Callable[[], Coroutine[Any, Any, None]]
     answer: asyncio.Future[Any]
-    holder: Peer | None = None
+    holder: Holder | None = None
     hold: Hold | None = None
     op: str | None = None
     acts: bool = True
@@ -134,7 +134,7 @@ class DeviceTurn:
             self.waiting.append(party)
             self._refuse_while_in_use()
 
-    def used_by_another(self, holder: Peer) -> bool:
+    def used_by_another(self, holder: Holder) -> bool:
         if self.user is None or self.state is State.DRAINING:
             return False
         return self.user.holder != holder
@@ -157,11 +157,7 @@ class DeviceTurn:
         hold = self.hold
         if hold is None:
             return self.waiting[0] if self.waiting else None
-        own = next(self._of(hold), None)
-        if hold.taken:
-            return own
-        of_cli = (p for p in self.leases() if isinstance(p.holder, Cli))
-        return next(of_cli, None) or own
+        return next(self._of(hold), None)
 
     def _of(self, hold: Hold) -> Iterator[Lease | Single]:
         for party in self.waiting:

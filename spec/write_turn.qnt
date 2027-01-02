@@ -225,7 +225,7 @@ module write_turn {
 
   pure def canLeaseOpen(s: DeviceState, a: Adapter): bool =
     s.turn == Idle
-      and (not(heldByAnother(s, a)) or (taken(s) and not(NOBODY_PASSES_A_TAKE)))
+      and (if (taken(s)) not(NOBODY_PASSES_A_TAKE) else not(heldByAnother(s, a)))
   pure def applyLeaseOpen(s: DeviceState, a: Adapter): DeviceState =
     nowUsed({
       ...stopWarm(s),

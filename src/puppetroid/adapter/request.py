@@ -114,10 +114,8 @@ def require_protocol(args: Message, protocol: int) -> None:
         raise _unknown_protocol(spoken, protocol)
 
 
-def request_args(
-    request: Message, ops: Container[object], first: int, protocol: int
-) -> Message:
-    spoken = request.get("protocol", first)
+def request_args(request: Message, ops: Container[object], protocol: int) -> Message:
+    spoken = request.get("protocol", protocol)
     if type(spoken) is not int or spoken != protocol:
         raise _unknown_protocol(spoken, protocol)
     if request.get("op") not in ops:
@@ -141,8 +139,8 @@ def hello_name(args: Message, registered: Container[str], protocol: int) -> str:
     return name
 
 
-def lease_times(args: Message, usual: int, longest: int) -> tuple[int, int | None]:
-    timeout = seconds(args, "timeout", 1) or usual
+def lease_times(args: Message, longest: int) -> tuple[int, int | None]:
+    timeout = seconds(args, "timeout", 1) or longest
     if timeout > longest:
         raise RequestError(f"timeout is more than the device's {longest} s")
     return timeout, seconds(args, "wait", 0)

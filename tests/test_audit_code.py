@@ -1,6 +1,3 @@
-import asyncio
-import contextlib
-import io
 import json
 import os
 import shlex
@@ -18,7 +15,7 @@ from fakepicture import JPEG
 from test_audit import KEY, Clock, at
 from test_maintenance import Operated
 
-from puppetroid import adb, cli
+from puppetroid import adb
 from puppetroid import audit as audit_module
 from puppetroid.adb import Adb, TimedOut
 from puppetroid.audit import (
@@ -54,16 +51,6 @@ class Code(Operated):
         assert isinstance(held, Held), held
         return held
 
-    async def command(self, *argv: str) -> tuple[int, str, str]:
-        out, err = io.StringIO(), io.StringIO()
-        self.users.connect_as("alice")
-        named = ["--socket", str(self.socket)]
-        verb, *rest = argv
-        line = [verb, *rest, *named] if verb == "audit" else [verb, *named, *rest]
-        with contextlib.redirect_stdout(out), contextlib.redirect_stderr(err):
-            status = await asyncio.to_thread(cli.main, line)
-        return status, out.getvalue(), err.getvalue()
-
     async def test_what_a_command_gave_is_kept_as_its_caller_got_it(self):
         answer = await self.shell_as("alice", argv=ARGV, stdin=STDIN)
         held = self.held()
@@ -89,7 +76,7 @@ class Code(Operated):
             },
         )
         alice = await self.peer("alice")
-        await alice.call("lease.open", script=CODE)
+        await alice.call("script.open", script=CODE)
         self.assertEqual(self.held().content["args"], {"script": CODE})
         self.assertNotIn(b"in-the-", self.sinks())
 
@@ -131,22 +118,16 @@ class Code(Operated):
             answer, {"ok": True, "result": {"status": 3, "unread": "not_recorded"}}
         )
 
-    async def test_the_cli_says_that_the_command_ran_when_its_output_is_not_given(self):
-        self.fail_while_it_runs()
-        status, out, err = await self.command("shell", "--", *ARGV)
-        self.assertEqual((status, out), (cli.ERROR, ""))
-        self.assertIn("the command ran and gave status 3", err)
-
     async def test_a_script_that_cannot_be_kept_does_not_run(self):
         self.ledger.directory.chmod(0o500)
         self.addCleanup(self.ledger.directory.chmod, 0o700)
         alice = await self.peer("alice")
-        answer = await alice.request("lease.open", script=CODE)
+        answer = await alice.request("script.open", script=CODE)
         self.assertIn("audit unavailable", answer["error"])
         self.ledger.directory.chmod(0o700)
         other = await self.peer("alice")
         await other.call("access.list")
-        self.assertTrue((await other.request("lease.open", wait=0))["ok"])
+        self.assertTrue((await other.request("script.open", script=CODE))["ok"])
 
     async def test_a_command_is_refused_while_the_audit_takes_nothing(self):
         self.fail_while_it_runs()
@@ -161,8 +142,8 @@ class Code(Operated):
     async def test_audit_show_prints_the_command_and_its_output(self):
         await self.shell_as("alice", argv=ARGV, stdin=STDIN)
         id = self.maintenance()[-1]["id"]
-        status, out, err = await self.command("audit", "show", str(id))
-        self.assertEqual((status, err), (cli.NO_DIFF, ""))
+        status, out, err = await self.audit_show(id)
+        self.assertEqual((status, err), (0, ""))
         shown = json.loads(out)
         self.assertEqual(shown["content"]["args"]["argv"], ARGV)
         self.assertEqual(
@@ -173,10 +154,10 @@ class Code(Operated):
         stdout = "가" * 170000
         self.answer = subprocess.CompletedProcess(ARGV, 0, stdout, "")
         argv = ["echo", "x" * 100000]
-        ran = await self.command("shell", "--", *argv)
-        self.assertEqual(ran, (0, stdout, ""))
+        ran = await self.shell_as("alice", argv=argv)
+        self.assertEqual(ran["result"]["stdout"], stdout)
         id = self.maintenance()[-1]["id"]
-        _, out, _ = await self.command("audit", "show", str(id))
+        _, out, _ = await self.audit_show(id)
         self.assertEqual(json.loads(out)["output"]["stdout"], stdout)
 
     async def test_audit_show_still_prints_the_command_of_a_lost_output(self):
@@ -190,8 +171,8 @@ class Code(Operated):
         ):
             with self.subTest(why=why):
                 spoil()
-                status, out, _ = await self.command("audit", "show", str(id))
-                self.assertEqual(status, cli.NO_DIFF)
+                status, out, _ = await self.audit_show(id)
+                self.assertEqual(status, 0)
                 shown = json.loads(out)
                 self.assertEqual(shown["lost"], why)
                 self.assertNotIn("output", shown)
@@ -245,7 +226,7 @@ class Limits(unittest.TestCase):
         )
 
     def run_one(self, said: str) -> int:
-        record = OpRecord("cli:1", "phone", "device.shell", {}, None, "exit 0", 1)
+        record = OpRecord("client:a", "phone", "device.shell", {}, None, "exit 0", 1)
         id = self.audit.record(record, None, Output(said, ""))
         self.assertIsNone(self.audit.settled(id).result(5))
         return id
@@ -338,7 +319,7 @@ class Limits(unittest.TestCase):
                 raise OSError("no directory")
             fsync(fd)
 
-        record = OpRecord("cli:1", "phone", "device.shell", {}, None, "exit 0", 1)
+        record = OpRecord("client:a", "phone", "device.shell", {}, None, "exit 0", 1)
         with mock.patch.object(audit_module.os, "fsync", second_fails):
             id = self.audit.record(record, None, Output("1", ""))
             self.assertIsNotNone(self.audit.settled(id).result(5))

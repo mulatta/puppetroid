@@ -27,7 +27,7 @@ class Services(Gatewayed):
         await super().asyncSetUp()
         self.owner.commands = Path(self.enterContext(tempfile.TemporaryDirectory()))
         self.users.uids |= {"chats": 2001, "other": 2002, "silent": 2003}
-        config = CONFIG | {"adapters": ADAPTERS, "operators": []}
+        config = CONFIG | {"adapters": ADAPTERS}
         self.config.write_text(json.dumps(config))
         self.assertTrue(self.owner.load(), self.owner.config_error)
         self.given: list[Any] = []
@@ -56,7 +56,7 @@ class Services(Gatewayed):
     async def run_as(self, name: str, service: str, *argv: str) -> dict[str, Any]:
         return await self.ask(name, "service.run", service=service, argv=list(argv))
 
-    async def test_a_command_reaches_the_service_without_any_operator(self):
+    async def test_a_command_reaches_the_service_with_a_token_alone(self):
         response = await self.run_as("alice", "chats", "chats", "allow", "3")
         self.assertEqual(response["result"], self.answer)
         self.assertEqual(self.given, [("chats", ["chats", "allow", "3"])])

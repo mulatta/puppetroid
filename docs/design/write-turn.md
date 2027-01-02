@@ -68,8 +68,8 @@ What was cut off tells its own party:
 
 While a client has taken the phone:
 
-- Only its ops get the turn. A lease of the CLI waits too, and so does the taker's own
-  `device.reconcile`.
+- Only its ops get the turn. The lease of an adapter waits too, and so does the
+  taker's own `device.reconcile`.
 - A lease with [`unless_in_use`](screen.md#a-lease-that-does-not-wait) is refused.
 - What takes no turn goes on: calls, notifications and replies to them, SMS, and the
   files that an adapter puts on the phone.
@@ -105,7 +105,7 @@ command. So an op that looks for a node and then taps it sends no tap after the 
 | `notifications.act` | Nothing calls an action back. The owner waits no longer for its outcome | The companion reads its lines in order, so its answer to the next one comes after the action |
 | A warm server | Nothing. It runs no call, and the taker's first op uses it | |
 
-`stopped` is false too when the phone is away or does not answer, and when the companion's
+`stopped` is false too when the phone is away or does not answer at the take, and when the companion's
 link is down and it may still give a file to an app. When the server may still run, the
 device stays unconfirmed, and the next op stops the server first.
 
@@ -240,7 +240,7 @@ fails when the simulator cannot reach a state that a `reached…` value of the m
 names, because an invariant holds for free over states that no step reaches.
 
 `spec/wait_queue.qnt` models the queue alone, with a run, a lease of an
-adapter and two ops of an agent. It
+adapter, and two ops and a lease of an agent. It
 checks the order, and that everyone who waits gets the turn. The order of five
 waiting parties would multiply the states of the write turn by up to 326.
 
@@ -266,7 +266,7 @@ wait for the stop of an abandoned op, or when a warm server whose call got no
 answer serves the next op. It shows them too when the owner goes on after a
 popup tap without an answer, when an unplug does not move the count, when
 a read takes its version after it read the phone, when a take answers before the old op
-has stopped, and when a lease of the CLI passes a taker. With the count left out of
+has stopped, and when a lease passes a taker. With the count left out of
 the return to `idleScreen`, TLC finds a write with `seen` over the restored
 screen.
 

@@ -14,7 +14,7 @@ from .audio import End
 from .audit import AudioLinkRecord, AudioRecord, Audit, PairingRecord
 from .bond import Bonds
 from .config import ConfigError
-from .peer import Lookup, Peers, label, uid_of
+from .peer import ROOT, Lookup, Peers, uid_of
 from .tell import (
     ADDRESS,
     PASSKEY,
@@ -50,10 +50,9 @@ def resolve_helpers(
             uid = uid_of(user)
         except KeyError:
             raise ConfigError(f"{where}: this host has no user {user!r}") from None
-        peer = peers.identify(uid)
-        if peer is not None:
+        if uid in (ROOT, peers.own) or peers.identify(uid) is not None:
             raise ConfigError(
-                f"{where}: {user!r} is {label(peer)} to the owner, "
+                f"{where}: {user!r} is root, the owner or an adapter's user, "
                 "and the helper runs as a user of its own"
             )
         if uid in helpers.values():

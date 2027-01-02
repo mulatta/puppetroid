@@ -1869,6 +1869,13 @@ assert expect "operators, which are gone" (map (lib.hasInfix "puppetroid.clients
     operators = [ "alice" ];
   })
 )) [ true ];
+assert expect "cliLeaseTimeout, which is gone"
+  (failed (machine {
+    devices.phone.cliLeaseTimeout = 900;
+  }))
+  [
+    "puppetroid.devices.phone.cliLeaseTimeout is gone with the lease of the command line. Remove it. holdTimeout limits how long a client keeps the phone."
+  ];
 assert expect "no way in beside the sockets of the owner"
   {
     fields = lib.filter (lib.flip lib.hasAttr (json served)) [ "operators" ];

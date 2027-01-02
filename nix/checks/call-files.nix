@@ -14,9 +14,7 @@ lib.fileset.unions [
       ../../src/puppetroid/audio_helper
       ../../src/puppetroid/cli.py
       ../../src/puppetroid/gateway.py
-      ../../src/puppetroid/hosts.py
       ../../src/puppetroid/mcp.py
-      ../../src/puppetroid/script.py
     ]
   ))
   ../../tests/adapter/call_service/bench.py

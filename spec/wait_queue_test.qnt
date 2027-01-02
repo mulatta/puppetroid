@@ -2,7 +2,7 @@ module any_order {
   import wait_queue(
     PARTIES = Set("reconcile", "lease"),
     AGENT_OPS = Set(),
-    CLI_LEASES = Set(),
+    AGENT_LEASES = Set(),
     FIFO = false,
     HOLD_ENDS_BEHIND = true,
   ).* from "./wait_queue"
@@ -22,7 +22,7 @@ module hold_ends_in_order {
   import wait_queue(
     PARTIES = Set("reconcile", "op", "next op"),
     AGENT_OPS = Set("op", "next op"),
-    CLI_LEASES = Set(),
+    AGENT_LEASES = Set(),
     FIFO = true,
     HOLD_ENDS_BEHIND = false,
   ).* from "./wait_queue"
@@ -41,9 +41,9 @@ module hold_ends_in_order {
 
 module first_come {
   import wait_queue(
-    PARTIES = Set("reconcile", "lease", "cli lease", "op", "next op"),
+    PARTIES = Set("reconcile", "lease", "own lease", "op", "next op"),
     AGENT_OPS = Set("op", "next op"),
-    CLI_LEASES = Set("cli lease"),
+    AGENT_LEASES = Set("own lease"),
     FIFO = true,
     HOLD_ENDS_BEHIND = true,
   ).* from "./wait_queue"
@@ -89,25 +89,37 @@ module first_come {
       .then(grantAt(1))
       .expect(holder == "next op" and waits("reconcile") and inOrder and whoWaitedGoesBeforeTheAgent)
 
-  run cliLeasePassesTheHoldAndEndsItTest =
+  run ownLeasePassesWhoWaitsForTheHoldAndEndsItTest =
     init
       .then(ask("op"))
       .then(grantAt(0))
       .then(ask("reconcile"))
+      .then(ask("own lease"))
       .then(ask("next op"))
-      .then(ask("cli lease"))
       .then(finish)
-      .then(grantAt(2))
-      .expect(holder == "cli lease" and not(held) and inOrder)
+      .then(grantAt(1))
+      .expect(holder == "own lease" and not(held) and inOrder)
       .then(finish)
       .then(grantAt(0))
       .expect(holder == "reconcile" and waits("next op"))
 
-  run cliLeaseWaitsForTheOpThatRunsTest =
+  run ownLeaseGoesBehindWhoWaitedWhenTheHoldEndsTest =
     init
       .then(ask("op"))
       .then(grantAt(0))
-      .then(ask("cli lease"))
+      .then(ask("own lease"))
+      .then(ask("reconcile"))
+      .then(holdEnds)
+      .then(finish)
+      .then(grantAt(0))
+      .expect(holder == "reconcile" and waits("own lease"))
+
+  run leaseWaitsForAHoldTest =
+    init
+      .then(ask("op"))
+      .then(grantAt(0))
+      .then(finish)
+      .then(ask("lease"))
       .then(grantAt(0))
       .fail()
 
