@@ -118,6 +118,8 @@ longer call an op. A new op, a new optional argument, or a new peer of an op
 keeps it. `token` of `hello`, the peers of a client, and `clients` in the
 result of `access.list` came this way. So did `screen` and `element` on the writes and
 `name`, `element` and `before` in the results, which only a client sends and gets.
+The value `name` of `then` and the ops `script.open` and `service.run` came so as well. An
+owner from before refuses each of them by its name, before it does anything.
 `adapter` of `hello` is optional since then, because a client has no name to say, and the owner still refuses a `hello` on
 `owner.sock` without it. `version` in the results of the reads, `capture` of
 `screen.capture` and `selector` of `input.text` are optional for the same reason. Every
@@ -182,7 +184,7 @@ adapter library, which the owner uses too, with this list.
 | `client.apps` | a client whose `apps` in the host's config name an app, or are `"all"` |
 | `client.touch` | such a client without `readOnly` |
 | `client.capture` | such a client whose `capture` names an app |
-| `client.shell`, `client.configure`, `client.audit` | a client with this right |
+| `client.shell`, `client.configure`, `client.audit`, `client.services` | a client with this right |
 
 A client is no `adapter` and no `cli`. An op without a `client` peer, such as
 `lease.open`, is refused to every client. An adapter with `notifications`, `sms`, `calls` or `screen` is an `adapter`

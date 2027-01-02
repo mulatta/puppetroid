@@ -109,6 +109,7 @@ GROUPS = {
         "audit.content",
         "access.list",
     ),
+    "client": ("script.open", "service.run"),
 }
 
 
@@ -163,6 +164,7 @@ def registered(name: str) -> Row:
         "capture": lacks(name, "screen"),
         "share": lacks(name, "screen"),
         "cli": Answer("{op} is for the CLI only"),
+        "client": Answer("{op} is for a client only"),
     }
 
 

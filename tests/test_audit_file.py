@@ -62,6 +62,7 @@ REFUSED = {
     "input.swipe",
     "notifications.reply",
     "notifications.act",
+    "service.run",
     "share.send",
     "sms.send",
     "call.answer",

@@ -128,6 +128,7 @@ LIST_WAIT = 10
 RETRY = 1
 STOP_WAIT = 10
 SELECTORS = ("model:", "product:", "device:", "usb:")
+COMMANDS = Path("/run/puppetroid-commands")
 ADB_KEY = "adb-key"
 HASH_KEY = "audit-hash-key"
 
@@ -272,6 +273,7 @@ class Owner:
         self.boot = boot
         self.uid_of = uid_of
         self.shell = shell
+        self.commands = COMMANDS
         self.audit = audit or Audit(secrets.token_bytes(32))
         self.peers = Peers(os.getuid(), {})
         self.panel_failed: set[str] = set()
@@ -942,6 +944,27 @@ class Owner:
             return await self._write(self.shell, name, argv, stdin)
 
         return await self._single(name, run, holder=holder)
+
+    async def run_command(self, service: str, argv: Sequence[str]) -> dict[str, Any]:
+        try:
+            reader, writer = await asyncio.open_unix_connection(
+                self.commands / f"{service}.sock"
+            )
+        except (FileNotFoundError, ConnectionRefusedError):
+            raise RequestError(f"service {service!r} takes no commands") from None
+        try:
+            writer.write(json.dumps(argv).encode() + b"\n")
+            await writer.drain()
+            answer = await reader.read()
+        finally:
+            writer.close()
+        if not answer:
+            raise RequestError(
+                f"service {service!r} ended without an answer, so look before you"
+                " repeat the command",
+                "unknown",
+            )
+        return json.loads(answer)
 
     async def act[T](
         self, name: str, holder: Peer | None, send: Callable[[], Awaitable[T]]

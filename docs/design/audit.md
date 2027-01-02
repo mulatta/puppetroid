@@ -27,7 +27,7 @@ with `event` `audio`, which is null without a call. The other fields depend on
 | Kind | When | Fields |
 | --- | --- | --- |
 | `op` | The owner answers a request on its socket, refuses it, or drops it because its connection closed | `peer`, `device`, `op`, `args`, `ref`, `result`, `ms`, `count`, `adb`, `run`, `claim`, `app`, `capture`, `content` |
-| `maintenance` | The same, for a [maintenance op](owner.md#maintenance-ops), and for a `lease.open` that brings a `script` | The fields of `op` |
+| `maintenance` | The same, for a [maintenance op](owner.md#maintenance-ops), and for a `lease.open` or a `script.open` that brings a `script`, and for a `service.run` | The fields of `op` |
 | `lease` | A lease gets the write turn, and when that lease ends | `peer`, `device`, `event` (`opened` or `ended`), `timeout` when it opened, and `grant`, the name of the macro, when it opened with one, `why` when it ended |
 | `hold` | [The hold of an agent](screen.md#the-hold-of-an-agent) begins, and when it ends | `peer`, `device`, `event` (`began` or `ended`), and `why` when it ended: `idle`, `done`, `timeout`, `lease`, `gone` or `unregistered` |
 | `link` | The companion link comes up, and when a link that was up closes | `device`, `event` (`up` or `closed`), `session` when it came up, `why` when it closed |
@@ -35,7 +35,7 @@ with `event` `audio`, which is null without a call. The other fields depend on
 | `run` | A reconcile run starts and ends | `device`, `event` (`start` or `end`), `findings` (their count) and `ms` at the end. An end without `findings` is a run that the owner stopped, or one whose device left the config before its turn |
 | `popup` | The owner tapped a [known popup](screen.md#known-popups) before a write | `device`, `app`, `popup` (the rule's name), `result` (`done`, `failed: <reason>`, or `unknown`), `ms` |
 | `pictures` | The pictures of [the content](#the-content-of-an-op) took more bytes than `puppetroid.audit.pictureBytes`, and the owner deleted the oldest | `event` (`deleted`), `count`, and `bytes` |
-| `outputs` | The same, for the outputs of `device.shell` and `puppetroid.audit.outputBytes` | The fields of `pictures` |
+| `outputs` | The same, for the outputs of `device.shell` and `service.run` and for `puppetroid.audit.outputBytes` | The fields of `pictures` |
 | `server` | The owner begins to stop a warm uiautomator server, one that stayed after a phone op outside a lease, or any server when the owner itself stops | `device`, `event` (`stopped`, written before the stop, and `failed` after it when the stop failed), `why` (`idle` when its hold had ended and `serverIdle` had run out, `stopping` when the owner stops). The `adb` records of the stop name the first as their `parent` |
 | `refused` | Requests came to [the client socket](owner.md#the-client-socket) on a connection without a client: with a missing or a wrong token, or before `hello`. One record counts those of a minute | `count`, and `first` and `last`, the times of the first and the last |
 | `adb` | An adb command that the owner ran ends, or a long-running one starts. Repeats of a command are counted on one record | `device`, `argv`, `status`, `ms`, `parent`, and `count`, `first`, `last` on a record of repeats |
@@ -65,7 +65,7 @@ The fields of an `op` record:
   | Place | Nothing. The place is in [the content](#the-content-of-an-op) | `x`, `y` and `at` of `input.tap`, and `from` and `to` of `input.swipe` |
   | Private | `h:` and the keyed hash | The `key` of `notifications.reply` and `notifications.act`, which can hold a chat's ID, the `shortcut` of `share.send`, which is one, the `file` of `files.put` and `files.fetched`, the `address` of `sms.send`, the `url` of `app.start`, which can hold a token or the place or chat that a shared link names, the `value` of `audit.find`, and the `screen` of a client's write, which can be anything that an agent wrote there. `audit.find` finds the writes on a screen by its name |
   | Text | The keyed hash, and the length in `<name>_len`. Neither is there when [a password field](#the-content-of-an-op) may have got the text | The `text` of `notifications.reply`, `sms.send`, and `input.text` |
-  | Code | The keyed hash, and the length in `<name>_len`. For a list of words both are of the line that a shell would read. The value is in [the content](#the-content-of-an-op) | The `argv` and the `stdin` of `device.shell`, and the `script` of `lease.open`. Any of them can hold a password or a message |
+  | Code | The keyed hash, and the length in `<name>_len`. For a list of words both are of the line that a shell would read. The value is in [the content](#the-content-of-an-op) | The `argv` and the `stdin` of `device.shell`, the `argv` of `service.run`, and the `script` of `lease.open` and `script.open`. Any of them can hold a password or a message |
   | Selector | The selector, with `text` and `desc` at every depth as keyed hashes | The `selector` of `screen.wait`, `input.tap`, `input.text`, and `input.swipe`, the `container` and `target` of `screen.scroll`, and the `within` of `screen.read`. When a client names a node by its `element`, the record also has the `selector` that the owner made of it |
   | Call | The value as given when it is the ID of a call that this run of the owner recorded, and otherwise the keyed hash | The `call` of `call.answer`, `call.end`, `call.audio` and `call.recording` |
   | Request | The value as given when it is 32 hex digits, and otherwise the keyed hash | The `request` of `call.dial` |
@@ -78,7 +78,7 @@ The fields of an `op` record:
 - `result` is the outcome, such as `done` or `executed`, with the reason
   after a colon, such as `failed: no_match`. `screen.wait` gives `met` or
   `not met`, a `screen.scroll` that is `done` gives `found` or `not found`,
-  `device.shell` gives `exit` and the status, `audit.verify` gives `intact` or
+  `device.shell` and `service.run` give `exit` and the status, `audit.verify` gives `intact` or
   `broken: id` and the ID, `audit.find` gives `found` or `not found`, and an op
   without an outcome gives `ok`. A refusal is `error:` and the error that the
   caller got, without a value that the caller sent: an adapter that is not
@@ -129,7 +129,7 @@ The fields of an `op` record:
 
 A person must be able to see what a program saw. So the owner keeps what each
 phone op gave its caller, in the form that the caller got: nodes as nodes, and a
-picture as the same picture. It keeps what `device.shell` gave as well, whatever the
+picture as the same picture. It keeps what `device.shell` and `service.run` gave as well, whatever the
 command was, because the owner cannot tell a dump of the screen from another output.
 The rule has no exception by caller. It holds for an
 adapter with the screen, for a macro, and for the CLI alike.
@@ -151,7 +151,7 @@ record, and the place of a touch is not in it at all. The owner keeps them in cl
 | `read` | The `app` and the nodes that the answer held, with each field that is not empty or false. The `element` of a node and the `before` of a client's answer are not here. The record of `saw` has the nodes of `before`. A node of another app names its `package`. A password field has no text, and `password` is `true` |
 | `matches` | The nodes of an `ambiguous` or a `disabled` answer, like `read` |
 | `picture` | For `screen.capture`, the `sha256` of the JPEG, its size in `bytes`, its `width` and `height`, and the `top` and the `screen` of the phone that it shows, in the phone's pixels |
-| `output` | For `device.shell`, the `sha256` and the size in `bytes` of the file that holds its standard output and its standard error. An op that gave neither has none |
+| `output` | For `device.shell` and `service.run`, the `sha256` and the size in `bytes` of the file that holds its standard output and its standard error. An op that gave neither has none |
 | `window` | The answer of `screen.info` |
 | `toast` | The text of `screen.toast` |
 
@@ -160,7 +160,7 @@ A field without a value is left out. An op without any of them has no content.
 **What the owner cannot keep, it does not give.** It answers an op after the record and
 its content are on the disk. When they are not, a read, a capture or a toast is the
 error `audit unavailable:`. A write that ran keeps its outcome, and its screen is left
-out with `unread` `not_recorded`. A `device.shell` that ran keeps its `status`, and has
+out with `unread` `not_recorded`. A `device.shell` or a `service.run` that ran keeps its `status`, and has
 `unread` `not_recorded` in place of its output. When only the content failed, the record still says
 `ok`, and `puppetroid audit show` says that the content, the picture or the output is not there.
 
@@ -381,12 +381,13 @@ journal refuses nothing.
 
 While the month's file takes no record, for example on a full disk, the owner
 refuses each new request for an op that takes the write turn, writes the
-screen, or acts on a channel:
+screen, runs a command of a service, or acts on a channel:
 
 | Kind | Ops |
 | --- | --- |
 | Takes the write turn | `lease.open`, `device.reconcile`, `device.shell`, `notifications.act` |
 | Writes the screen, inside a lease or with `seen` | `app.start`, `screen.scroll`, `input.tap`, `input.text`, `input.key`, `input.swipe` |
+| Runs a command of a service | `service.run` |
 | Acts on a channel | Every op with a claim: `notifications.reply`, `notifications.act`, `share.send`, `sms.send`, `call.answer`, `call.dial`, `call.end`, `call.audio`, `call.recording` |
 
 The error is `audit unavailable:` and the error of the file, and the owner

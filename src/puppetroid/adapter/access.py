@@ -21,6 +21,7 @@ class Role(StrEnum):
     CLIENT_SHELL = "client.shell"
     CLIENT_CONFIGURE = "client.configure"
     CLIENT_AUDIT = "client.audit"
+    CLIENT_SERVICES = "client.services"
 
 
 class Channel(StrEnum):
@@ -41,6 +42,7 @@ OPENED = {
     Power.SHELL: Role.CLIENT_SHELL,
     Power.CONFIGURE: Role.CLIENT_CONFIGURE,
     Power.AUDIT: Role.CLIENT_AUDIT,
+    Power.SERVICES: Role.CLIENT_SERVICES,
 }
 
 
@@ -319,7 +321,7 @@ def _error(who: Who, op: str, peers: frozenset[Role]) -> str:
             for role in (Role.NOTIFICATIONS, Role.SMS, Role.CALLS, Role.SCREEN):
                 if role in peers:
                     return f"adapter {name!r} requires no {role}"
-            return f"{op} is for the CLI only"
+            return f"{op} is for {'the CLI' if Role.CLI in peers else 'a client'} only"
         case Client(name):
             if Role.HELLO in peers:
                 return "hello was already said"
