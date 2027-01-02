@@ -3,12 +3,15 @@ import contextlib
 import io
 import json
 from typing import Any, ClassVar
+from unittest import mock
 
 from isolation import isolate_user_config
 from test_hosts import DEST, Forwarded
 from test_maintenance import CONFIG, Operated
 
 from puppetroid import cli
+from puppetroid import socket as socket_module
+from puppetroid.config import access_json
 
 APP = "com.example.messenger"
 RIGHTS: dict[str, Any] = CONFIG | {
@@ -122,6 +125,13 @@ class Running(Operated):
         self.owner.config.write_text("{}")
         self.assertFalse(self.owner.load())
         self.assertEqual(await self.printed(), PRINTED)
+
+    async def test_an_owner_from_before_the_clients_has_none(self):
+        before = access_json(self.owner.adapters, {})
+        del before["clients"]
+        with mock.patch.object(socket_module, "access_json", return_value=before):
+            printed = await self.printed()
+        self.assertEqual(printed, PRINTED[: PRINTED.index("client ")])
 
     async def test_an_adapter_does_not_see_the_rights_of_others(self):
         texts = await self.peer("texts", "texts")

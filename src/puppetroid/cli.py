@@ -226,7 +226,7 @@ def _access(args: argparse.Namespace) -> int:
     for name, given in sorted(listed["adapters"].items()):
         for right in _rights(given):
             print(f"{name} on {given['device']}: {right}")
-    for name, given in sorted(listed["clients"].items()):
+    for name, given in sorted(listed.get("clients", {}).items()):
         for right in _client_rights(given):
             print(f"client {name} on {given['device']}: {right}")
     return NO_DIFF
