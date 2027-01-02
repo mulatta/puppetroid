@@ -908,7 +908,7 @@
         "saw": {
           "kind": "integer",
           "audit": "plain",
-          "description": "The `record` of the answer that showed the screen on which the caller acts, or null for none. The audit links the two. Without `saw`, the owner takes the last screen that the connection got. A `record` that this connection did not get is not linked, and the write runs."
+          "description": "The `record` of the answer that showed the screen on which the caller acts, or null for none. The audit links the two. Without `saw`, the owner takes the last screen that the connection got. A `record` that this connection did not get is not linked, and the write runs. For a client, each connection that came with its token counts as this connection."
         },
         "then": {
           "kind": "string",
@@ -1225,7 +1225,7 @@
         "saw": {
           "kind": "integer",
           "audit": "plain",
-          "description": "The `record` of the answer that showed the screen on which the caller acts, or null for none. The audit links the two. Without `saw`, the owner takes the last screen that the connection got. A `record` that this connection did not get is not linked, and the write runs."
+          "description": "The `record` of the answer that showed the screen on which the caller acts, or null for none. The audit links the two. Without `saw`, the owner takes the last screen that the connection got. A `record` that this connection did not get is not linked, and the write runs. For a client, each connection that came with its token counts as this connection."
         },
         "then": {
           "kind": "string",
@@ -1334,7 +1334,7 @@
         "saw": {
           "kind": "integer",
           "audit": "plain",
-          "description": "The `record` of the answer that showed the screen on which the caller acts, or null for none. The audit links the two. Without `saw`, the owner takes the last screen that the connection got. A `record` that this connection did not get is not linked, and the write runs."
+          "description": "The `record` of the answer that showed the screen on which the caller acts, or null for none. The audit links the two. Without `saw`, the owner takes the last screen that the connection got. A `record` that this connection did not get is not linked, and the write runs. For a client, each connection that came with its token counts as this connection."
         },
         "then": {
           "kind": "string",
@@ -1425,7 +1425,7 @@
         "saw": {
           "kind": "integer",
           "audit": "plain",
-          "description": "The `record` of the answer that showed the screen on which the caller acts, or null for none. The audit links the two. Without `saw`, the owner takes the last screen that the connection got. A `record` that this connection did not get is not linked, and the write runs."
+          "description": "The `record` of the answer that showed the screen on which the caller acts, or null for none. The audit links the two. Without `saw`, the owner takes the last screen that the connection got. A `record` that this connection did not get is not linked, and the write runs. For a client, each connection that came with its token counts as this connection."
         },
         "then": {
           "kind": "string",
@@ -1515,7 +1515,7 @@
         "saw": {
           "kind": "integer",
           "audit": "plain",
-          "description": "The `record` of the answer that showed the screen on which the caller acts, or null for none. The audit links the two. Without `saw`, the owner takes the last screen that the connection got. A `record` that this connection did not get is not linked, and the write runs."
+          "description": "The `record` of the answer that showed the screen on which the caller acts, or null for none. The audit links the two. Without `saw`, the owner takes the last screen that the connection got. A `record` that this connection did not get is not linked, and the write runs. For a client, each connection that came with its token counts as this connection."
         },
         "then": {
           "kind": "string",
@@ -1627,7 +1627,7 @@
         "saw": {
           "kind": "integer",
           "audit": "plain",
-          "description": "The `record` of the answer that showed the screen on which the caller acts, or null for none. The audit links the two. Without `saw`, the owner takes the last screen that the connection got. A `record` that this connection did not get is not linked, and the write runs."
+          "description": "The `record` of the answer that showed the screen on which the caller acts, or null for none. The audit links the two. Without `saw`, the owner takes the last screen that the connection got. A `record` that this connection did not get is not linked, and the write runs. For a client, each connection that came with its token counts as this connection."
         },
         "then": {
           "kind": "string",
