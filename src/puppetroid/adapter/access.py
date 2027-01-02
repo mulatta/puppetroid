@@ -22,7 +22,6 @@ class Role(StrEnum):
     CLIENT_CONFIGURE = "client.configure"
     CLIENT_AUDIT = "client.audit"
     CLIENT_SERVICES = "client.services"
-
     CLIENT_TAKE = "client.take"
 
 

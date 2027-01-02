@@ -963,6 +963,20 @@ class OwnerStopping(OnePhone):
         self.assertFalse((await tap)["ok"])
         self.assertNotIn("tap", self.phone.log)
 
+    async def test_an_op_that_finds_no_server_sends_the_phone_nothing(self):
+        adapter = await self.leased()
+        turn = self.owner.turns["phone"]
+        turn.server_stopped(turn.connection)
+        assert isinstance(turn.user, Lease)
+        async with turn.user.ops:
+            tap = self.start(adapter, "test.call", method="tap", timeout=5)
+            await asyncio.sleep(0.05)
+            stopping = asyncio.create_task(self.owner.stop())
+            await asyncio.sleep(0.05)
+        self.assertEqual((await tap)["error"], "the owner is stopping")
+        await asyncio.wait_for(stopping, 2)
+        self.assertEqual(self.phone.log, [])
+
     async def test_a_drain_that_waits_for_the_stop_presses_nothing(self):
         adapter = await self.leased()
         await adapter.call("test.call", method="tap", timeout=5)
@@ -1007,6 +1021,21 @@ class OwnerStopping(OnePhone):
         await self.until(lambda: self.status()["findings"] != [])
         await asyncio.sleep(0.05)
         await asyncio.wait_for(self.owner.stop(), 2)
+        self.assertFalse(self.owner.turns["phone"].running.locked())
+        await asyncio.wait_for(self.owner.settle(), 2)
+        self.assertEqual(self.phone.log, ["start", "tap"])
+
+    async def test_it_waits_no_longer_than_a_limit_for_what_does_not_end(self):
+        self.enterContext(mock.patch.object(owner_module, "STOP_WAIT", 0.1))
+        self.phone.booted.clear()
+        self.owner.request_all("interval")
+        running = self.owner.turns["phone"].running
+        await self.until(running.locked)
+        await asyncio.wait_for(self.owner.stop(), 2)
+        self.assertTrue(running.locked())
+        self.phone.booted.set()
+        await self.owner.settle()
+        self.assertNotIn("reconcile", self.phone.log)
 
     async def test_a_run_that_waits_for_the_stop_does_not_start(self):
         self.owner.turns["phone"].server_may_run()
