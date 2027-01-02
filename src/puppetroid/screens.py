@@ -96,6 +96,8 @@ class Naming(Witness):
     taken: Taken | None = None
     read: Message | None = None
     got: Shown | None = None
+    chained: bool = False
+    left: int | None = None
 
     def adapted(self, args: Message) -> Message:
         given = self.given = self.screens.named(args.get("screen"))
@@ -106,6 +108,9 @@ class Naming(Witness):
             args["selector"] = self.screens.selector(arg(args, "element", int))
         named = {k: v for k, v in args.items() if k not in ("screen", "element", "saw")}
         named["seen"] = given.version
+        if named.get("then") == "name":
+            self.chained = True
+            del named["then"]
         if isinstance(named.get("at"), dict):
             if given.taken is None:
                 raise RequestError("the screen is no picture", "no_picture")
@@ -137,7 +142,7 @@ class Naming(Witness):
         return Kept(name, given.version, given.taken, given.record)
 
     async def answered(self, op: str, args: Message, result: Message) -> None:
-        version = result.pop("version", None)
+        version = result.pop("version", self.left)
         if "screen" in result:
             screen = result["screen"]
             await self._named(screen, screen.pop("version"), None, True)
@@ -156,6 +161,8 @@ class Naming(Witness):
             del result["capture"]
             self.read = result
             self.got = Shown(version, result["package"], taken=self.taken)
+        elif self.chained and (result.get("reason") != "stale" or "popup" in result):
+            self.read, self.got = result, Shown(version)
 
     async def _named(
         self, read: Message, version: int, within: Message | None, whole: bool

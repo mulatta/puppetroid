@@ -16,7 +16,14 @@ from puppetroid.contract import OWNER, RULES
 SHOP = "com.example.shop"
 MAP = "com.example.map"
 BANK = "com.example.bank"
-READS = {"screen.read", "screen.wait", "screen.info", "screen.toast", "screen.done"}
+READS = {
+    "screen.read",
+    "screen.wait",
+    "screen.info",
+    "screen.toast",
+    "screen.done",
+    "script.open",
+}
 TOUCHES = {
     "app.start",
     "screen.scroll",
@@ -33,7 +40,7 @@ RIGHTS: dict[str, set[str]] = {
     "shell": {"device.shell"},
     "configure": {"device.observe", "device.plan", "device.reconcile"},
     "audit": {"audit.verify", "audit.find", "audit.content", "access.list"},
-    "services": set(),
+    "services": {"service.run"},
     "nothing": set(),
 }
 

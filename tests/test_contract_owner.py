@@ -130,6 +130,7 @@ CONFIG = {
             "sheller": {"apps": [], "shell": True},
             "admin": {"apps": [], "configure": True},
             "auditor": {"apps": [], "audit": True},
+            "helper": {"apps": [], "services": True},
         }.items()
     },
 }
@@ -164,6 +165,7 @@ CLIENTS: dict[str, frozenset[str]] = {
     "sheller": frozenset({"client.shell"}),
     "admin": frozenset({"client.configure"}),
     "auditor": frozenset({"client.audit"}),
+    "helper": frozenset({"client.services"}),
 }
 GRANTED = {"grants": ("macros", "macros", frozenset({"adapter", "screen"}))}
 CLAIMED: dict[str, str] = {
@@ -232,6 +234,7 @@ EXAMPLES: dict[str, list[dict[str, Any]]] = {
         {"grant": "watch"},
     ],
     "lease.close": [{}],
+    "script.open": [{"script": "d.press('home')\n"}],
     "files.put": [{"file": "a.png", "data": "iVBORw=="}, PUT],
     "files.fetched": [{"file": "a.png", "timeout": 0}],
     "share.send": [
@@ -243,7 +246,7 @@ EXAMPLES: dict[str, list[dict[str, Any]]] = {
     ],
     "app.start": [
         {"package": PACKAGE},
-        {"package": PACKAGE, "screen": NAME},
+        {"package": PACKAGE, "screen": NAME, "then": "name"},
         {"url": "https://example.org/a?b=c"},
         {"url": "puppetroid-test://open", "package": PACKAGE},
         {"package": PACKAGE, "then": "read", "rest": 0},
@@ -261,7 +264,7 @@ EXAMPLES: dict[str, list[dict[str, Any]]] = {
     "screen.done": [{}],
     "screen.scroll": [
         {"container": LIST, "target": ROW},
-        {"container": LIST, "target": ROW, "screen": NAME},
+        {"container": LIST, "target": ROW, "screen": NAME, "then": "name"},
         {"container": LIST, "target": ROW, "then": "read", "rest": 0},
         {"container": LIST, "target": ROW, "direction": "horizontal"},
         {"container": LIST, "target": ROW, "direction": "vertical"},
@@ -270,14 +273,14 @@ EXAMPLES: dict[str, list[dict[str, Any]]] = {
     "input.tap": [
         {"x": 1, "y": 2, "long": False},
         {"selector": ROW},
-        {"element": 1, "screen": NAME},
+        {"element": 1, "screen": NAME, "then": "name"},
         {"selector": ROW, "then": "read", "rest": 0},
         {"selector": ROW, "seen": 0, "saw": 0},
         {"at": {"capture": "0123456789abcdef", "x": 1, "y": 2}, "seen": 0, "saw": 0},
     ],
     "input.text": [
         {"selector": {"class": "android.widget.EditText"}, "text": "달걀"},
-        {"element": 3, "text": "eggs", "screen": NAME},
+        {"element": 3, "text": "eggs", "screen": NAME, "then": "name"},
         {
             "selector": {"class": "android.widget.EditText"},
             "text": "달걀",
@@ -293,7 +296,7 @@ EXAMPLES: dict[str, list[dict[str, Any]]] = {
     ],
     "input.key": [
         {"key": "back"},
-        {"key": "back", "screen": NAME},
+        {"key": "back", "screen": NAME, "then": "name"},
         {"key": "home"},
         {"key": "enter"},
         {"key": "back", "then": "read", "rest": 0},
@@ -309,7 +312,7 @@ EXAMPLES: dict[str, list[dict[str, Any]]] = {
             "rest": 0,
         },
         {"selector": ROW, "direction": "left"},
-        {"element": 1, "direction": "left", "screen": NAME},
+        {"element": 1, "direction": "left", "screen": NAME, "then": "name"},
         {"selector": ROW, "direction": "right"},
         {"selector": ROW, "direction": "up"},
         {"selector": ROW, "direction": "down"},
@@ -328,6 +331,7 @@ EXAMPLES: dict[str, list[dict[str, Any]]] = {
         {"device": "phone", "argv": ["sh", "-c", "cat; id"], "stdin": "getprop\n"},
         {"argv": ["sh"]},
     ],
+    "service.run": [{"service": "messenger", "argv": ["chats", "allow", "3"]}],
     "audit.verify": [{}],
     "audit.find": [{"value": NUMBER}],
     "audit.content": [{"record": 1}],
@@ -376,7 +380,9 @@ def permitted(op: str, example: dict[str, Any]) -> str:
         return "screen"
     if "grant" in example:
         return "grants"
-    return next(peer for peer in PEERS if allowed(op, peer))
+    peers = set(OPS[op]["peers"])
+    clients = (client for client, roles in CLIENTS.items() if roles & peers)
+    return next((peer for peer in PEERS if allowed(op, peer)), None) or next(clients)
 
 
 def has_kind(value: object, kind: Any) -> bool:
@@ -502,6 +508,10 @@ class Owned(unittest.IsolatedAsyncioTestCase):
             open_share=self.open_share,
         )
         self.owner.load()
+        self.owner.commands = root
+        service = await asyncio.start_unix_server(self.command, root / "messenger.sock")
+        self.addAsyncCleanup(service.wait_closed)
+        self.addCleanup(service.close)
         self.socket = root / "owner.sock"
         self.gateway = root / "client.sock"
         for path, kind in ((self.socket, Connection), (self.gateway, ClientConnection)):
@@ -533,6 +543,14 @@ class Owned(unittest.IsolatedAsyncioTestCase):
     ) -> subprocess.CompletedProcess[str]:
         self.writes.append("shell")
         return subprocess.CompletedProcess(argv, 0, "35\n", "")
+
+    async def command(
+        self, reader: asyncio.StreamReader, writer: asyncio.StreamWriter
+    ) -> None:
+        await reader.readline()
+        said = {"status": 0, "stdout": "3\tchat\n", "stderr": ""}
+        writer.write(json.dumps(said).encode())
+        writer.close()
 
     def open_share(
         self,
@@ -580,7 +598,7 @@ class Owned(unittest.IsolatedAsyncioTestCase):
     async def connect(self, peer: str) -> Adapter:
         if peer == "client before hello":
             return await self.come("before hello")
-        if peer == "toucher":
+        if peer in CLIENTS and peer not in PEERS:
             return await self.come(peer)
         user, name, _ = (PEERS | GRANTED)[peer]
         self.users.connect_as(user)
@@ -591,7 +609,7 @@ class Owned(unittest.IsolatedAsyncioTestCase):
     async def prepare(
         self, connection: Adapter, op: str, peer: str, args: dict[str, Any]
     ) -> None:
-        if peer == "toucher":
+        if peer == "toucher" and "screen" in args:
             await connection.call("screen.read", all=True)
             shown = self.owner.screens[peer].shown
             _, shown[NAME] = shown.popitem()

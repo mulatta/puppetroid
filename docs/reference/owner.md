@@ -23,6 +23,7 @@ The peers of an op are the callers that the owner answers. An adapter with `noti
 | `client.shell` | a client with `shell` |
 | `client.configure` | a client with `configure` |
 | `client.audit` | a client with `audit` |
+| `client.services` | a client with `services` |
 
 ## Claims
 
@@ -108,6 +109,7 @@ The audit rule of an argument says what the op's record keeps of it.
 | [`call.recording`](#callrecording) | `calls` | `calls` | `none` |
 | [`lease.open`](#leaseopen) | `screen`, `cli` |  | `takes` |
 | [`lease.close`](#leaseclose) | `screen`, `cli` |  | `lease` |
+| [`script.open`](#scriptopen) | `client.apps` |  | `none` |
 | [`files.put`](#filesput) | `screen` |  | `none` |
 | [`files.fetched`](#filesfetched) | `screen` |  | `none` |
 | [`share.send`](#sharesend) | `screen` | `notifications` | `lease` |
@@ -127,6 +129,7 @@ The audit rule of an argument says what the op's record keeps of it.
 | [`device.plan`](#deviceplan) | `cli`, `client.configure` |  | `none` |
 | [`device.reconcile`](#devicereconcile) | `cli`, `client.configure` |  | `takes` |
 | [`device.shell`](#deviceshell) | `cli`, `client.shell` |  | `takes` |
+| [`service.run`](#servicerun) | `client.services` |  | `none` |
 | [`access.list`](#accesslist) | `cli`, `client.audit` |  | `none` |
 | [`audit.verify`](#auditverify) | `cli`, `client.audit` |  | `none` |
 | [`audit.find`](#auditfind) | `cli`, `client.audit` |  | `none` |
@@ -534,6 +537,30 @@ It takes no arguments.
 
 The result is `{}`.
 
+### `script.open`
+
+Keeps the text of a script that the client runs on its own machine, before the script's first op. The client then sends `run:<record>` as the `ref` of each op of the script, so that the audit tells two scripts of one client apart. The owner runs nothing of the text and does not check the ops against it. See [A script of a client](../design/owner.md#a-script-of-a-client).
+
+- Peers: `client.apps`
+- Claim: none
+- Turn: `none`
+
+| Argument | Kind | Required | Limits | Audit | Description |
+| --- | --- | --- | --- | --- | --- |
+| `script` | `string` | yes |  | `code` | The text of the script, at most 16 KiB in UTF-8. |
+
+The result is a JSON object of these fields:
+
+| Field | Kind | Always | Limits | Description |
+| --- | --- | --- | --- | --- |
+| `record` | `integer` | yes |  | The id of the audit record that holds the text. |
+
+The owner refuses the request with an error in these cases of its own:
+
+| `reason` | When |
+| --- | --- |
+| none | The audit could not keep the text. The client then runs nothing. |
+
 ### `files.put`
 
 Appends a piece to a file on the phone, which [`share.send`](#sharesend) can share. It needs no lease, so a file goes to the phone while another party has the screen. The file belongs to the connection, and the phone deletes it when that connection closes. See [Files and shares](../design/share.md).
@@ -632,7 +659,7 @@ With `package` alone, starts the app's launcher activity in a cleared task and b
 | `seen` | `integer` | no |  | `plain` | The `version` of the screen that the caller saw last. Only an adapter with the whole screen or with a list of apps sends it, and only outside a lease. See [A phone op outside a lease](../design/screen.md#a-phone-op-outside-a-lease). A client sends `screen` instead. |
 | `saw` | `integer` | no |  | `plain` | The `record` of the answer that showed the screen on which the caller acts, or null for none. The audit links the two. Without `saw`, the owner takes the last screen that the connection got. A `record` that this connection did not get is not linked, and the write runs. For a client, the owner knows it from `screen`. |
 | `screen` | `string` | no |  | `private` | The `name` of the screen on which a client acts. A client sends it with each write, and the owner finds the version and the record of that screen. Every other caller leaves it out. See [The screens of a client](../design/owner.md#the-screens-of-a-client). |
-| `then` | `string` | no | one of `read` | `plain` | With `read`, the owner waits after the write until the screen comes to rest, and then reads every node, as `screen.read` with `all` does. The result then holds `screen`. See [Phone ops](../design/screen.md#phone-ops). |
+| `then` | `string` | no | one of `read`, `name` | `plain` | With `read`, the owner waits after the write until the screen comes to rest, and then reads every node, as `screen.read` with `all` does. The result then holds `screen`. See [Phone ops](../design/screen.md#phone-ops). With `name`, which a client alone sends, the owner reads nothing, and the result has the `name` of the screen as the write left it. The next write on that name is `stale` when anything else wrote to the phone in between. |
 | `rest` | `integer` | no | at least 0 | `plain` | The whole seconds that the owner waits for the screen to come to rest before the read of `then`, from 0 to the timeout of the lease, or outside a lease to the device's `leaseTimeout`. The default is 5, or that limit when it is lower. `rest` without `then` is an error. |
 
 The result is a JSON object of these fields:
@@ -644,7 +671,7 @@ The result is a JSON object of these fields:
 | `detail` | `string` | no |  | With a `failed` outcome, a text about it, when there is one. |
 | `nodes` | `array` | no |  | With the reason `ambiguous`, the matches of the selector. With `disabled`, the one node that it matches. |
 | `version` | `integer` | no |  | With the reason `stale` or `outside_grant`, or with `unread` `outside_grant`, the count of the writes that ran on the device. A client never gets it. |
-| `name` | `string` | no |  | For a client, with the reason `outside_grant` or with `unread` `outside_grant`: the name of this screen, for its next write. |
+| `name` | `string` | no |  | For a client, with the reason `outside_grant`, with `unread` `outside_grant`, or for `then` `name`: the name of this screen, for its next write. |
 | `popup` | `string` | no |  | With the reason `stale`, the name of the rule of the [known popup](../design/screen.md#known-popups) that the owner closed. It is left out when the caller has a list of apps that lacks the app of the popup. |
 | `screen` | `object` | no |  | With `then`, what the owner read after the write: `nodes`, `package`, `version`, and `rested`, which says whether the screen came to rest within `rest`. A client gets `name` in place of `version`, an `element` on each node that has one, and `before`: the `package` and the `nodes` of the screen that it named, when it got all of them and the line has room. |
 | `unread` | `string` | no |  | Why the `screen` of `then` is left out. `too_large` when it would make the response line too long. The write already ran, and an error would hide that. `outside_grant` when an app is in front that a caller with [a list of apps](../design/screen.md#the-apps-of-an-adapter) may not use. `not_recorded` when the owner could not write it into [the audit](../design/audit.md#the-content-of-an-op). |
@@ -793,7 +820,7 @@ Searches the container for the target and scrolls it in `direction`. `found` say
 | `seen` | `integer` | no |  | `plain` | The `version` of the screen that the caller saw last. Only an adapter with the whole screen or with a list of apps sends it, and only outside a lease. See [A phone op outside a lease](../design/screen.md#a-phone-op-outside-a-lease). A client sends `screen` instead. |
 | `saw` | `integer` | no |  | `plain` | The `record` of the answer that showed the screen on which the caller acts, or null for none. The audit links the two. Without `saw`, the owner takes the last screen that the connection got. A `record` that this connection did not get is not linked, and the write runs. For a client, the owner knows it from `screen`. |
 | `screen` | `string` | no |  | `private` | The `name` of the screen on which a client acts. A client sends it with each write, and the owner finds the version and the record of that screen. Every other caller leaves it out. See [The screens of a client](../design/owner.md#the-screens-of-a-client). |
-| `then` | `string` | no | one of `read` | `plain` | With `read`, the owner waits after the write until the screen comes to rest, and then reads every node, as `screen.read` with `all` does. The result then holds `screen`. See [Phone ops](../design/screen.md#phone-ops). |
+| `then` | `string` | no | one of `read`, `name` | `plain` | With `read`, the owner waits after the write until the screen comes to rest, and then reads every node, as `screen.read` with `all` does. The result then holds `screen`. See [Phone ops](../design/screen.md#phone-ops). With `name`, which a client alone sends, the owner reads nothing, and the result has the `name` of the screen as the write left it. The next write on that name is `stale` when anything else wrote to the phone in between. |
 | `rest` | `integer` | no | at least 0 | `plain` | The whole seconds that the owner waits for the screen to come to rest before the read of `then`, from 0 to the timeout of the lease, or outside a lease to the device's `leaseTimeout`. The default is 5, or that limit when it is lower. `rest` without `then` is an error. |
 
 The result is a JSON object of these fields:
@@ -805,7 +832,7 @@ The result is a JSON object of these fields:
 | `detail` | `string` | no |  | With a `failed` outcome, a text about it, when there is one. |
 | `nodes` | `array` | no |  | With the reason `ambiguous`, the matches of the selector. With `disabled`, the one node that it matches. |
 | `version` | `integer` | no |  | With the reason `stale` or `outside_grant`, or with `unread` `outside_grant`, the count of the writes that ran on the device. A client never gets it. |
-| `name` | `string` | no |  | For a client, with the reason `outside_grant` or with `unread` `outside_grant`: the name of this screen, for its next write. |
+| `name` | `string` | no |  | For a client, with the reason `outside_grant`, with `unread` `outside_grant`, or for `then` `name`: the name of this screen, for its next write. |
 | `popup` | `string` | no |  | With the reason `stale`, the name of the rule of the [known popup](../design/screen.md#known-popups) that the owner closed. It is left out when the caller has a list of apps that lacks the app of the popup. |
 | `screen` | `object` | no |  | With `then`, what the owner read after the write: `nodes`, `package`, `version`, and `rested`, which says whether the screen came to rest within `rest`. A client gets `name` in place of `version`, an `element` on each node that has one, and `before`: the `package` and the `nodes` of the screen that it named, when it got all of them and the line has room. |
 | `unread` | `string` | no |  | Why the `screen` of `then` is left out. `too_large` when it would make the response line too long. The write already ran, and an error would hide that. `outside_grant` when an app is in front that a caller with [a list of apps](../design/screen.md#the-apps-of-an-adapter) may not use. `not_recorded` when the owner could not write it into [the audit](../design/audit.md#the-content-of-an-op). |
@@ -837,7 +864,7 @@ Taps the centre of the node that `selector` names, the point `x` and `y` of the 
 | `saw` | `integer` | no |  | `plain` | The `record` of the answer that showed the screen on which the caller acts, or null for none. The audit links the two. Without `saw`, the owner takes the last screen that the connection got. A `record` that this connection did not get is not linked, and the write runs. For a client, the owner knows it from `screen`. |
 | `screen` | `string` | no |  | `private` | The `name` of the screen on which a client acts. A client sends it with each write, and the owner finds the version and the record of that screen. Every other caller leaves it out. See [The screens of a client](../design/owner.md#the-screens-of-a-client). |
 | `element` | `integer` | no |  | `plain` | The `element` of a node on a screen that the client got, in place of `selector`. For a client only. |
-| `then` | `string` | no | one of `read` | `plain` | With `read`, the owner waits after the write until the screen comes to rest, and then reads every node, as `screen.read` with `all` does. The result then holds `screen`. See [Phone ops](../design/screen.md#phone-ops). |
+| `then` | `string` | no | one of `read`, `name` | `plain` | With `read`, the owner waits after the write until the screen comes to rest, and then reads every node, as `screen.read` with `all` does. The result then holds `screen`. See [Phone ops](../design/screen.md#phone-ops). With `name`, which a client alone sends, the owner reads nothing, and the result has the `name` of the screen as the write left it. The next write on that name is `stale` when anything else wrote to the phone in between. |
 | `rest` | `integer` | no | at least 0 | `plain` | The whole seconds that the owner waits for the screen to come to rest before the read of `then`, from 0 to the timeout of the lease, or outside a lease to the device's `leaseTimeout`. The default is 5, or that limit when it is lower. `rest` without `then` is an error. |
 
 The result is a JSON object of these fields:
@@ -849,7 +876,7 @@ The result is a JSON object of these fields:
 | `detail` | `string` | no |  | With a `failed` outcome, a text about it, when there is one. |
 | `nodes` | `array` | no |  | With the reason `ambiguous`, the matches of the selector. With `disabled`, the one node that it matches. |
 | `version` | `integer` | no |  | With the reason `stale` or `outside_grant`, or with `unread` `outside_grant`, the count of the writes that ran on the device. A client never gets it. |
-| `name` | `string` | no |  | For a client, with the reason `outside_grant` or with `unread` `outside_grant`: the name of this screen, for its next write. |
+| `name` | `string` | no |  | For a client, with the reason `outside_grant`, with `unread` `outside_grant`, or for `then` `name`: the name of this screen, for its next write. |
 | `popup` | `string` | no |  | With the reason `stale`, the name of the rule of the [known popup](../design/screen.md#known-popups) that the owner closed. It is left out when the caller has a list of apps that lacks the app of the popup. |
 | `screen` | `object` | no |  | With `then`, what the owner read after the write: `nodes`, `package`, `version`, and `rested`, which says whether the screen came to rest within `rest`. A client gets `name` in place of `version`, an `element` on each node that has one, and `before`: the `package` and the `nodes` of the screen that it named, when it got all of them and the line has room. |
 | `unread` | `string` | no |  | Why the `screen` of `then` is left out. `too_large` when it would make the response line too long. The write already ran, and an error would hide that. `outside_grant` when an app is in front that a caller with [a list of apps](../design/screen.md#the-apps-of-an-adapter) may not use. `not_recorded` when the owner could not write it into [the audit](../design/audit.md#the-content-of-an-op). |
@@ -879,7 +906,7 @@ Replaces the content of the field. It does not use the keyboard, so it takes any
 | `saw` | `integer` | no |  | `plain` | The `record` of the answer that showed the screen on which the caller acts, or null for none. The audit links the two. Without `saw`, the owner takes the last screen that the connection got. A `record` that this connection did not get is not linked, and the write runs. For a client, the owner knows it from `screen`. |
 | `screen` | `string` | no |  | `private` | The `name` of the screen on which a client acts. A client sends it with each write, and the owner finds the version and the record of that screen. Every other caller leaves it out. See [The screens of a client](../design/owner.md#the-screens-of-a-client). |
 | `element` | `integer` | no |  | `plain` | The `element` of a node on a screen that the client got, in place of `selector`. For a client only. |
-| `then` | `string` | no | one of `read` | `plain` | With `read`, the owner waits after the write until the screen comes to rest, and then reads every node, as `screen.read` with `all` does. The result then holds `screen`. See [Phone ops](../design/screen.md#phone-ops). |
+| `then` | `string` | no | one of `read`, `name` | `plain` | With `read`, the owner waits after the write until the screen comes to rest, and then reads every node, as `screen.read` with `all` does. The result then holds `screen`. See [Phone ops](../design/screen.md#phone-ops). With `name`, which a client alone sends, the owner reads nothing, and the result has the `name` of the screen as the write left it. The next write on that name is `stale` when anything else wrote to the phone in between. |
 | `rest` | `integer` | no | at least 0 | `plain` | The whole seconds that the owner waits for the screen to come to rest before the read of `then`, from 0 to the timeout of the lease, or outside a lease to the device's `leaseTimeout`. The default is 5, or that limit when it is lower. `rest` without `then` is an error. |
 
 The result is a JSON object of these fields:
@@ -891,7 +918,7 @@ The result is a JSON object of these fields:
 | `detail` | `string` | no |  | With a `failed` outcome, a text about it, when there is one. |
 | `nodes` | `array` | no |  | With the reason `ambiguous`, the matches of the selector. With `disabled`, the one node that it matches. |
 | `version` | `integer` | no |  | With the reason `stale` or `outside_grant`, or with `unread` `outside_grant`, the count of the writes that ran on the device. A client never gets it. |
-| `name` | `string` | no |  | For a client, with the reason `outside_grant` or with `unread` `outside_grant`: the name of this screen, for its next write. |
+| `name` | `string` | no |  | For a client, with the reason `outside_grant`, with `unread` `outside_grant`, or for `then` `name`: the name of this screen, for its next write. |
 | `popup` | `string` | no |  | With the reason `stale`, the name of the rule of the [known popup](../design/screen.md#known-popups) that the owner closed. It is left out when the caller has a list of apps that lacks the app of the popup. |
 | `screen` | `object` | no |  | With `then`, what the owner read after the write: `nodes`, `package`, `version`, and `rested`, which says whether the screen came to rest within `rest`. A client gets `name` in place of `version`, an `element` on each node that has one, and `before`: the `package` and the `nodes` of the screen that it named, when it got all of them and the line has room. |
 | `unread` | `string` | no |  | Why the `screen` of `then` is left out. `too_large` when it would make the response line too long. The write already ran, and an error would hide that. `outside_grant` when an app is in front that a caller with [a list of apps](../design/screen.md#the-apps-of-an-adapter) may not use. `not_recorded` when the owner could not write it into [the audit](../design/audit.md#the-content-of-an-op). |
@@ -918,7 +945,7 @@ Presses the key `back`, `home`, or `enter`.
 | `seen` | `integer` | no |  | `plain` | The `version` of the screen that the caller saw last. Only an adapter with the whole screen or with a list of apps sends it, and only outside a lease. See [A phone op outside a lease](../design/screen.md#a-phone-op-outside-a-lease). A client sends `screen` instead. |
 | `saw` | `integer` | no |  | `plain` | The `record` of the answer that showed the screen on which the caller acts, or null for none. The audit links the two. Without `saw`, the owner takes the last screen that the connection got. A `record` that this connection did not get is not linked, and the write runs. For a client, the owner knows it from `screen`. |
 | `screen` | `string` | no |  | `private` | The `name` of the screen on which a client acts. A client sends it with each write, and the owner finds the version and the record of that screen. Every other caller leaves it out. See [The screens of a client](../design/owner.md#the-screens-of-a-client). |
-| `then` | `string` | no | one of `read` | `plain` | With `read`, the owner waits after the write until the screen comes to rest, and then reads every node, as `screen.read` with `all` does. The result then holds `screen`. See [Phone ops](../design/screen.md#phone-ops). |
+| `then` | `string` | no | one of `read`, `name` | `plain` | With `read`, the owner waits after the write until the screen comes to rest, and then reads every node, as `screen.read` with `all` does. The result then holds `screen`. See [Phone ops](../design/screen.md#phone-ops). With `name`, which a client alone sends, the owner reads nothing, and the result has the `name` of the screen as the write left it. The next write on that name is `stale` when anything else wrote to the phone in between. |
 | `rest` | `integer` | no | at least 0 | `plain` | The whole seconds that the owner waits for the screen to come to rest before the read of `then`, from 0 to the timeout of the lease, or outside a lease to the device's `leaseTimeout`. The default is 5, or that limit when it is lower. `rest` without `then` is an error. |
 
 The result is a JSON object of these fields:
@@ -930,7 +957,7 @@ The result is a JSON object of these fields:
 | `detail` | `string` | no |  | With a `failed` outcome, a text about it, when there is one. |
 | `nodes` | `array` | no |  | With the reason `ambiguous`, the matches of the selector. With `disabled`, the one node that it matches. |
 | `version` | `integer` | no |  | With the reason `stale` or `outside_grant`, or with `unread` `outside_grant`, the count of the writes that ran on the device. A client never gets it. |
-| `name` | `string` | no |  | For a client, with the reason `outside_grant` or with `unread` `outside_grant`: the name of this screen, for its next write. |
+| `name` | `string` | no |  | For a client, with the reason `outside_grant`, with `unread` `outside_grant`, or for `then` `name`: the name of this screen, for its next write. |
 | `popup` | `string` | no |  | With the reason `stale`, the name of the rule of the [known popup](../design/screen.md#known-popups) that the owner closed. It is left out when the caller has a list of apps that lacks the app of the popup. |
 | `screen` | `object` | no |  | With `then`, what the owner read after the write: `nodes`, `package`, `version`, and `rested`, which says whether the screen came to rest within `rest`. A client gets `name` in place of `version`, an `element` on each node that has one, and `before`: the `package` and the `nodes` of the screen that it named, when it got all of them and the line has room. |
 | `unread` | `string` | no |  | Why the `screen` of `then` is left out. `too_large` when it would make the response line too long. The write already ran, and an error would hide that. `outside_grant` when an app is in front that a caller with [a list of apps](../design/screen.md#the-apps-of-an-adapter) may not use. `not_recorded` when the owner could not write it into [the audit](../design/audit.md#the-content-of-an-op). |
@@ -961,7 +988,7 @@ Swipes from one point to another, or across the node that `selector` names in a 
 | `saw` | `integer` | no |  | `plain` | The `record` of the answer that showed the screen on which the caller acts, or null for none. The audit links the two. Without `saw`, the owner takes the last screen that the connection got. A `record` that this connection did not get is not linked, and the write runs. For a client, the owner knows it from `screen`. |
 | `screen` | `string` | no |  | `private` | The `name` of the screen on which a client acts. A client sends it with each write, and the owner finds the version and the record of that screen. Every other caller leaves it out. See [The screens of a client](../design/owner.md#the-screens-of-a-client). |
 | `element` | `integer` | no |  | `plain` | The `element` of a node on a screen that the client got, in place of `selector`. For a client only. |
-| `then` | `string` | no | one of `read` | `plain` | With `read`, the owner waits after the write until the screen comes to rest, and then reads every node, as `screen.read` with `all` does. The result then holds `screen`. See [Phone ops](../design/screen.md#phone-ops). |
+| `then` | `string` | no | one of `read`, `name` | `plain` | With `read`, the owner waits after the write until the screen comes to rest, and then reads every node, as `screen.read` with `all` does. The result then holds `screen`. See [Phone ops](../design/screen.md#phone-ops). With `name`, which a client alone sends, the owner reads nothing, and the result has the `name` of the screen as the write left it. The next write on that name is `stale` when anything else wrote to the phone in between. |
 | `rest` | `integer` | no | at least 0 | `plain` | The whole seconds that the owner waits for the screen to come to rest before the read of `then`, from 0 to the timeout of the lease, or outside a lease to the device's `leaseTimeout`. The default is 5, or that limit when it is lower. `rest` without `then` is an error. |
 
 The result is a JSON object of these fields:
@@ -973,7 +1000,7 @@ The result is a JSON object of these fields:
 | `detail` | `string` | no |  | With a `failed` outcome, a text about it, when there is one. |
 | `nodes` | `array` | no |  | With the reason `ambiguous`, the matches of the selector. With `disabled`, the one node that it matches. |
 | `version` | `integer` | no |  | With the reason `stale` or `outside_grant`, or with `unread` `outside_grant`, the count of the writes that ran on the device. A client never gets it. |
-| `name` | `string` | no |  | For a client, with the reason `outside_grant` or with `unread` `outside_grant`: the name of this screen, for its next write. |
+| `name` | `string` | no |  | For a client, with the reason `outside_grant`, with `unread` `outside_grant`, or for `then` `name`: the name of this screen, for its next write. |
 | `popup` | `string` | no |  | With the reason `stale`, the name of the rule of the [known popup](../design/screen.md#known-popups) that the owner closed. It is left out when the caller has a list of apps that lacks the app of the popup. |
 | `screen` | `object` | no |  | With `then`, what the owner read after the write: `nodes`, `package`, `version`, and `rested`, which says whether the screen came to rest within `rest`. A client gets `name` in place of `version`, an `element` on each node that has one, and `before`: the `package` and the `nodes` of the screen that it named, when it got all of them and the line has room. |
 | `unread` | `string` | no |  | Why the `screen` of `then` is left out. `too_large` when it would make the response line too long. The write already ran, and an error would hide that. `outside_grant` when an app is in front that a caller with [a list of apps](../design/screen.md#the-apps-of-an-adapter) may not use. `not_recorded` when the owner could not write it into [the audit](../design/audit.md#the-content-of-an-op). |
@@ -1072,6 +1099,34 @@ The result is a JSON object of these fields:
 | `stdout` | `string` | no |  | The standard output as text. Left out with `unread`. |
 | `stderr` | `string` | no |  | The standard error as text. Left out with `unread`. |
 | `unread` | `string` | no | one of `not_recorded` | `not_recorded` when the command ran and the audit could not keep what it gave. The owner then gives neither `stdout` nor `stderr`. See [The content of an op](../design/audit.md#the-content-of-an-op). |
+
+### `service.run`
+
+Runs one command of a service of the host, such as `chats allow`, as the user of that service. The owner opens the socket `/run/puppetroid-commands/<service>.sock`, which nobody else may open. See [The commands of a service](../design/owner.md#the-commands-of-a-service).
+
+- Peers: `client.services`
+- Claim: none
+- Turn: `none`
+
+| Argument | Kind | Required | Limits | Audit | Description |
+| --- | --- | --- | --- | --- | --- |
+| `service` | `string` | yes |  | `plain` | The name of the service, as `puppetroid.adapters` names it. It works on the phone of the client. |
+| `argv` | `array` | yes |  | `code` | The words after the name of the service, a list of strings. |
+
+The result is a JSON object of these fields:
+
+| Field | Kind | Always | Limits | Description |
+| --- | --- | --- | --- | --- |
+| `status` | `integer` | yes |  | The exit status. |
+| `stdout` | `string` | no |  | The standard output as text. Left out with `unread`. |
+| `stderr` | `string` | no |  | The standard error as text. Left out with `unread`. |
+| `unread` | `string` | no | one of `not_recorded` | `not_recorded` when the command ran and the audit could not keep what it gave, as for `device.shell`. |
+
+The owner refuses the request with an error in these cases of its own:
+
+| `reason` | When |
+| --- | --- |
+| none | No service of this name works on the phone of the client, the service takes no commands, or it ended without an answer. In the last case nobody knows whether the command ran. |
 
 ### `access.list`
 

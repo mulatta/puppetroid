@@ -111,7 +111,8 @@ MAX_SWIPE_MS = 10000
 MAX_ROWS = 1000
 MAX_ID = (1 << 63) - 1
 TABLES = ("sms", "mms")
-MAINTENANCE = frozenset({"device.shell"})
+MAINTENANCE = frozenset({"device.shell", "service.run"})
+SCRIPTED = frozenset({"lease.open", "script.open"})
 RECEIPTS = frozenset({"call.recording"})
 MIME = re.compile(r"[a-z0-9.+-]+/[a-z0-9.+-]+")
 NUMBER = re.compile(r"\+?[0-9]{1,32}")
@@ -136,7 +137,9 @@ SCREENED = frozenset(
 WRITES = frozenset(
     op
     for op, entry in OWNER["ops"].items()
-    if entry["turn"] in ("takes", "lease or seen") or "claim" in entry
+    if entry["turn"] in ("takes", "lease or seen")
+    or "claim" in entry
+    or op in MAINTENANCE
 )
 
 
@@ -182,6 +185,17 @@ def _url(args: dict[str, Any]) -> str:
     return url
 
 
+def _words(args: dict[str, Any], least: int = 0) -> list[str]:
+    argv = args.get("argv")
+    if (
+        not isinstance(argv, list)
+        or len(argv) < least
+        or not all(isinstance(arg, str) for arg in argv)
+    ):
+        raise RequestError("argv is not a list of strings")
+    return argv
+
+
 def _typed(args: dict[str, Any], name: str) -> str | None:
     value = args.get(name)
     if value is not None and (
@@ -194,7 +208,7 @@ def _typed(args: dict[str, Any], name: str) -> str | None:
 def _scripted(request: Message) -> bool:
     args = request.get("args")
     return (
-        request.get("op") == "lease.open"
+        request.get("op") in SCRIPTED
         and isinstance(args, dict)
         and args.get("script") is not None
     )
@@ -747,7 +761,11 @@ class Connection:
             return _outcome(outcome) | _shown(screen, version)
         if outcome in (STALE, Failed(Failure.OUTSIDE_GRANT)):
             return _outcome(outcome) | {"version": version}
+        self.left_at(version)
         return _outcome(outcome)
+
+    def left_at(self, version: int) -> None:
+        pass
 
     def companion(self) -> tuple[str, Companion]:
         name = self.bound()
@@ -894,6 +912,11 @@ class ClientConnection(Connection):
         self, device: str | None, witness: Witness, result: object, record: int | None
     ) -> bool:
         return isinstance(witness, Naming) and witness.settled(result, record)
+
+    def left_at(self, version: int) -> None:
+        naming = self.naming()
+        if naming is not None:
+            naming.left = version
 
     def keep(self, place: tuple[Holder, str], kept: picture.Kept) -> None:
         naming = self.naming()
@@ -1131,6 +1154,12 @@ async def lease_open(connection: Connection, args: dict[str, Any]) -> Message:
 
 async def lease_close(connection: Connection, args: dict[str, Any]) -> Message:
     connection.owner.close_lease(connection.held())
+    return {}
+
+
+async def script_open(connection: Connection, args: dict[str, Any]) -> Message:
+    if _typed(args, "script") is None:
+        raise RequestError("script is not a text")
     return {}
 
 
@@ -1409,13 +1438,7 @@ async def device_reconcile(connection: Connection, args: dict[str, Any]) -> Mess
 
 async def device_shell(connection: Connection, args: dict[str, Any]) -> Message:
     device = _device(connection, args)
-    argv = args.get("argv")
-    if (
-        not isinstance(argv, list)
-        or not argv
-        or not all(isinstance(arg, str) for arg in argv)
-    ):
-        raise RequestError("argv is not a list of strings")
+    argv = _words(args, 1)
     ran = await connection.owner.run_shell(
         device, argv, _typed(args, "stdin"), connection.peer(), connection.still()
     )
@@ -1423,6 +1446,18 @@ async def device_shell(connection: Connection, args: dict[str, Any]) -> Message:
     if evidence is not None:
         evidence.gave(Output(ran.stdout, ran.stderr))
     return {"status": ran.returncode, "stdout": ran.stdout, "stderr": ran.stderr}
+
+
+async def service_run(connection: Connection, args: dict[str, Any]) -> Message:
+    service, argv = _named(args, "service"), _words(args)
+    spec = connection.owner.adapters.get(service)
+    if spec is None or spec.device != connection.only_device():
+        raise RequestError(f"no service {service!r} works on this phone")
+    ran = await connection.owner.run_command(service, argv)
+    evidence = connection.evidence()
+    if evidence is not None:
+        evidence.gave(Output(ran["stdout"], ran["stderr"]))
+    return ran
 
 
 async def access_list(connection: Connection, args: dict[str, Any]) -> Message:
@@ -1490,6 +1525,7 @@ OPS: dict[object, Op] = {
     "call.recording": call_recording,
     "lease.open": lease_open,
     "lease.close": lease_close,
+    "script.open": script_open,
     "files.put": files_put,
     "files.fetched": files_fetched,
     "share.send": share_send,
@@ -1509,6 +1545,7 @@ OPS: dict[object, Op] = {
     "device.plan": device_plan,
     "device.reconcile": device_reconcile,
     "device.shell": device_shell,
+    "service.run": service_run,
     "access.list": access_list,
     "audit.verify": audit_verify,
     "audit.find": audit_find,

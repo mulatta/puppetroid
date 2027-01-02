@@ -92,7 +92,11 @@ in
             and ran, with its pictures and outputs. This right also opens
             `access.list`, the rights of each party of that phone.
           '';
-          services = power "run the commands of a service, such as `chats allow`" "Nothing uses this right yet.";
+          services = power "run the commands of a service, such as `chats allow`" ''
+            It reaches each service that the module runs for its phone, and
+            no setting of {option}`puppetroid.operators` is needed. See
+            [The commands of a service](../design/owner.md#the-commands-of-a-service).
+          '';
         };
       }
     );

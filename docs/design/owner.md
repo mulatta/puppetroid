@@ -183,6 +183,8 @@ joins.
 | `app.start`, `screen.read`, `screen.wait`, `screen.info`, `screen.toast`, `screen.scroll`, `input.tap`, `input.text`, `input.key`, `input.swipe` | Reads and writes on the screen inside a lease, for the peers of `lease.open`. An adapter whose `requires` sets `screen` may also run one of them outside a lease, a write with `seen`, and a client always does. See [Phone ops](screen.md#phone-ops), [A phone op outside a lease](screen.md#a-phone-op-outside-a-lease), and [The screen of a macro](screen.md#the-screen-of-a-macro) |
 | `device.observe`, `device.plan`, `device.reconcile` | Reads the phone's state, reads what a run would change, and runs reconcile now, for the CLI and for a client with `configure`. See [Device ops for the CLI](#device-ops-for-the-cli) |
 | `device.shell` | Runs one command in the phone's shell, for the CLI and for a client with `shell`. See [Maintenance ops](#maintenance-ops) |
+| `script.open` | Keeps the text of a script of a client and returns its id. See [A script of a client](#a-script-of-a-client) |
+| `service.run` | Runs one command of a service of the host, for a client with `services`. See [The commands of a service](#the-commands-of-a-service) |
 | `access.list` | Returns the rights of each registered adapter and of each client, for the CLI and for a client with `audit`. See [The rights of the adapters](#the-rights-of-the-adapters) and [The rights of the clients](#the-rights-of-the-clients) |
 | `audit.verify`, `audit.find`, `audit.content` | Checks the chain of the audit files, finds the records that name a number or a text, and returns what the caller of one op got to see, touched and typed, for the CLI and for a client with `audit`. See [Checking the audit](audit.md#checking-the-audit) |
 | `status` | Returns a device's `status.json`. Deferred, see [Open decisions](../plan/open-decisions.md#open-decisions) |
@@ -337,13 +339,14 @@ These rights open these ops:
 
 | Right | Ops |
 | --- | --- |
-| `apps` | `screen.read`, `screen.wait`, `screen.info`, `screen.toast`, `screen.done` |
+| `apps` | `screen.read`, `screen.wait`, `screen.info`, `screen.toast`, `screen.done`, `script.open` |
 | `apps` without `readOnly` | `app.start`, `screen.scroll`, `input.tap`, `input.text`, `input.key`, `input.swipe` |
 | `capture` | `screen.capture` |
 | `shell` | `device.shell` |
 | `configure` | `device.observe`, `device.plan`, `device.reconcile` |
 | `audit` | `audit.verify`, `audit.find`, `audit.content`, `access.list` |
-| `take`, `services` | None yet |
+| `services` | `service.run` |
+| `take` | None yet |
 
 - Every other op is refused to every client. A client opens no lease, because a
   lease belongs to a connection. It runs each phone op
@@ -430,6 +433,58 @@ since then. The owner does not notice an app that redraws its own window.
 
 The owner keeps the nodes compressed. A screen of 1000 nodes takes about 530 kB as
 objects and 12 kB compressed.
+
+With `then` `name`, a write reads nothing and still answers a `name`. It stands for the
+phone as that write left it, and no screen of the client shows it. A client that sends each
+write on the name of the one before makes a chain. When anything else writes to the phone in
+between, the next write is `stale`. A `failed` write goes on with the chain. So does a
+`stale` one with a `popup`, which the owner closed. Any other `stale` answer and one with the
+outcome `unknown` have no name.
+
+### A script of a client
+
+A client runs a script on its own machine, such as the one of
+[`puppetroid run`](cli.md#run). Before the first op of the script, it sends the whole text
+with `script.open`:
+
+```json
+{"id":1,"op":"script.open","args":{"script":"d(text=\"New\").click()"}}
+{"id":1,"ok":true,"result":{"record":57}}
+```
+
+- The owner writes a `maintenance` record with the keyed hash of the text. The text itself
+  is in [the content](audit.md#the-content-of-an-op) of that record, in clear, with any
+  password that is written in it. The text has at most 16 KiB in UTF-8.
+- The answer comes when both are on the disk. When the owner cannot keep them, it answers
+  `audit unavailable:`, and the client runs nothing.
+- The client sends `run:<record>` as the `ref` of each op of the script. One value then finds
+  each record of one run, also while two scripts of the client run at once.
+- The op takes no turn. The first op of the script on the phone waits for it and begins
+  [the hold](screen.md#the-hold-of-an-agent) of the client.
+- The owner does not run the script and does not check the ops against it. The records of
+  the ops say what happened on the phone.
+
+### The commands of a service
+
+A service of the host has commands for the person who looks after it, such as `chats allow`
+of a [chat service](chat.md). A client with `services` runs one with `service.run`, the name
+of the service and the words of the command. The service has to work on the phone of the
+client.
+
+```text
+client ──▶ owner ──/run/puppetroid-commands/<service>.sock──▶ the program, as the user of the service
+```
+
+systemd listens on the socket, and only the owner's user can open it. For each command
+it starts the relay as the user of the service. The relay runs the program with the words,
+without standard input, and answers the status and the output. The socket exists for each
+service that the module runs, whether `operators` names anybody or not.
+
+The command reaches no phone by itself and takes no turn. The owner records it as it
+records `device.shell`. The record has the name of the service and a keyed hash of the words.
+The words and the output are in the content. When the owner cannot keep the output, it
+answers the `status` with `unread` `not_recorded`. A command that the client gives up goes
+on to its end.
 
 ## Maintenance ops
 

@@ -723,6 +723,33 @@
       "args": {},
       "result": {}
     },
+    "script.open": {
+      "description": "Keeps the text of a script that the client runs on its own machine, before the script's first op. The client then sends `run:<record>` as the `ref` of each op of the script, so that the audit tells two scripts of one client apart. The owner runs nothing of the text and does not check the ops against it. See [A script of a client](../design/owner.md#a-script-of-a-client).",
+      "peers": [
+        "client.apps"
+      ],
+      "turn": "none",
+      "args": {
+        "script": {
+          "kind": "string",
+          "audit": "code",
+          "required": true,
+          "description": "The text of the script, at most 16 KiB in UTF-8."
+        }
+      },
+      "result": {
+        "record": {
+          "kind": "integer",
+          "required": true,
+          "description": "The id of the audit record that holds the text."
+        }
+      },
+      "refusals": [
+        {
+          "description": "The audit could not keep the text. The client then runs nothing."
+        }
+      ]
+    },
     "files.put": {
       "description": "Appends a piece to a file on the phone, which [`share.send`](#sharesend) can share. It needs no lease, so a file goes to the phone while another party has the screen. The file belongs to the connection, and the phone deletes it when that connection closes. See [Files and shares](../design/share.md).",
       "peers": [
@@ -919,9 +946,10 @@
           "kind": "string",
           "audit": "plain",
           "enum": [
-            "read"
+            "read",
+            "name"
           ],
-          "description": "With `read`, the owner waits after the write until the screen comes to rest, and then reads every node, as `screen.read` with `all` does. The result then holds `screen`. See [Phone ops](../design/screen.md#phone-ops)."
+          "description": "With `read`, the owner waits after the write until the screen comes to rest, and then reads every node, as `screen.read` with `all` does. The result then holds `screen`. See [Phone ops](../design/screen.md#phone-ops). With `name`, which a client alone sends, the owner reads nothing, and the result has the `name` of the screen as the write left it. The next write on that name is `stale` when anything else wrote to the phone in between."
         },
         "rest": {
           "kind": "integer",
@@ -959,7 +987,7 @@
         },
         "name": {
           "kind": "string",
-          "description": "For a client, with the reason `outside_grant` or with `unread` `outside_grant`: the name of this screen, for its next write."
+          "description": "For a client, with the reason `outside_grant`, with `unread` `outside_grant`, or for `then` `name`: the name of this screen, for its next write."
         },
         "popup": {
           "kind": "string",
@@ -1265,9 +1293,10 @@
           "kind": "string",
           "audit": "plain",
           "enum": [
-            "read"
+            "read",
+            "name"
           ],
-          "description": "With `read`, the owner waits after the write until the screen comes to rest, and then reads every node, as `screen.read` with `all` does. The result then holds `screen`. See [Phone ops](../design/screen.md#phone-ops)."
+          "description": "With `read`, the owner waits after the write until the screen comes to rest, and then reads every node, as `screen.read` with `all` does. The result then holds `screen`. See [Phone ops](../design/screen.md#phone-ops). With `name`, which a client alone sends, the owner reads nothing, and the result has the `name` of the screen as the write left it. The next write on that name is `stale` when anything else wrote to the phone in between."
         },
         "rest": {
           "kind": "integer",
@@ -1305,7 +1334,7 @@
         },
         "name": {
           "kind": "string",
-          "description": "For a client, with the reason `outside_grant` or with `unread` `outside_grant`: the name of this screen, for its next write."
+          "description": "For a client, with the reason `outside_grant`, with `unread` `outside_grant`, or for `then` `name`: the name of this screen, for its next write."
         },
         "popup": {
           "kind": "string",
@@ -1394,9 +1423,10 @@
           "kind": "string",
           "audit": "plain",
           "enum": [
-            "read"
+            "read",
+            "name"
           ],
-          "description": "With `read`, the owner waits after the write until the screen comes to rest, and then reads every node, as `screen.read` with `all` does. The result then holds `screen`. See [Phone ops](../design/screen.md#phone-ops)."
+          "description": "With `read`, the owner waits after the write until the screen comes to rest, and then reads every node, as `screen.read` with `all` does. The result then holds `screen`. See [Phone ops](../design/screen.md#phone-ops). With `name`, which a client alone sends, the owner reads nothing, and the result has the `name` of the screen as the write left it. The next write on that name is `stale` when anything else wrote to the phone in between."
         },
         "rest": {
           "kind": "integer",
@@ -1434,7 +1464,7 @@
         },
         "name": {
           "kind": "string",
-          "description": "For a client, with the reason `outside_grant` or with `unread` `outside_grant`: the name of this screen, for its next write."
+          "description": "For a client, with the reason `outside_grant`, with `unread` `outside_grant`, or for `then` `name`: the name of this screen, for its next write."
         },
         "popup": {
           "kind": "string",
@@ -1512,9 +1542,10 @@
           "kind": "string",
           "audit": "plain",
           "enum": [
-            "read"
+            "read",
+            "name"
           ],
-          "description": "With `read`, the owner waits after the write until the screen comes to rest, and then reads every node, as `screen.read` with `all` does. The result then holds `screen`. See [Phone ops](../design/screen.md#phone-ops)."
+          "description": "With `read`, the owner waits after the write until the screen comes to rest, and then reads every node, as `screen.read` with `all` does. The result then holds `screen`. See [Phone ops](../design/screen.md#phone-ops). With `name`, which a client alone sends, the owner reads nothing, and the result has the `name` of the screen as the write left it. The next write on that name is `stale` when anything else wrote to the phone in between."
         },
         "rest": {
           "kind": "integer",
@@ -1552,7 +1583,7 @@
         },
         "name": {
           "kind": "string",
-          "description": "For a client, with the reason `outside_grant` or with `unread` `outside_grant`: the name of this screen, for its next write."
+          "description": "For a client, with the reason `outside_grant`, with `unread` `outside_grant`, or for `then` `name`: the name of this screen, for its next write."
         },
         "popup": {
           "kind": "string",
@@ -1621,9 +1652,10 @@
           "kind": "string",
           "audit": "plain",
           "enum": [
-            "read"
+            "read",
+            "name"
           ],
-          "description": "With `read`, the owner waits after the write until the screen comes to rest, and then reads every node, as `screen.read` with `all` does. The result then holds `screen`. See [Phone ops](../design/screen.md#phone-ops)."
+          "description": "With `read`, the owner waits after the write until the screen comes to rest, and then reads every node, as `screen.read` with `all` does. The result then holds `screen`. See [Phone ops](../design/screen.md#phone-ops). With `name`, which a client alone sends, the owner reads nothing, and the result has the `name` of the screen as the write left it. The next write on that name is `stale` when anything else wrote to the phone in between."
         },
         "rest": {
           "kind": "integer",
@@ -1661,7 +1693,7 @@
         },
         "name": {
           "kind": "string",
-          "description": "For a client, with the reason `outside_grant` or with `unread` `outside_grant`: the name of this screen, for its next write."
+          "description": "For a client, with the reason `outside_grant`, with `unread` `outside_grant`, or for `then` `name`: the name of this screen, for its next write."
         },
         "popup": {
           "kind": "string",
@@ -1753,9 +1785,10 @@
           "kind": "string",
           "audit": "plain",
           "enum": [
-            "read"
+            "read",
+            "name"
           ],
-          "description": "With `read`, the owner waits after the write until the screen comes to rest, and then reads every node, as `screen.read` with `all` does. The result then holds `screen`. See [Phone ops](../design/screen.md#phone-ops)."
+          "description": "With `read`, the owner waits after the write until the screen comes to rest, and then reads every node, as `screen.read` with `all` does. The result then holds `screen`. See [Phone ops](../design/screen.md#phone-ops). With `name`, which a client alone sends, the owner reads nothing, and the result has the `name` of the screen as the write left it. The next write on that name is `stale` when anything else wrote to the phone in between."
         },
         "rest": {
           "kind": "integer",
@@ -1793,7 +1826,7 @@
         },
         "name": {
           "kind": "string",
-          "description": "For a client, with the reason `outside_grant` or with `unread` `outside_grant`: the name of this screen, for its next write."
+          "description": "For a client, with the reason `outside_grant`, with `unread` `outside_grant`, or for `then` `name`: the name of this screen, for its next write."
         },
         "popup": {
           "kind": "string",
@@ -1991,6 +2024,54 @@
           ]
         }
       }
+    },
+    "service.run": {
+      "description": "Runs one command of a service of the host, such as `chats allow`, as the user of that service. The owner opens the socket `/run/puppetroid-commands/<service>.sock`, which nobody else may open. See [The commands of a service](../design/owner.md#the-commands-of-a-service).",
+      "peers": [
+        "client.services"
+      ],
+      "turn": "none",
+      "args": {
+        "service": {
+          "kind": "string",
+          "audit": "plain",
+          "required": true,
+          "description": "The name of the service, as `puppetroid.adapters` names it. It works on the phone of the client."
+        },
+        "argv": {
+          "kind": "array",
+          "audit": "code",
+          "required": true,
+          "description": "The words after the name of the service, a list of strings."
+        }
+      },
+      "result": {
+        "status": {
+          "kind": "integer",
+          "required": true,
+          "description": "The exit status."
+        },
+        "stdout": {
+          "kind": "string",
+          "description": "The standard output as text. Left out with `unread`."
+        },
+        "stderr": {
+          "kind": "string",
+          "description": "The standard error as text. Left out with `unread`."
+        },
+        "unread": {
+          "kind": "string",
+          "enum": [
+            "not_recorded"
+          ],
+          "description": "`not_recorded` when the command ran and the audit could not keep what it gave, as for `device.shell`."
+        }
+      },
+      "refusals": [
+        {
+          "description": "No service of this name works on the phone of the client, the service takes no commands, or it ended without an answer. In the last case nobody knows whether the command ran."
+        }
+      ]
     },
     "access.list": {
       "description": "Returns the rights of each registered adapter and of each client. A client gets those of its own phone.",

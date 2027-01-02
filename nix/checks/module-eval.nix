@@ -1946,9 +1946,39 @@ assert expect "no operators"
   {
     config = [ ];
     units = [ ];
-    sockets = [ ];
+    sockets = [ "puppetroid-invented-command" ];
     acl = false;
     polkit = false;
+  };
+assert expect "the commands of a service, which only the owner reaches"
+  (
+    let
+      command = served.systemd.services."puppetroid-invented-command@".serviceConfig;
+    in
+    {
+      socket = served.systemd.sockets.puppetroid-invented-command.socketConfig;
+      inherit (command) ExecStart User StandardInput;
+      sandboxed = command.ProtectSystem;
+      without = lib.filter (lib.hasSuffix "-command") (lib.attrNames agent.systemd.sockets);
+    }
+  )
+  {
+    socket = {
+      Accept = true;
+      ListenStream = "/run/puppetroid-commands/invented.sock";
+      SocketUser = "puppetroid";
+      SocketMode = "0600";
+    };
+    ExecStart = lib.concatMapStringsSep " " (arg: ''"${arg}"'') [
+      (lib.getExe served.puppetroid.package)
+      "adapter-cli"
+      "serve"
+      "${invented}/bin/puppetroid-invented"
+    ];
+    User = "puppetroid-invented";
+    StandardInput = "socket";
+    sandboxed = "strict";
+    without = [ ];
   };
 assert expect "an operator who is an adapter's user"
   (failed (machine {

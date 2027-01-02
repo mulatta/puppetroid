@@ -75,6 +75,7 @@ PEERS = {
     "client.shell": "a client with `shell`",
     "client.configure": "a client with `configure`",
     "client.audit": "a client with `audit`",
+    "client.services": "a client with `services`",
 }
 CLAIMS = {
     "sms": "`sms`",
