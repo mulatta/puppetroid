@@ -947,13 +947,18 @@ class OwnerStart(OnePhone):
 
 
 class OwnerStopping(OnePhone):
+    async def stop_and_release(self) -> None:
+        stopping = asyncio.create_task(self.owner.stop())
+        await asyncio.sleep(0.05)
+        self.phone.release()
+        await stopping
+
     async def test_an_op_that_waits_for_the_server_is_not_sent(self):
         self.phone.hold("start")
         adapter = await self.leased()
         tap = self.start(adapter, "test.call", method="tap", timeout=5)
         await self.logged("start")
-        await self.owner.stop()
-        self.phone.release()
+        await self.stop_and_release()
         self.assertFalse((await tap)["ok"])
         self.assertNotIn("tap", self.phone.log)
 
@@ -963,10 +968,44 @@ class OwnerStopping(OnePhone):
         self.phone.hold("stop")
         await adapter.call("lease.close")
         await self.logged("start", "tap", "stop")
-        await self.owner.stop()
-        self.phone.release()
+        await self.stop_and_release()
         await self.owner.settle()
         self.assertNotIn("home", self.phone.log)
+
+    async def test_a_lease_leaves_no_server_behind_and_presses_nothing(self):
+        for closes in (False, True):
+            with self.subTest(closes=closes):
+                await self.asyncSetUp()
+                adapter = await self.leased()
+                self.phone.hold("tap")
+                tap = self.start(adapter, "test.call", method="tap", timeout=5)
+                await self.logged("start", "tap")
+                if closes:
+                    await adapter.call("lease.close")
+                await self.stop_and_release()
+                self.assertTrue((await tap)["ok"])
+                self.assertEqual(self.phone.log[2:], ["tap ended", "stop"])
+
+    async def test_a_phone_that_does_not_answer_holds_it_up_no_longer_than_that(self):
+        self.enterContext(mock.patch.object(owner_module, "STOP_WAIT", 0.2))
+        for step in ("tap", "stop"):
+            with self.subTest(step=step):
+                await self.asyncSetUp()
+                adapter = await self.leased()
+                self.phone.hold(step)
+                self.start(adapter, "test.call", method="tap", timeout=5)
+                await self.logged("start", "tap")
+                await asyncio.wait_for(self.owner.stop(), 2)
+                self.assertNotIn(f"{step} ended", self.phone.log)
+                self.phone.release()
+
+    async def test_a_phone_that_is_away_does_not_hold_it_up(self):
+        adapter = await self.leased()
+        await adapter.call("test.call", method="tap", timeout=5)
+        self.phone.plugged = False
+        self.owner.on_devices({})
+        await adapter.call("lease.close")
+        await asyncio.wait_for(self.owner.stop(), 2)
 
     async def test_a_run_that_waits_for_the_stop_does_not_start(self):
         self.owner.turns["phone"].server_may_run()
@@ -974,8 +1013,7 @@ class OwnerStopping(OnePhone):
         self.owner.request_all("interval")
         await self.logged("stop")
         before = self.status()
-        await self.owner.stop()
-        self.phone.release()
+        await self.stop_and_release()
         await self.owner.settle()
         self.assertNotIn("reconcile", self.phone.log)
         self.assertEqual(self.status(), before)

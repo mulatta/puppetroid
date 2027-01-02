@@ -191,6 +191,20 @@ class Act(OwnerSocket):
         await self.owner.settle()
         self.assertEqual(self.server.log[-1], "stop")
 
+    async def test_an_owner_that_stops_waits_for_an_action_and_stops_the_server(self):
+        self.declare(holdIdle=30)
+        messenger, phone = await self.posted()
+        await messenger.call("screen.read")
+        act = self.act(messenger)
+        id = await self.sent(phone)
+        stopping = asyncio.create_task(self.owner.stop())
+        await self.waits(stopping)
+        self.assertNotIn("stop", self.server.log)
+        self.executed(phone, id)
+        self.assertEqual(await act, {"outcome": "executed"})
+        await stopping
+        self.assertEqual(self.server.log[-1], "stop")
+
     async def test_an_action_that_cannot_be_sent_answers_during_a_lease(self):
         messenger = await self.subscribed()
         agent = await self.agent()

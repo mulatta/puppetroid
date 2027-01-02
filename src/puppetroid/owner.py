@@ -114,6 +114,7 @@ FOLDED = 3600
 FOLD_CHECK = 60
 LIST_WAIT = 10
 RETRY = 1
+STOP_WAIT = 10
 SELECTORS = ("model:", "product:", "device:", "usb:")
 ADB_KEY = "adb-key"
 HASH_KEY = "audit-hash-key"
@@ -495,9 +496,20 @@ class Owner:
         for turn in self.turns.values():
             for single in turn.singles():
                 single.answer.set_exception(Stopping("the owner is stopping"))
-        warm = [name for name, turn in self.turns.items() if turn.cool()]
-        await asyncio.gather(*(self._stop_warm(name, "stopping") for name in warm))
+        left = [n for n in self.connected if self.turns[n].unconfirmed]
+        with contextlib.suppress(TimeoutError):
+            async with asyncio.timeout(STOP_WAIT):
+                await asyncio.gather(*map(self._leave, left))
         self.audit.stop()
+
+    async def _leave(self, name: str) -> None:
+        turn = self.turns[name]
+        async with turn.running:
+            lease = turn.user
+            ops = lease.ops if isinstance(lease, Lease) else contextlib.nullcontext()
+            async with ops:
+                if turn.unconfirmed:
+                    await self._stop_warm(name, "stopping")
 
     def longest_leases(self, holder: Peer) -> dict[str, int]:
         return (
@@ -576,7 +588,8 @@ class Owner:
 
     async def _in_turn[T](self, name: str, work: Coroutine[Any, Any, T]) -> T:
         try:
-            return await work
+            async with self.turns[name].running:
+                return await work
         finally:
             self.turns[name].finish()
             self._advance(name)
@@ -795,10 +808,12 @@ class Owner:
         return await self._single(name, run, partial(self._rest, name), holder, hold)
 
     async def _rest(self, name: str) -> None:
+        if self.stopping:
+            return
         turn = self.turns[name]
         idle = self.server_idle.get(name, 0)
         stays = idle > 0 or turn.hold is not None
-        if stays and turn.serving and not self.stopping:
+        if stays and turn.serving:
             if idle:
                 loop = asyncio.get_running_loop()
                 turn.set_idle(loop.call_later(idle, self._cool, name))
@@ -924,7 +939,7 @@ class Owner:
         try:
             await asyncio.to_thread(self.servers[name].stop)
         except (CommandFailed, ValueError, OSError) as e:
-            log(f"{name}: the idle server was not stopped: {e}")
+            log(f"{name}: the server was not stopped: {e}")
             return
         turn.server_stopped(connection)
 

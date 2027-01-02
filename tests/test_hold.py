@@ -403,6 +403,19 @@ class Server(Holding):
         self.assertEqual(self.starts_and_stops(), ["stop"])
         self.assertEqual(self.stops(), [("phone", "stopped", "stopping")])
 
+    async def test_an_owner_that_stops_during_an_op_stops_it_after_the_op(self):
+        agent, seen = await self.reading()
+        self.phone.hold("click")
+        tap = self.start(agent, "input.tap", **TAP, seen=seen)
+        await self.until(lambda: "click" in self.phone.log)
+        stopping = asyncio.create_task(self.owner.stop())
+        await self.waits(stopping)
+        self.phone.release()
+        await stopping
+        self.assertTrue((await tap)["ok"])
+        self.assertEqual(self.phone.log[-2:], ["click ended", "stop"])
+        self.assertEqual(self.stops(), [("phone", "stopped", "stopping")])
+
     async def test_a_phone_that_was_away_in_a_hold_gets_a_new_one(self):
         agent, _ = await self.reading()
         self.owner.on_devices({})

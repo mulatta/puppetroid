@@ -109,6 +109,7 @@ class DeviceTurn:
     connection: int = 0
     version: int = field(default_factory=lambda: secrets.randbits(52))
     idle: asyncio.TimerHandle | None = None
+    running: asyncio.Lock = field(default_factory=asyncio.Lock)
 
     def ask(self, party: Party) -> None:
         if party not in self.waiting:
