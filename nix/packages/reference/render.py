@@ -131,13 +131,18 @@ AUDITS = {
     ),
     "private": "a keyed hash of the value",
     "text": "a keyed hash of the value, and its length in `<name>_len`",
+    "code": (
+        "a keyed hash, and the length in `<name>_len`, both of the line that a shell"
+        " would read when the value is a list. The value is in"
+        " [the content](../design/audit.md#the-content-of-an-op)"
+    ),
     "selector": (
         "`res_id`, `class`, `package` and `index` as given, and a keyed hash of"
         " `text` and `desc`"
     ),
     "place": (
         "nothing, because the places on a keypad give a password away. The place is"
-        " in [the content](../design/audit.md#the-content-of-a-screen-op)"
+        " in [the content](../design/audit.md#the-content-of-an-op)"
     ),
     "count": "the number of entries of the list",
     "digest": (

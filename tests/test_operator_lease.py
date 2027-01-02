@@ -152,7 +152,9 @@ class Script(Operated):
                 "result": "ok",
             },
         )
-        self.assertEqual(record["args"], {"script": SCRIPT})
+        self.assertEqual(
+            record["args"], self.recorded.args("lease.open", script=SCRIPT)
+        )
 
     async def test_an_op_of_the_run_carries_the_ref_that_names_the_record(self):
         alice = await self.operator()
@@ -176,7 +178,9 @@ class Script(Operated):
         alice = await self.operator()
         refused = await self.error(alice, "lease.open", script=SCRIPT, wait=0)
         [record] = self.recorded.records("maintenance")
-        self.assertEqual(record["args"], {"script": SCRIPT, "wait": 0})
+        self.assertEqual(
+            record["args"], self.recorded.args("lease.open", script=SCRIPT, wait=0)
+        )
         self.assertEqual(record["result"], f"error: {refused}")
 
     async def test_a_script_up_to_16_kib_is_taken_and_more_is_refused(self):

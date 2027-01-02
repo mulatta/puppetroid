@@ -24,6 +24,9 @@ class Recorded:
         records = [json.loads(line) for line in self.lines]
         return [r for r in records if kind is None or r["kind"] == kind]
 
+    def args(self, op: str, **given: Any) -> dict[str, Any]:
+        return self.audit.args(op, given)
+
     @contextlib.contextmanager
     def under(self, parent: int | None = None) -> Generator[None]:
         token = SCOPE.set(Scope(self.audit, parent))

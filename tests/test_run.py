@@ -77,7 +77,7 @@ class Sources(Run):
         [typed] = self.recorded.records("maintenance")
         self.assertEqual(
             (typed["op"], typed["device"], typed["args"]),
-            ("lease.open", "phone", {"script": script}),
+            ("lease.open", "phone", self.recorded.args("lease.open", script=script)),
         )
         ops = self.recorded.records("op")
         self.assertEqual(

@@ -283,7 +283,13 @@ def _shell(args: argparse.Namespace) -> int:
     response = _exchange(args.socket, request)
     if not response["ok"]:
         raise Refused(response["error"])
-    return _ran(response["result"])
+    result = response["result"]
+    if "unread" in result:
+        raise Refused(
+            f"shell: the command ran and gave status {result['status']}, but the"
+            " audit could not keep its output, so it is not shown"
+        )
+    return _ran(result)
 
 
 class _Script(code.InteractiveInterpreter):
@@ -367,18 +373,21 @@ def _show(args: argparse.Namespace) -> int:
     if args.picture:
         print(_drawn(args.id, result, {}))
         return NO_DIFF
-    shown = {"record": record, "content": result["content"]}
+    shown = {"record": record, "content": result["content"]} | {
+        name: result[name] for name in ("output", "lost") if name in result
+    }
     print(json.dumps(shown, ensure_ascii=False, indent=2))
     return NO_DIFF
 
 
 def _content(path: Path, id: int) -> tuple[dict[str, Any], dict[str, Any]]:
-    records: list[dict[str, Any]] = [{}]
+    sent: dict[str, Any] = {"record": {}}
     request = _request("audit.content", {"record": id})
-    response = _exchange(path, request, lambda e: records.append(e["record"]))
+    response = _exchange(path, request, sent.update)
     if not response["ok"]:
         raise Refused(response["error"])
-    return records[-1], response["result"]
+    output = {"output": sent["output"]} if "output" in sent else {}
+    return sent["record"], response["result"] | output
 
 
 def _held(id: int, result: dict[str, Any]) -> None:

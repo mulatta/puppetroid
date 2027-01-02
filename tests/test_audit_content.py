@@ -385,7 +385,7 @@ class Files(unittest.TestCase):
 
     def test_a_day_goes_when_it_is_older_than_the_days_to_keep(self):
         audit = self.open()
-        audit.keep(2, 1000)
+        audit.keep(2, 10**9, 10**9)
         first = self.write(audit)
         self.clock.now = at(2026, 12, 3)
         audit.expire()

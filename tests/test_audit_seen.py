@@ -20,7 +20,7 @@ from test_capture import ON_PIN, Capturing
 
 from puppetroid import audit as audit_module
 from puppetroid import cli
-from puppetroid.audit import Audit, Held, Ledger, OpRecord
+from puppetroid.audit import Audit, Held, Ledger, OpRecord, Picture
 from puppetroid.config import ConfigError, parse_config
 
 MILK = {"text": "우유"}
@@ -50,6 +50,17 @@ class Seen(Capturing):
         self.addAsyncCleanup(operator.close)
         await operator.call("lease.open")
         return operator
+
+    async def show_picture(self, id: int) -> tuple[int, str, str]:
+        out, err = io.StringIO(), io.StringIO()
+        peer, self.users.peer = self.users.peer, os.getuid()
+        with contextlib.redirect_stdout(out), contextlib.redirect_stderr(err):
+            status = await asyncio.to_thread(
+                cli.main,
+                ["audit", "show", str(id), "--picture", "--socket", str(self.socket)],
+            )
+        self.users.peer = peer
+        return status, out.getvalue(), err.getvalue()
 
     def break_contents(self) -> None:
         [path] = self.ledger.directory.glob("content-*")
@@ -255,17 +266,6 @@ class Withheld(Seen):
 
 
 class LookedUp(Seen):
-    async def show_picture(self, id: int) -> tuple[int, str, str]:
-        out, err = io.StringIO(), io.StringIO()
-        peer, self.users.peer = self.users.peer, os.getuid()
-        with contextlib.redirect_stdout(out), contextlib.redirect_stderr(err):
-            status = await asyncio.to_thread(
-                cli.main,
-                ["audit", "show", str(id), "--picture", "--socket", str(self.socket)],
-            )
-        self.users.peer = peer
-        return status, out.getvalue(), err.getvalue()
-
     async def test_a_tap_is_drawn_on_the_picture_that_it_was_made_on(self):
         adapter = await self.named("test")
         on_pin = await self.captured(adapter)
@@ -371,8 +371,7 @@ class Files(unittest.TestCase):
 
     def write(self, jpeg: bytes) -> int:
         record = OpRecord("adapter:a", "phone", "screen.capture", {}, None, "ok", 1)
-        sha = hashlib.sha256(jpeg).hexdigest()
-        id = self.audit.record(record, {"picture": {"sha256": sha}}, jpeg)
+        id = self.audit.record(record, None, Picture(jpeg))
         self.assertIsNone(self.audit.settled(id).result(5))
         return id
 
@@ -400,7 +399,8 @@ class Files(unittest.TestCase):
         self.assertEqual(self.picture(self.write(JPEG)), JPEG)
 
     def test_a_directory_that_cannot_be_read_stops_nothing(self):
-        self.write(JPEG)
+        (self.directory / "pictures-2026-12-01").mkdir()
+        (self.directory / "pictures-2026-12-01" / NAME).write_bytes(JPEG)
         with mock.patch.object(Path, "stat", side_effect=OSError("unreadable")):
             self.audit.expire()
         with mock.patch.object(Path, "iterdir", side_effect=OSError("unreadable")):
@@ -408,17 +408,17 @@ class Files(unittest.TestCase):
         self.assertEqual(len([x for x in self.logged if "unreadable" in x]), 2)
 
     def test_what_a_stop_left_of_a_picture_counts_and_goes_first(self):
-        kept = self.write(b"a" * 10)
         part = self.directory / "pictures-2026-11-30" / "x.part"
         part.parent.mkdir()
         part.write_bytes(b"b" * 10)
-        self.audit.keep(30, 10)
+        kept = self.write(b"a" * 10)
+        self.audit.keep(30, 4096, 10**9)
         self.audit.expire()
         self.assertFalse(part.exists())
         self.assertEqual(self.picture(kept), b"a" * 10)
 
     def test_pictures_go_with_the_content_of_their_day(self):
-        self.audit.keep(2, 1000)
+        self.audit.keep(2, 10**9, 10**9)
         self.write(JPEG)
         self.clock.now = at(2026, 12, 3)
         self.audit.expire()
@@ -428,7 +428,7 @@ class Files(unittest.TestCase):
         self.assertEqual(list(self.directory.glob("pictures-*")), [])
 
     def test_over_the_limit_the_oldest_go_and_a_record_says_so(self):
-        self.audit.keep(30, 25)
+        self.audit.keep(30, 2 * 4096, 10**9)
         old = self.write(b"a" * 10)
         self.clock.now = at(2026, 12, 2)
         kept = [self.write(letter * 10) for letter in (b"b", b"c")]
@@ -445,8 +445,8 @@ class Files(unittest.TestCase):
         self.assertEqual(len(self.lines), before)
 
     def test_a_picture_that_cannot_be_deleted_stops_nothing_and_is_logged_once(self):
-        self.audit.keep(30, 1)
         self.write(JPEG)
+        self.audit.keep(30, 1, 10**9)
         with mock.patch.object(Path, "unlink", side_effect=OSError("held")):
             self.audit.expire()
             self.audit.expire()
@@ -457,7 +457,7 @@ class Files(unittest.TestCase):
     def test_a_picture_that_the_disk_took_in_part_leaves_no_file(self):
         with mock.patch.object(audit_module.os, "fsync", side_effect=OSError("full")):
             record = OpRecord("adapter:a", "phone", "screen.capture", {}, None, "ok", 1)
-            id = self.audit.record(record, {"picture": {"sha256": "x"}}, JPEG)
+            id = self.audit.record(record, None, Picture(JPEG))
             self.assertIsNotNone(self.audit.settled(id).result(5))
         self.assertEqual(self.files(), [])
 

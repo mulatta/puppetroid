@@ -129,7 +129,8 @@ result, and the reason `outside_grant` keep it too. Only an adapter with
 op on the screen to such an adapter before. `version` beside that reason keeps
 it as well, and so does the value `outside_grant` of `unread`, which only an
 adapter with `apps` meets, and the value `not_recorded`, since a caller that does not
-know it finds no `screen` either. `record` beside a screen and `saw` on the writes keep
+know it finds no `screen` either. `unread` of `device.shell` keeps it as well: only the
+CLI of the same package sends that op, and without `unread` the answer is as it was. `record` beside a screen and `saw` on the writes keep
 it too. An owner from before reads over `saw`, except for an adapter with `apps`, whose
 write it refuses and names. `why` of an `ended` event may be
 `audio_link` or `unattended` only on a device that declares an audio link, so

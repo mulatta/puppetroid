@@ -156,7 +156,8 @@ class Maintenance(Operated):
         for record in self.maintenance():
             mine = [r for r in commands if r["id"] in record["adb"]]
             self.assertEqual(
-                [r["argv"] for r in mine], [["get-state"], ["shell", *argv]]
+                [r["argv"] for r in mine],
+                [["get-state"], ["shell", record["args"]["argv"]]],
             )
             self.assertTrue(all("parent" not in r for r in mine))
             self.assertTrue(all(r["id"] < record["id"] for r in mine))
@@ -174,7 +175,10 @@ class Maintenance(Operated):
         self.assertTrue((await asyncio.wait_for(shell, 5))["ok"])
         [record] = self.maintenance()
         mine = [r for r in self.recorded.records("adb") if r["id"] in record["adb"]]
-        self.assertEqual([r["argv"] for r in mine], [["get-state"], ["shell", *argv]])
+        self.assertEqual(
+            [r["argv"] for r in mine],
+            [["get-state"], ["shell", record["args"]["argv"]]],
+        )
         self.assertTrue(all("parent" not in r for r in mine))
 
 

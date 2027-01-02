@@ -5,6 +5,7 @@ import hashlib
 import io
 import json
 import re
+import shlex
 import subprocess
 import tempfile
 import threading
@@ -282,7 +283,7 @@ EXAMPLES: dict[str, list[dict[str, Any]]] = {
     "device.plan": [{"device": "phone"}, {}],
     "device.reconcile": [{"device": "phone"}, {}],
     "device.shell": [
-        {"device": "phone", "argv": ["sh"], "stdin": "getprop\n"},
+        {"device": "phone", "argv": ["sh", "-c", "cat; id"], "stdin": "getprop\n"},
         {"argv": ["sh"]},
     ],
     "audit.verify": [{}],
@@ -815,6 +816,16 @@ class Contract(Owned):
                                 self.assertEqual(kept, hashed(value))
                                 self.assertEqual(
                                     record["args"][f"{name}_len"], len(value)
+                                )
+                            case "code":
+                                text = (
+                                    value
+                                    if isinstance(value, str)
+                                    else shlex.join(value)
+                                )
+                                self.assertEqual(kept, hashed(text))
+                                self.assertEqual(
+                                    record["args"][f"{name}_len"], len(text)
                                 )
                             case "selector":
                                 self.assertIsNotNone(kept)

@@ -53,8 +53,8 @@ These methods of the server on the phone stay unused:
       measurable difference on the emulator.
 - [ ] Builds: an unlock of the phone that needs a password. It reads the password
       on standard input, enters it on the phone, and records only its keyed hash.
-      `device.shell` records its `argv` and `stdin` in clear, and `input.text`
-      records the length as well. Until then a person unlocks the phone by hand.
+      The content of `device.shell` keeps its `argv` and `stdin` in clear, and
+      `input.text` records the length as well. Until then a person unlocks the phone by hand.
 
 ## Open
 

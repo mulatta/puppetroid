@@ -509,7 +509,7 @@ way. The method that says so is not part of Android's public interface. It was c
 Android 14 only, and on a version that lacks it the op is an error.
 
 The owner keeps the picture in
-[the content of the audit](audit.md#the-content-of-a-screen-op), as the adapter got it.
+[the content of the audit](audit.md#the-content-of-an-op), as the adapter got it.
 For a later tap it keeps the ID, the
 version, the window in front, and the cut and the size of the picture, for the newest
 capture of each adapter.

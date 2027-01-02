@@ -232,8 +232,8 @@ keeps the audit's promises only when its operator adds these:
   new key at each start, so a number's hash before a restart does not match
   its hash after, and `audit find` finds only records since the last start.
 - **What a program saw.** The journal holds only a hash of
-  [what a caller got to see of a screen, touched and typed](../design/audit.md#the-content-of-a-screen-op).
-  The text and the pictures are on the phone's host alone, for `puppetroid.audit.contentDays`
+  [what a caller got to see of a screen, touched, typed and ran](../design/audit.md#the-content-of-an-op).
+  The text, the pictures and the outputs are on the phone's host alone, for `puppetroid.audit.contentDays`
   days, so a copy of the log store does not bring it back.
 - **The paths around the owner.** Root's logins and sudo, and any use of the
   adb server's socket by root, never reach the owner. The host's own logs of

@@ -1681,6 +1681,7 @@ assert expect "the days and the bytes of the content of the audit"
       audit = {
         contentDays = 7;
         pictureBytes = 10000000;
+        outputBytes = 20000000;
       };
     })
   ])
@@ -1688,10 +1689,12 @@ assert expect "the days and the bytes of the content of the audit"
     {
       contentDays = 30;
       pictureBytes = 2000000000;
+      outputBytes = 500000000;
     }
     {
       contentDays = 7;
       pictureBytes = 10000000;
+      outputBytes = 20000000;
     }
   ];
 assert expect "operators"

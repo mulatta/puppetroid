@@ -354,13 +354,13 @@ its result.
   tool or the loop of `while read` leaves open, does not hold it back.
   Input over 16 KiB, or input that is not UTF-8, stops the CLI before it
   reaches the owner, and the owner refuses such input too.
-- The `maintenance` record holds `stdin` as given, like `argv`, because the
-  operator typed it. Its `adb` record holds only the command, such as
-  `["shell", "sh"]`. The `maintenance` record lists that `adb` record's id,
-  so the script is recorded once.
-- A secret never goes through `puppetroid shell`. The audit file and the
-  journal keep `argv` and `stdin` in clear, and the journal's copy leaves
-  the host. A screen unlock that needs a password is planned as a path of
+- The `maintenance` record holds `argv` and `stdin` as keyed hashes. Its `adb`
+  record holds the same hash of `argv` and nothing of `stdin`. [The content](audit.md#the-content-of-an-op)
+  holds both in clear, with the output. The owner answers after the output is on
+  the disk. When it cannot keep the output, it answers the `status` alone with
+  `unread` `not_recorded`, and the CLI says so and exits 1.
+- A secret never goes through `puppetroid shell`. The content keeps `argv` and
+  `stdin` in clear on the host for `puppetroid.audit.contentDays` days. A screen unlock that needs a password is planned as a path of
   its own, which reads the password on standard input and records only its
   keyed hash. See the tasks of [the control plan](../plan/screen.md#tasks).
   Until it lands, a person unlocks the phone by hand.
@@ -385,11 +385,11 @@ opens a lease and calls [the phone ops](screen.md#phone-ops) inside it.
   inside it names the lease's device.
 - `script` is the text of the script that the lease is for, at most 16 KiB in
   UTF-8. A `lease.open` that brings one is written as a `maintenance` record
-  that holds the script as given, like the `stdin` of `device.shell`, because
-  the operator typed it. A script that types a message therefore puts that
-  text into the audit, while the `input.text` record of the same text holds
-  only its keyed hash and its length, and
-  [the content](audit.md#the-content-of-a-screen-op) holds it in clear.
+  that holds the keyed hash of the script, like the `stdin` of `device.shell`.
+  [The content](audit.md#the-content-of-an-op) of that record holds the script
+  in clear, with any message or password that is written in it. When the owner
+  cannot keep the script, it ends the lease and answers `audit unavailable:`, so
+  the script does not run.
 - The answer names that record's id in `record`. The caller sends
   `run:<id>` as the `ref` of each op that follows, so one value finds every
   record of a run.

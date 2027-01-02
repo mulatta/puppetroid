@@ -95,6 +95,15 @@ testers.runNixOSTest {
     def kept():
         return [json.loads(line) for line in ledger(machine)]
 
+    def content(record):
+        return json.loads(machine.succeed(f"puppetroid audit show {record['id']}"))
+
+    def ran(record):
+        return content(record)["content"]["args"]
+
+    def in_the_records():
+        return machine.succeed("journalctl -t puppetroid-audit -o cat; cat /var/lib/puppetroid/audit/metadata-*")
+
     def with_script(user, command, typed=script):
         return as_user(user, f"sh -c {shlex.quote(command + chr(10) + typed + 'EOF')}")
 
@@ -117,22 +126,44 @@ testers.runNixOSTest {
         output = machine.succeed(with_script("alice", "puppetroid shell -i -- sh -s one two <<'EOF'"))
         assert output == "34\nargs: 2\n", output
 
-    with subtest("the command leaves a maintenance record without its output"):
+    with subtest("the command leaves a maintenance record, and its content holds the command"):
         check_audit(machine, f"cli:{alice}", lambda: Counter(), {"maintenance"}, [])
         records = [json.loads(line) for line in whole_lines(machine, "journalctl -t puppetroid-audit -o cat")]
         shells = [r for r in records if r["kind"] == "maintenance"]
-        assert [(r["peer"], r["device"], r["op"], r["args"], r["result"]) for r in shells] == [
+        assert [(r["peer"], r["device"], r["op"], ran(r), r["result"]) for r in shells] == [
             (f"cli:{alice}", "phone", "device.shell", {"argv": sdk}, "exit 0"),
             (f"cli:{alice}", "phone", "device.shell", {"argv": ["sh", "-c", "exit 3"]}, "exit 3"),
             (f"cli:{alice}", "phone", "device.shell", {"argv": ["sh"], "stdin": script}, "exit 0"),
             (f"cli:{alice}", "phone", "device.shell", {"argv": ["sh", "-s", "one", "two"], "stdin": script}, "exit 0"),
         ], shells
-        assert all(set(r) == {"id", "time", "prev", "kind", "peer", "device", "op", "args", "result", "ms", "adb"} for r in shells), shells
+        assert all(set(r) == {"id", "time", "prev", "kind", "peer", "device", "op", "args", "result", "ms", "adb", "content"} for r in shells), shells
         commands = {r["id"]: r for r in records if r["kind"] == "adb"}
         for shell in shells:
-            ran = [commands[i] for i in shell["adb"]]
-            assert [r["argv"] for r in ran] == [["get-state"], ["shell", *shell["args"]["argv"]]], ran
-            assert all("parent" not in r and r["id"] < shell["id"] for r in ran), ran
+            sent = [commands[i] for i in shell["adb"]]
+            assert [r["argv"] for r in sent] == [["get-state"], ["shell", shell["args"]["argv"]]], sent
+            assert all("parent" not in r and r["id"] < shell["id"] for r in sent), sent
+
+    with subtest("what the shell gave of the screen is kept byte for byte, and what was run is in no record"):
+        machine.succeed(as_user("alice", "puppetroid run -c 'd.press(\"home\")'"))
+        dump = "uiautomator dump /data/local/tmp/seen.xml >&2; cat /data/local/tmp/seen.xml; getprop"
+        machine.succeed(as_user("alice", f"puppetroid shell -- sh -c {shlex.quote(dump)} > /tmp/given 2> /tmp/said"))
+        last = [r for r in kept() if r["kind"] == "maintenance"][-1]
+        shown = content(last)["output"]
+        given = {"stdout": machine.succeed("cat /tmp/given"), "stderr": machine.succeed("cat /tmp/said")}
+        assert shown == given, (len(shown["stdout"]), len(given["stdout"]), shown["stderr"], given["stderr"])
+        assert "<hierarchy" in shown["stdout"], shown["stdout"][:200]
+        print(f"the audit holds the same {len(shown['stdout'])} characters that the shell gave")
+        for canary, command in {
+            "canary-argv-4711": "puppetroid shell -- echo canary-argv-4711",
+            "canary-input-4711": "echo 'echo canary-input-4711' | puppetroid shell",
+            "canary-script-4711": "puppetroid run -c 'print(\"canary-script-4711\")'",
+        }.items():
+            assert canary in machine.succeed(as_user("alice", f"sh -c {shlex.quote(command)}"))
+            last = [r for r in kept() if r["kind"] == "maintenance"][-1]
+            assert canary in json.dumps(ran(last)), last
+            assert canary not in in_the_records(), canary
+            machine.fail(f"journalctl -u puppetroid.service -o cat | grep -F {canary}")
+        machine.fail(as_user("alice", "sh -c 'cat /var/lib/puppetroid/audit/outputs-*/*'"))
 
     with subtest("a user who is no operator and an adapter's user get no shell"):
         refused = machine.fail(as_user("mallory", "puppetroid shell -- id 2>&1"))
@@ -161,7 +192,7 @@ testers.runNixOSTest {
         assert "Permission denied" in refused, refused
         records = [json.loads(line) for line in whole_lines(machine, "journalctl -t puppetroid-audit -o cat")]
         shells = [r for r in records if r["kind"] == "maintenance"][-3:]
-        assert [(r["peer"], r["args"], r["result"]) for r in shells] == [
+        assert [(r["peer"], ran(r), r["result"]) for r in shells] == [
             (f"cli:{alice}", {"argv": sdk}, "exit 0"),
             (f"cli:{alice}", {"argv": ["sh"], "stdin": script}, "exit 0"),
             (f"cli:{alice}", {"argv": ["sh", "-c", "exit 3"]}, "exit 3"),
@@ -187,10 +218,10 @@ testers.runNixOSTest {
         assert said == "True 달걀" and int(count) > 0, (said, count)
 
         records = kept()
-        runs = [r for r in records if r["kind"] == "maintenance" and r["op"] == "lease.open"]
-        assert [(r["peer"], r["device"], r["args"], r["result"]) for r in runs] == [
-            (f"cli:{alice}", "phone", {"script": one_line}, "ok"),
-            (f"cli:{alice}", "phone", {"script": typed, "timeout": 300}, "ok"),
+        runs = [r for r in records if r["kind"] == "maintenance" and r["op"] == "lease.open"][-2:]
+        assert [(r["peer"], r["device"], ran(r)["script"], r["args"].get("timeout"), r["result"]) for r in runs] == [
+            (f"cli:{alice}", "phone", one_line, None, "ok"),
+            (f"cli:{alice}", "phone", typed, 300, "ok"),
         ], runs
         opened = [r["timeout"] for r in records if r["kind"] == "lease" and r["event"] == "opened" and r["peer"] == f"cli:{alice}"]
         assert opened[-2:] == [60, 300], opened
@@ -200,7 +231,7 @@ testers.runNixOSTest {
             ["app.start", wait, tap, wait, close],
             ["app.start", wait, "input.text", tap, wait, wait, "screen.read", close],
         ], sent
-        screen = [r for r in records if r["kind"] == "op" and r["peer"] == f"cli:{alice}" and r["op"].split(".")[0] in ("lease", "app", "screen", "input")]
+        screen = [r for r in records if r["kind"] == "op" and r["id"] > runs[0]["id"] and r["peer"] == f"cli:{alice}" and r["op"].split(".")[0] in ("lease", "app", "screen", "input")]
         assert all(r["device"] == "phone" and r["ref"] in [f"run:{run['id']}" for run in runs] for r in screen), screen
         assert "달걀" not in json.dumps(screen, ensure_ascii=False), screen
 
@@ -211,14 +242,14 @@ testers.runNixOSTest {
         machine.succeed(as_user("alice", "puppetroid run -c 'd.press(\"home\")'"))
         records = kept()
         failed, home = [r for r in records if r["kind"] == "maintenance" and r["op"] == "lease.open"][-2:]
-        assert failed["args"] == {"script": failing}, failed
+        assert ran(failed) == {"script": failing}, failed
         sent = [[(r["op"], r["result"]) for r in records if r.get("ref") == f"run:{run['id']}"] for run in (failed, home)]
         assert sent == [
             [("input.tap", "failed: no_match"), ("lease.close", "ok")],
             [("input.key", "done"), ("lease.close", "ok")],
         ], sent
         leases = [(r["event"], r.get("why")) for r in records if r["kind"] == "lease" and r["peer"] == f"cli:{alice}"]
-        assert leases == [("opened", None), ("ended", "the lease was closed")] * 4, leases
+        assert leases == [("opened", None), ("ended", "the lease was closed")] * 6, leases
 
     with subtest("a run through hosts.json travels to the host and runs as the operator there"):
         output = machine.succeed(as_user("carol", "puppetroid run -c 'print(len(d.nodes()) > 0)'"))

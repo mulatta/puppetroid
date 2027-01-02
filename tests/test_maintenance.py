@@ -132,7 +132,7 @@ class Shell(Operated):
                 "peer": f"cli:{self.users.uids['alice']}",
                 "device": "phone",
                 "op": "device.shell",
-                "args": {"argv": SDK},
+                "args": self.recorded.args("device.shell", argv=SDK),
                 "result": "exit 0",
             },
         )
@@ -166,7 +166,10 @@ class Shell(Operated):
         await self.owner.settle()
         self.assertEqual(self.ran, [("phone", ["sh"], SCRIPT)])
         [record] = self.maintenance()
-        self.assertEqual(record["args"], {"argv": ["sh"], "stdin": SCRIPT})
+        self.assertEqual(
+            record["args"],
+            self.recorded.args("device.shell", argv=["sh"], stdin=SCRIPT),
+        )
 
     async def test_stdin_that_is_no_text_or_too_long_is_refused(self):
         for stdin in (

@@ -68,8 +68,9 @@ The audit rule of an argument says what the op's record keeps of it.
 | `plain` | the value as given, and a keyed hash of a value of another kind or one that `enum` does not list |
 | `private` | a keyed hash of the value |
 | `text` | a keyed hash of the value, and its length in `<name>_len` |
+| `code` | a keyed hash, and the length in `<name>_len`, both of the line that a shell would read when the value is a list. The value is in [the content](../design/audit.md#the-content-of-an-op) |
 | `selector` | `res_id`, `class`, `package` and `index` as given, and a keyed hash of `text` and `desc` |
-| `place` | nothing, because the places on a keypad give a password away. The place is in [the content](../design/audit.md#the-content-of-a-screen-op) |
+| `place` | nothing, because the places on a keypad give a password away. The place is in [the content](../design/audit.md#the-content-of-an-op) |
 | `count` | the number of entries of the list |
 | `digest` | the value as given when it is `sha256:` and 64 hex digits in lower case, and a keyed hash of any other value |
 | `call` | the value as given when it is the ID of a call that this run of the owner recorded, and a keyed hash of any other value |
@@ -486,7 +487,7 @@ Takes the device's write turn, with a timeout. The request waits for the turn, a
 | Argument | Kind | Required | Limits | Audit | Description |
 | --- | --- | --- | --- | --- | --- |
 | `device` | `string` | no |  | `device` | From the CLI only. A declared device, optional when the owner declares one device. See [A lease of the CLI](../design/owner.md#a-lease-of-the-cli). |
-| `script` | `string` | no |  | `plain` | From the CLI only. The text of the script that the lease is for, at most 16 KiB in UTF-8. See [A lease of the CLI](../design/owner.md#a-lease-of-the-cli). |
+| `script` | `string` | no |  | `code` | From the CLI only. The text of the script that the lease is for, at most 16 KiB in UTF-8. See [A lease of the CLI](../design/owner.md#a-lease-of-the-cli). |
 | `grant` | `string` | no |  | `plain` | From an adapter with grants only, and always. The name of the macro. |
 | `timeout` | `integer` | no | at least 1 | `plain` | The seconds until the lease ends, at least 1 and at most the device's `leaseTimeout`, or `cliLeaseTimeout` from the CLI. The default is `leaseTimeout`. |
 | `wait` | `integer` | no | from 0 to 86400 | `plain` | The seconds to wait for the turn. Without it the request waits with no limit. |
@@ -630,7 +631,7 @@ The result is a JSON object of these fields:
 | `version` | `integer` | no |  | With the reason `stale` or `outside_grant`, or with `unread` `outside_grant`, the count of the writes that ran on the device. |
 | `popup` | `string` | no |  | With the reason `stale`, the name of the rule of the [known popup](../design/screen.md#known-popups) that the owner closed. It is left out when the adapter has a list of apps that lacks the app of the popup. |
 | `screen` | `object` | no |  | With `then`, what the owner read after the write: `nodes`, `package`, `version`, and `rested`, which says whether the screen came to rest within `rest`. |
-| `unread` | `string` | no |  | Why the `screen` of `then` is left out. `too_large` when it would make the response line too long. The write already ran, and an error would hide that. `outside_grant` when an app is in front that an adapter with [a list of apps](../design/screen.md#the-apps-of-an-adapter) may not use. `not_recorded` when the owner could not write it into [the audit](../design/audit.md#the-content-of-a-screen-op). |
+| `unread` | `string` | no |  | Why the `screen` of `then` is left out. `too_large` when it would make the response line too long. The write already ran, and an error would hide that. `outside_grant` when an app is in front that an adapter with [a list of apps](../design/screen.md#the-apps-of-an-adapter) may not use. `not_recorded` when the owner could not write it into [the audit](../design/audit.md#the-content-of-an-op). |
 | `record` | `integer` | no |  | For an adapter with the whole screen or a list of apps, when the result shows nodes or a picture: the `id` of its audit record. A write on this screen gives it back as `saw`. |
 
 ### `screen.read`
@@ -778,7 +779,7 @@ The result is a JSON object of these fields:
 | `version` | `integer` | no |  | With the reason `stale` or `outside_grant`, or with `unread` `outside_grant`, the count of the writes that ran on the device. |
 | `popup` | `string` | no |  | With the reason `stale`, the name of the rule of the [known popup](../design/screen.md#known-popups) that the owner closed. It is left out when the adapter has a list of apps that lacks the app of the popup. |
 | `screen` | `object` | no |  | With `then`, what the owner read after the write: `nodes`, `package`, `version`, and `rested`, which says whether the screen came to rest within `rest`. |
-| `unread` | `string` | no |  | Why the `screen` of `then` is left out. `too_large` when it would make the response line too long. The write already ran, and an error would hide that. `outside_grant` when an app is in front that an adapter with [a list of apps](../design/screen.md#the-apps-of-an-adapter) may not use. `not_recorded` when the owner could not write it into [the audit](../design/audit.md#the-content-of-a-screen-op). |
+| `unread` | `string` | no |  | Why the `screen` of `then` is left out. `too_large` when it would make the response line too long. The write already ran, and an error would hide that. `outside_grant` when an app is in front that an adapter with [a list of apps](../design/screen.md#the-apps-of-an-adapter) may not use. `not_recorded` when the owner could not write it into [the audit](../design/audit.md#the-content-of-an-op). |
 | `found` | `boolean` | no |  | When the outcome is `done`, whether the target is in view at the end. |
 | `record` | `integer` | no |  | For an adapter with the whole screen or a list of apps, when the result shows nodes or a picture: the `id` of its audit record. A write on this screen gives it back as `saw`. |
 
@@ -813,7 +814,7 @@ The result is a JSON object of these fields:
 | `version` | `integer` | no |  | With the reason `stale` or `outside_grant`, or with `unread` `outside_grant`, the count of the writes that ran on the device. |
 | `popup` | `string` | no |  | With the reason `stale`, the name of the rule of the [known popup](../design/screen.md#known-popups) that the owner closed. It is left out when the adapter has a list of apps that lacks the app of the popup. |
 | `screen` | `object` | no |  | With `then`, what the owner read after the write: `nodes`, `package`, `version`, and `rested`, which says whether the screen came to rest within `rest`. |
-| `unread` | `string` | no |  | Why the `screen` of `then` is left out. `too_large` when it would make the response line too long. The write already ran, and an error would hide that. `outside_grant` when an app is in front that an adapter with [a list of apps](../design/screen.md#the-apps-of-an-adapter) may not use. `not_recorded` when the owner could not write it into [the audit](../design/audit.md#the-content-of-a-screen-op). |
+| `unread` | `string` | no |  | Why the `screen` of `then` is left out. `too_large` when it would make the response line too long. The write already ran, and an error would hide that. `outside_grant` when an app is in front that an adapter with [a list of apps](../design/screen.md#the-apps-of-an-adapter) may not use. `not_recorded` when the owner could not write it into [the audit](../design/audit.md#the-content-of-an-op). |
 | `record` | `integer` | no |  | For an adapter with the whole screen or a list of apps, when the result shows nodes or a picture: the `id` of its audit record. A write on this screen gives it back as `saw`. |
 
 ### `input.text`
@@ -844,7 +845,7 @@ The result is a JSON object of these fields:
 | `version` | `integer` | no |  | With the reason `stale` or `outside_grant`, or with `unread` `outside_grant`, the count of the writes that ran on the device. |
 | `popup` | `string` | no |  | With the reason `stale`, the name of the rule of the [known popup](../design/screen.md#known-popups) that the owner closed. It is left out when the adapter has a list of apps that lacks the app of the popup. |
 | `screen` | `object` | no |  | With `then`, what the owner read after the write: `nodes`, `package`, `version`, and `rested`, which says whether the screen came to rest within `rest`. |
-| `unread` | `string` | no |  | Why the `screen` of `then` is left out. `too_large` when it would make the response line too long. The write already ran, and an error would hide that. `outside_grant` when an app is in front that an adapter with [a list of apps](../design/screen.md#the-apps-of-an-adapter) may not use. `not_recorded` when the owner could not write it into [the audit](../design/audit.md#the-content-of-a-screen-op). |
+| `unread` | `string` | no |  | Why the `screen` of `then` is left out. `too_large` when it would make the response line too long. The write already ran, and an error would hide that. `outside_grant` when an app is in front that an adapter with [a list of apps](../design/screen.md#the-apps-of-an-adapter) may not use. `not_recorded` when the owner could not write it into [the audit](../design/audit.md#the-content-of-an-op). |
 | `record` | `integer` | no |  | For an adapter with the whole screen or a list of apps, when the result shows nodes or a picture: the `id` of its audit record. A write on this screen gives it back as `saw`. |
 
 ### `input.key`
@@ -874,7 +875,7 @@ The result is a JSON object of these fields:
 | `version` | `integer` | no |  | With the reason `stale` or `outside_grant`, or with `unread` `outside_grant`, the count of the writes that ran on the device. |
 | `popup` | `string` | no |  | With the reason `stale`, the name of the rule of the [known popup](../design/screen.md#known-popups) that the owner closed. It is left out when the adapter has a list of apps that lacks the app of the popup. |
 | `screen` | `object` | no |  | With `then`, what the owner read after the write: `nodes`, `package`, `version`, and `rested`, which says whether the screen came to rest within `rest`. |
-| `unread` | `string` | no |  | Why the `screen` of `then` is left out. `too_large` when it would make the response line too long. The write already ran, and an error would hide that. `outside_grant` when an app is in front that an adapter with [a list of apps](../design/screen.md#the-apps-of-an-adapter) may not use. `not_recorded` when the owner could not write it into [the audit](../design/audit.md#the-content-of-a-screen-op). |
+| `unread` | `string` | no |  | Why the `screen` of `then` is left out. `too_large` when it would make the response line too long. The write already ran, and an error would hide that. `outside_grant` when an app is in front that an adapter with [a list of apps](../design/screen.md#the-apps-of-an-adapter) may not use. `not_recorded` when the owner could not write it into [the audit](../design/audit.md#the-content-of-an-op). |
 | `record` | `integer` | no |  | For an adapter with the whole screen or a list of apps, when the result shows nodes or a picture: the `id` of its audit record. A write on this screen gives it back as `saw`. |
 
 ### `input.swipe`
@@ -908,7 +909,7 @@ The result is a JSON object of these fields:
 | `version` | `integer` | no |  | With the reason `stale` or `outside_grant`, or with `unread` `outside_grant`, the count of the writes that ran on the device. |
 | `popup` | `string` | no |  | With the reason `stale`, the name of the rule of the [known popup](../design/screen.md#known-popups) that the owner closed. It is left out when the adapter has a list of apps that lacks the app of the popup. |
 | `screen` | `object` | no |  | With `then`, what the owner read after the write: `nodes`, `package`, `version`, and `rested`, which says whether the screen came to rest within `rest`. |
-| `unread` | `string` | no |  | Why the `screen` of `then` is left out. `too_large` when it would make the response line too long. The write already ran, and an error would hide that. `outside_grant` when an app is in front that an adapter with [a list of apps](../design/screen.md#the-apps-of-an-adapter) may not use. `not_recorded` when the owner could not write it into [the audit](../design/audit.md#the-content-of-a-screen-op). |
+| `unread` | `string` | no |  | Why the `screen` of `then` is left out. `too_large` when it would make the response line too long. The write already ran, and an error would hide that. `outside_grant` when an app is in front that an adapter with [a list of apps](../design/screen.md#the-apps-of-an-adapter) may not use. `not_recorded` when the owner could not write it into [the audit](../design/audit.md#the-content-of-an-op). |
 | `record` | `integer` | no |  | For an adapter with the whole screen or a list of apps, when the result shows nodes or a picture: the `id` of its audit record. A write on this screen gives it back as `saw`. |
 
 ### `device.observe`
@@ -986,16 +987,17 @@ Runs one command in the phone's shell.
 | Argument | Kind | Required | Limits | Audit | Description |
 | --- | --- | --- | --- | --- | --- |
 | `device` | `string` | no |  | `device` | A declared device, optional when the owner declares one device. |
-| `argv` | `array` | yes |  | `plain` | The command, a non-empty list of strings. |
-| `stdin` | `string` | no |  | `plain` | Optional text of at most 16 KiB in UTF-8, which the command reads on its standard input. |
+| `argv` | `array` | yes |  | `code` | The command, a non-empty list of strings. |
+| `stdin` | `string` | no |  | `code` | Optional text of at most 16 KiB in UTF-8, which the command reads on its standard input. |
 
 The result is a JSON object of these fields:
 
 | Field | Kind | Always | Limits | Description |
 | --- | --- | --- | --- | --- |
 | `status` | `integer` | yes |  | The exit status. |
-| `stdout` | `string` | yes |  | The standard output as text. |
-| `stderr` | `string` | yes |  | The standard error as text. |
+| `stdout` | `string` | no |  | The standard output as text. Left out with `unread`. |
+| `stderr` | `string` | no |  | The standard error as text. Left out with `unread`. |
+| `unread` | `string` | no | one of `not_recorded` | `not_recorded` when the command ran and the audit could not keep what it gave. The owner then gives neither `stdout` nor `stderr`. See [The content of an op](../design/audit.md#the-content-of-an-op). |
 
 ### `access.list`
 
@@ -1055,7 +1057,7 @@ The result is a JSON object of these fields:
 
 ### `audit.content`
 
-Returns the content of the record of a screen op: what the caller sent, touched and got to see. Before the result, the owner sends an event `{"event": "record", "record": …}` with the record, when the files hold one with this `id`. See [The content of a screen op](../design/audit.md#the-content-of-a-screen-op).
+Returns the content of the record of a screen op, a `device.shell` or a `lease.open` with a `script`: what the caller sent, touched and got. Before the result, the owner sends an event `{"event": "record", "record": …}` with the record, when the files hold one with this `id`, and then, for a `device.shell` whose output it still has unchanged, an event `{"event": "output", "output": {"stdout": …, "stderr": …}}`. An output can fill a line alone. See [The content of an op](../design/audit.md#the-content-of-an-op).
 
 - Peers: `cli`
 - Claim: none
@@ -1073,7 +1075,7 @@ The result is a JSON object of these fields:
 | `content` | `object` | no |  | With `found`, the content. |
 | `why` | `string` | no |  | Without `found`, why there is no content. |
 | `picture` | `string` | no |  | The picture that `screen.capture` answered, as base64 of the JPEG, when the content names one and the owner still has it unchanged. |
-| `lost` | `string` | no |  | Why the picture that the content names is not here. |
+| `lost` | `string` | no |  | Why the picture or the output that the content names is not here. |
 
 ## Frames
 

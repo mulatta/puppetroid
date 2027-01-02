@@ -71,7 +71,7 @@ class AdbCommands(unittest.TestCase):
             (
                 "run_shell",
                 lambda: self.adb.run_shell(["sh", "-c", "exit 3"]),
-                ["shell", "sh", "-c", "exit 3"],
+                ["shell", self.recorded.audit.hash("sh -c 'exit 3'")],
                 0,
             ),
             (
@@ -202,13 +202,16 @@ class AdbCommands(unittest.TestCase):
         self.assertEqual(shlex.split(args[3]), ["cmd", "wifi", "add", "pass word"])
         self.assertEqual(len(args), 4)
 
-    def test_a_shell_with_input_passes_it_and_records_only_the_command(self):
+    def test_a_shell_with_input_passes_it_and_records_neither(self):
         with self.recorded.under(parent=7):
             ran = self.adb.run_shell(["cat"], "echo 'a script'\n")
         self.assertEqual(
             json.loads(ran.stdout)[2:], ["shell", "cat", "echo 'a script'\n"]
         )
-        self.assertEqual([r["argv"] for r in self.adb_records()], [["shell", "cat"]])
+        self.assertEqual(
+            [r["argv"] for r in self.adb_records()],
+            [["shell", self.recorded.audit.hash("cat")]],
+        )
 
     def test_error_names_the_device_not_the_serial(self):
         with self.assertRaises(CommandFailed) as raised:

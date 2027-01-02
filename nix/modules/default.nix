@@ -100,6 +100,10 @@ let
   adaptersGroup = "puppetroid-adapters";
   operatorsGroup = "puppetroid-operators";
 
+  keptBytes = types.addCheck types.ints.positive (bytes: bytes >= 10000000) // {
+    description = "integer of at least 10000000";
+  };
+
   signsCompanion = cfg.companion.keystoreFile != null;
   signedCompanion = "/var/lib/puppetroid/companion.apk";
 
@@ -188,7 +192,7 @@ let
       }
     ) cfg.adapters;
     inherit (cfg) operators;
-    audit = { inherit (cfg.audit) contentDays pictureBytes; };
+    audit = { inherit (cfg.audit) contentDays pictureBytes outputBytes; };
   };
 in
 {
@@ -305,21 +309,30 @@ in
       default = 30;
       description = ''
         For how many days the owner keeps
-        [what a caller got to see of a screen, touched and typed](../design/audit.md#the-content-of-a-screen-op).
+        [what a caller got to see of a screen, touched, typed and ran](../design/audit.md#the-content-of-an-op).
         The records themselves stay for as long as the audit keeps its months.
       '';
     };
     audit.pictureBytes = mkOption {
-      type = types.addCheck types.ints.positive (bytes: bytes >= 10000000) // {
-        description = "integer of at least 10000000";
-      };
+      type = keptBytes;
       default = 2000000000;
       description = ''
         How many bytes the pictures of
-        [the content](../design/audit.md#the-content-of-a-screen-op) may take
+        [the content](../design/audit.md#the-content-of-an-op) may take
         together. Over it, the owner deletes the oldest pictures, also before
         `contentDays` have passed, and leaves a record of how many. One picture
         takes at most 300 kB.
+      '';
+    };
+    audit.outputBytes = mkOption {
+      type = keptBytes;
+      default = 500000000;
+      description = ''
+        How many bytes the outputs of `puppetroid shell` in
+        [the content](../design/audit.md#the-content-of-an-op) may take
+        together. Over it, the owner deletes the oldest outputs, also before
+        `contentDays` have passed, and leaves a record of how many. One output
+        takes about 512 KiB at most, and no less than 4 KiB counts for it.
       '';
     };
     operators = mkOption {

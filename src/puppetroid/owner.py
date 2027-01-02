@@ -319,7 +319,7 @@ class Owner:
         self.server_idle = config.server_idle
         self.hold_idle = config.hold_idle
         self.hold_timeouts = config.hold_timeouts
-        self.audit.keep(config.content_days, config.picture_bytes)
+        self.audit.keep(config.content_days, config.picture_bytes, config.output_bytes)
         self.config_hash = hashlib.sha256(data).hexdigest()
         self.config_error = None
         for name in self.devices.keys() - self.turns.keys():
@@ -632,8 +632,8 @@ class Owner:
     async def _leased(self, lease: Lease) -> AsyncGenerator[DeviceTurn]:
         turn = self.turns[lease.device]
         scope = SCOPE.get()
-        ids, witness = (None, None) if scope is None else (scope.ids, scope.witness)
-        SCOPE.set(Scope(self.audit, lease.opened, ids, witness))
+        ids, evidence = (None, None) if scope is None else (scope.ids, scope.evidence)
+        SCOPE.set(Scope(self.audit, lease.opened, ids, evidence))
         async with lease.ops:
             turn.require(lease)
             yield turn
@@ -844,14 +844,13 @@ class Owner:
 
     async def run_shell(
         self, name: str, argv: Sequence[str], stdin: str | None
-    ) -> dict[str, Any]:
+    ) -> subprocess.CompletedProcess[str]:
         async def run() -> subprocess.CompletedProcess[str]:
             await self._confirm_stop(name)
             self.turns[name].version += 1
             return await self._write(self.shell, name, argv, stdin)
 
-        ran = await self._single(name, run)
-        return {"status": ran.returncode, "stdout": ran.stdout, "stderr": ran.stderr}
+        return await self._single(name, run)
 
     async def act[T](
         self, name: str, holder: Peer | None, send: Callable[[], Awaitable[T]]

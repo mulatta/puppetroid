@@ -8,10 +8,12 @@ import os
 import queue
 import re
 import secrets
+import shlex
 import shutil
 import socket
 import threading
 import time
+from collections import OrderedDict
 from collections.abc import Callable, Iterable, Iterator, Mapping, Sequence
 from concurrent.futures import Future
 from contextvars import ContextVar
@@ -28,11 +30,13 @@ JOURNAL = Path("/run/systemd/journal/socket")
 KEPT_MONTHS = 3
 CONTENT_DAYS = 30
 PICTURE_BYTES = 2_000_000_000
+OUTPUT_BYTES = 500_000_000
+BLOCK = 4096
 DAY = 86400
 MASKED = re.compile(r"•+.?", re.DOTALL)
 FILE = re.compile(r"metadata-(\d{4})-(\d{2})\.jsonl")
 CONTENT = re.compile(
-    r"(?:content-(\d{4}-\d{2}-\d{2})\.jsonl|pictures-(\d{4}-\d{2}-\d{2}))"
+    r"(?:content-(\d{4}-\d{2}-\d{2})\.jsonl|(?:pictures|outputs)-(\d{4}-\d{2}-\d{2}))"
 )
 TAIL = 4096
 
@@ -41,6 +45,7 @@ class Arg(Enum):
     PLAIN = "plain"
     PRIVATE = "private"
     TEXT = "text"
+    CODE = "code"
     SELECTOR = "selector"
     PLACE = "place"
     COUNT = "count"
@@ -51,17 +56,29 @@ class Arg(Enum):
     DEVICE = "device"
 
 
-PLAIN, PRIVATE, TEXT, SELECTOR, PLACE, COUNT, DIGEST, CALL, REQUEST, COMMAND, DEVICE = (
-    Arg
-)
+(
+    PLAIN,
+    PRIVATE,
+    TEXT,
+    CODE,
+    SELECTOR,
+    PLACE,
+    COUNT,
+    DIGEST,
+    CALL,
+    REQUEST,
+    COMMAND,
+    DEVICE,
+) = Arg
 SHA256 = re.compile(r"sha256:[0-9a-f]{64}")
 DIAL = re.compile(r"[0-9a-f]{32}")
-HIDES = frozenset({PRIVATE, TEXT, SELECTOR, PLACE})
+HIDES = frozenset({PRIVATE, TEXT, CODE, SELECTOR, PLACE})
 
 ARGS: dict[str, dict[str, Arg]] = {
     op: {name: Arg(arg["audit"]) for name, arg in entry["args"].items()}
     for op, entry in OWNER["ops"].items()
 }
+CODED = frozenset(op for op, rules in ARGS.items() if CODE in rules.values())
 KINDS: dict[str, type] = {
     "string": str,
     "integer": int,
@@ -75,7 +92,7 @@ type Rules = tuple[Arg, ...] | dict[str, Arg]
 
 ADB: dict[str, Arg | tuple[Arg, ...]] = {
     "shell": COMMAND,
-    "run_shell": COMMAND,
+    "run_shell": (PRIVATE,),
     "shell_stdin": COMMAND,
     "spawn": COMMAND,
     "install": PLAIN,
@@ -240,6 +257,11 @@ class PicturesRecord:
 
 
 @dataclass(frozen=True)
+class OutputsRecord(PicturesRecord):
+    kind: ClassVar[str] = "outputs"
+
+
+@dataclass(frozen=True)
 class ServerRecord:
     kind: ClassVar[str] = "server"
     device: str
@@ -311,12 +333,49 @@ type Last = tuple[int, str | None]
 
 
 @dataclass(frozen=True)
+class Picture:
+    jpeg: bytes
+    shown: Mapping[str, Any] = field(default_factory=dict)
+
+    def encoded(self) -> bytes:
+        return self.jpeg
+
+
+@dataclass(frozen=True)
+class Output:
+    stdout: str
+    stderr: str
+
+    def encoded(self) -> bytes:
+        return json.dumps(asdict(self), ensure_ascii=False).encode()
+
+    @classmethod
+    def decoded(cls, data: bytes) -> "Output":
+        return cls(**json.loads(data))
+
+
+type Attached = Picture | Output
+
+
+def _named(attached: Attached | None) -> dict[str, Any]:
+    if attached is None:
+        return {}
+    data = attached.encoded()
+    named = {"sha256": hashlib.sha256(data).hexdigest(), "bytes": len(data)}
+    match attached:
+        case Picture(shown=shown):
+            return {"picture": named | dict(shown)}
+        case Output():
+            return {"output": named}
+
+
+@dataclass(frozen=True)
 class Pending:
     id: int
     line: str
     at: float
     content: str | None = None
-    picture: bytes | None = None
+    attached: Attached | None = None
 
 
 @dataclass(frozen=True)
@@ -324,6 +383,7 @@ class Held:
     record: dict[str, Any]
     content: dict[str, Any]
     picture: bytes | None = None
+    output: Output | None = None
     lost: str | None = None
 
 
@@ -532,13 +592,18 @@ class Audit:
         for line in lines:
             if chained(line) == record["content"]:
                 content = json.loads(line)["content"]
-                named = content.get("picture")
-                if named is None:
-                    return Held(record, content)
-                picture, lost = self.ledger.picture(
-                    _day(record["time"]), named["sha256"]
-                )
-                return Held(record, content, picture, lost)
+                day = _day(record["time"])
+                if "picture" in content:
+                    found = self.ledger.pictures.get(day, content["picture"]["sha256"])
+                    if isinstance(found, Lost):
+                        return Held(record, content, lost=found.why)
+                    return Held(record, content, picture=found)
+                if "output" in content:
+                    found = self.ledger.outputs.get(day, content["output"]["sha256"])
+                    if isinstance(found, Lost):
+                        return Held(record, content, lost=found.why)
+                    return Held(record, content, output=Output.decoded(found))
+                return Held(record, content)
         return Gone(
             "the content was changed" if lines else "the content is missing", record
         )
@@ -546,14 +611,16 @@ class Audit:
     def expire(self) -> None:
         if self.ledger is not None:
             self.ledger.expire(self.clock())
-            deleted = self.ledger.trim()
-            if deleted:
-                self.record(PicturesRecord(len(deleted), sum(deleted)))
+            self.ledger.pictures.trim()
+            self.ledger.outputs.trim()
+            with self.lock:
+                self._write_deleted(self.ledger)
 
-    def keep(self, days: int, picture_bytes: int) -> None:
+    def keep(self, days: int, picture_bytes: int, output_bytes: int) -> None:
         if self.ledger is not None:
             self.ledger.content_days = days
-            self.ledger.picture_bytes = picture_bytes
+            self.ledger.pictures.limit = picture_bytes
+            self.ledger.outputs.limit = output_bytes
 
     def _kept(self, through: int) -> list[tuple[str, Path]]:
         if self.ledger is None:
@@ -577,6 +644,11 @@ class Audit:
                     kept[name] = self.hash(value)
                     if isinstance(value, str):
                         kept[f"{name}_len"] = len(value)
+                case Arg.CODE:
+                    code = _code(value)
+                    kept[name] = self.hash(code)
+                    if isinstance(code, str):
+                        kept[f"{name}_len"] = len(code)
                 case Arg.SELECTOR:
                     kept[name] = self._selector(value)
                 case Arg.PLACE:
@@ -641,12 +713,12 @@ class Audit:
         self,
         record: Record,
         content: Mapping[str, Any] | None = None,
-        picture: bytes | None = None,
+        attached: Attached | None = None,
     ) -> int:
         with self.lock:
             if isinstance(record, RunRecord | LeaseRecord):
                 self._write_pending(record.device)
-            return self._write(record, content, picture)
+            return self._write(record, content, attached)
 
     def fold(self, record: AdbRecord) -> None:
         with self.lock:
@@ -676,7 +748,18 @@ class Audit:
             self._flush(0)
             self.works = None
             if self.ledger is not None:
+                self.ledger.finish()
+                self._write_deleted(self.ledger)
                 self.ledger.close()
+
+    def _write_deleted(self, ledger: "Ledger") -> None:
+        for shelf, kind in (
+            (ledger.pictures, PicturesRecord),
+            (ledger.outputs, OutputsRecord),
+        ):
+            deleted = shelf.told()
+            if deleted:
+                self._write(kind(len(deleted), sum(deleted)))
 
     def _flush(self, age: float) -> None:
         now = self.clock()
@@ -699,7 +782,7 @@ class Audit:
         self,
         record: Record,
         content: Mapping[str, Any] | None = None,
-        picture: bytes | None = None,
+        attached: Attached | None = None,
     ) -> int:
         fields = {k: v for k, v in asdict(record).items() if v is not None}
         if isinstance(record, AudioRecord):
@@ -709,6 +792,7 @@ class Audit:
         now = round(self.clock(), 3)
         self.id += 1
         shown = None
+        content = dict(content or {}) | _named(attached)
         if content:
             shown = json.dumps(
                 {"id": self.id, "salt": secrets.token_hex(16), "content": content},
@@ -722,7 +806,7 @@ class Audit:
         )
         self.prev = chained(line.encode())
         if self.ledger is not None:
-            self.ledger.submit(Pending(self.id, line, now, shown, picture))
+            self.ledger.submit(Pending(self.id, line, now, shown, attached))
         for sink in self.sinks:
             try:
                 sink(line, now)
@@ -736,7 +820,7 @@ class Scope:
     audit: Audit
     parent: int | None = None
     ids: list[int] | None = None
-    witness: "Witness | None" = None
+    evidence: "Evidence | None" = None
 
 
 SCOPE: ContextVar[Scope | None] = ContextVar("SCOPE", default=None)
@@ -759,24 +843,48 @@ def _without_fields(selector: object) -> object:
     return inner
 
 
+def _code(value: object) -> object:
+    match value:
+        case list() if all(isinstance(word, str) for word in value):
+            return shlex.join(value)
+    return value
+
+
 @dataclass
-class Witness:
+class Evidence:
+    shown: dict[str, Any] = field(default_factory=dict)
+    attached: Attached | None = None
+
+    def forget(self) -> None:
+        self.shown.clear()
+        self.attached = None
+
+    def gave(self, output: Output) -> None:
+        if output != Output("", ""):
+            self.attached = output
+
+    def told(self, op: str, args: Mapping[str, Any]) -> dict[str, Any]:
+        content = {"args": clear(op, args), **self.shown}
+        return {name: value for name, value in content.items() if value}
+
+
+@dataclass
+class Witness(Evidence):
     app: str | None = None
     touched: dict[str, Any] | None = None
     typed_openly: bool = False
     typed_secretly: bool = False
-    shown: dict[str, Any] = field(default_factory=dict)
     captured: dict[str, Any] | None = None
-    picture: bytes | None = None
     saw: int | None = None
 
     def forget(self) -> None:
-        self.shown.clear()
+        super().forget()
         self.captured = None
-        self.picture = None
 
     def showed_screen(self) -> bool:
-        return not self.shown.keys().isdisjoint({"read", "matches", "picture"})
+        return (
+            self.attached is not None or "read" in self.shown or "matches" in self.shown
+        )
 
     def front(self) -> str | None:
         return self.app or self.shown.get("read", {}).get("app") or None
@@ -877,17 +985,21 @@ def _joined(lines: Iterable[str]) -> bytes:
     return b"".join(f"{line}\n".encode() for line in lines)
 
 
-def _write_picture(day: Path, jpeg: bytes) -> None:
+def _part(path: Path) -> Path:
+    return path.with_suffix(".part")
+
+
+def _write_whole(path: Path, data: bytes) -> None:
+    day = path.parent
     day.mkdir(mode=0o700, exist_ok=True)
-    path = day / f"{hashlib.sha256(jpeg).hexdigest()}.jpg"
-    if path.exists() and path.read_bytes() == jpeg:
+    if path.exists() and path.read_bytes() == data:
         os.utime(path)
         return
-    part = path.with_suffix(".part")
+    part = _part(path)
     try:
         fd = os.open(part, os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600)
         with os.fdopen(fd, "wb") as file:
-            file.write(jpeg)
+            file.write(data)
             file.flush()
             os.fsync(file.fileno())
         part.rename(path)
@@ -900,6 +1012,124 @@ def _write_picture(day: Path, jpeg: bytes) -> None:
             os.fsync(fd)
         finally:
             os.close(fd)
+
+
+def _on_disk(size: int) -> int:
+    return -(-size // BLOCK) * BLOCK
+
+
+@dataclass(frozen=True)
+class Lost:
+    why: str
+
+
+class Shelf:
+    def __init__(
+        self,
+        directory: Path,
+        one: str,
+        suffix: str,
+        limit: int,
+        log: Callable[[str], None],
+    ):
+        self.directory = directory
+        self.one = one
+        self.suffix = suffix
+        self.limit = limit
+        self.log = log
+        self.lock = threading.Lock()
+        self.sizes: OrderedDict[Path, int] | None = None
+        self.taken = 0
+        self.deleted: list[int] = []
+        self.unread: str | None = None
+        self.failed: str | None = None
+
+    def _path(self, day: str, sha256: str) -> Path:
+        return self.directory / f"{self.one}s-{day}" / f"{sha256}{self.suffix}"
+
+    def put(self, day: str, data: bytes) -> None:
+        path = self._path(day, hashlib.sha256(data).hexdigest())
+        with self.lock:
+            counted, self.sizes = self.sizes, None
+            _write_whole(path, data)
+            if counted is None:
+                self._count()
+            else:
+                self.sizes = counted
+                for old in (path, _part(path)):
+                    if old in counted:
+                        self._forget(old)
+                counted[path] = len(data)
+                self.taken += _on_disk(len(data))
+            self._trim(given=path)
+
+    def get(self, day: str, sha256: str) -> bytes | Lost:
+        try:
+            held = self._path(day, sha256).read_bytes()
+        except FileNotFoundError:
+            return Lost(f"the {self.one} is no longer kept")
+        except OSError as e:
+            return Lost(f"the {self.one} cannot be read: {e.strerror}")
+        if hashlib.sha256(held).hexdigest() != sha256:
+            return Lost(f"the {self.one} was changed")
+        return held
+
+    def trim(self) -> None:
+        with self.lock:
+            if self.sizes is None or self.unread is not None:
+                self._count()
+            self._trim()
+
+    def told(self) -> list[int]:
+        with self.lock:
+            deleted, self.deleted = self.deleted, []
+        return deleted
+
+    def drop(self, day: Path) -> None:
+        with self.lock:
+            shutil.rmtree(day)
+            for path in [path for path in self.sizes or () if path.parent == day]:
+                self._forget(path)
+
+    def _count(self) -> None:
+        held: list[tuple[str, int, Path, int]] = []
+        self.unread = None
+        for day in self.directory.glob(f"{self.one}s-*"):
+            try:
+                for path in day.iterdir():
+                    stat = path.stat()
+                    held.append((day.name, stat.st_mtime_ns, path, stat.st_size))
+            except OSError as e:
+                self.unread = str(e)
+        self.sizes = OrderedDict((path, size) for _, _, path, size in sorted(held))
+        self.taken = sum(map(_on_disk, self.sizes.values()))
+
+    def _forget(self, path: Path) -> int:
+        assert self.sizes is not None
+        size = self.sizes.pop(path)
+        self.taken -= _on_disk(size)
+        return size
+
+    def _trim(self, given: Path | None = None) -> None:
+        over, failed = self.taken - self.limit, self.unread
+        gone: list[Path] = []
+        for path, size in (self.sizes or {}).items():
+            if over <= 0 or path == given:
+                break
+            try:
+                path.unlink(missing_ok=True)
+            except OSError as e:
+                failed = failed or str(e)
+                continue
+            gone.append(path)
+            over -= _on_disk(size)
+        self.deleted += map(self._forget, gone)
+        self._say(failed)
+
+    def _say(self, failed: str | None) -> None:
+        if failed is not None and failed != self.failed:
+            self.log(f"audit: {self.one}s over the limit stay: {failed}")
+        self.failed = failed
 
 
 class Growing:
@@ -945,13 +1175,12 @@ class Ledger:
         self.directory = directory
         self.log = log
         self.content_days = CONTENT_DAYS
-        self.picture_bytes = PICTURE_BYTES
-        self.pictures = threading.Lock()
+        self.pictures = Shelf(directory, "picture", ".jpg", PICTURE_BYTES, log)
+        self.outputs = Shelf(directory, "output", ".json", OUTPUT_BYTES, log)
         self.records = Growing()
         self.contents = Growing()
         self.content_lost = False
         self.undeleted: str | None = None
-        self.untrimmed: str | None = None
         self.lock = threading.Lock()
         self.queue: queue.SimpleQueue[Pending | None] = queue.SimpleQueue()
         self.writer: threading.Thread | None = None
@@ -1033,7 +1262,7 @@ class Ledger:
     def _take(self, pending: list[Pending]) -> None:
         error = None
         try:
-            self._write_pictures(pending)
+            self._write_attached(pending)
             self._append_contents(pending)
         except OSError as e:
             error = str(e)
@@ -1074,49 +1303,13 @@ class Ledger:
             self._expire(month)
         self.records.append(data)
 
-    def _write_pictures(self, pending: list[Pending]) -> None:
-        with self.pictures:
-            for item in pending:
-                if item.picture is not None:
-                    day = self.directory / f"pictures-{_day(item.at)}"
-                    _write_picture(day, item.picture)
-
-    def picture(self, day: str, sha256: str) -> tuple[bytes | None, str | None]:
-        try:
-            held = (self.directory / f"pictures-{day}" / f"{sha256}.jpg").read_bytes()
-        except FileNotFoundError:
-            return None, "the picture is no longer kept"
-        if hashlib.sha256(held).hexdigest() != sha256:
-            return None, "the picture was changed"
-        return held, None
-
-    def trim(self) -> list[int]:
-        deleted: list[int] = []
-        failed = None
-        with self.pictures:
-            try:
-                held = [
-                    (path.parent.name, stat.st_mtime_ns, stat.st_size, path)
-                    for path in self.directory.glob("pictures-*/*")
-                    for stat in [path.stat()]
-                ]
-            except OSError as e:
-                held, failed = [], str(e)
-            over = sum(size for _, _, size, _ in held) - self.picture_bytes
-            for _, _, size, path in sorted(held):
-                if over <= 0:
-                    break
-                try:
-                    path.unlink()
-                except OSError as e:
-                    failed = failed or str(e)
-                    continue
-                over -= size
-                deleted.append(size)
-        if failed is not None and failed != self.untrimmed:
-            self.log(f"audit: pictures over the limit stay: {failed}")
-        self.untrimmed = failed
-        return deleted
+    def _write_attached(self, pending: list[Pending]) -> None:
+        for item in pending:
+            match item.attached:
+                case Picture() as picture:
+                    self.pictures.put(_day(item.at), picture.encoded())
+                case Output() as output:
+                    self.outputs.put(_day(item.at), output.encoded())
 
     def _append_contents(self, pending: list[Pending]) -> None:
         kept = [p for p in pending if p.content is not None]
@@ -1139,7 +1332,8 @@ class Ledger:
             if found and (found[1] or found[2]) < oldest:
                 try:
                     if found[2]:
-                        shutil.rmtree(path)
+                        pictured = path.name.startswith("pictures-")
+                        (self.pictures if pictured else self.outputs).drop(path)
                     else:
                         path.unlink(missing_ok=True)
                 except OSError as e:
@@ -1153,13 +1347,16 @@ class Ledger:
             if _index(month_kept) < _index(month) - KEPT_MONTHS:
                 path.unlink(missing_ok=True)
 
-    def close(self) -> None:
+    def finish(self) -> None:
         with self.lock:
             self.closed = True
             if self.writer is not None:
                 self.queue.put(None)
         if self.writer is not None:
             self.writer.join()
+
+    def close(self) -> None:
+        self.finish()
         self.records.close()
         self.contents.close()
 

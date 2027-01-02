@@ -1916,7 +1916,7 @@ puppetroid.packages.x86_64-linux.puppetroid-audio
 
 
 For how many days the owner keeps
-[what a caller got to see of a screen, touched and typed](\.\./design/audit\.md\#the-content-of-a-screen-op)\.
+[what a caller got to see of a screen, touched, typed and ran](\.\./design/audit\.md\#the-content-of-an-op)\.
 The records themselves stay for as long as the audit keeps its months\.
 
 
@@ -1974,12 +1974,40 @@ null
 
 
 
+## puppetroid\.audit\.outputBytes
+
+
+
+How many bytes the outputs of ` puppetroid shell ` in
+[the content](\.\./design/audit\.md\#the-content-of-an-op) may take
+together\. Over it, the owner deletes the oldest outputs, also before
+` contentDays ` have passed, and leaves a record of how many\. One output
+takes about 512 KiB at most, and no less than 4 KiB counts for it\.
+
+
+
+*Type:*
+integer of at least 10000000
+
+
+
+*Default:*
+
+```nix
+500000000
+```
+
+*Declared by:*
+ - [nix/modules/default\.nix](../../nix/modules/default.nix)
+
+
+
 ## puppetroid\.audit\.pictureBytes
 
 
 
 How many bytes the pictures of
-[the content](\.\./design/audit\.md\#the-content-of-a-screen-op) may take
+[the content](\.\./design/audit\.md\#the-content-of-an-op) may take
 together\. Over it, the owner deletes the oldest pictures, also before
 ` contentDays ` have passed, and leaves a record of how many\. One picture
 takes at most 300 kB\.
@@ -3200,8 +3228,6 @@ integer between 1 and 86400 (both inclusive)
 
 ## puppetroid\.devices\.\<name>\.lockOnUnplug
 
-
-
 ` true ` locks the phone when it loses USB power\. The owner installs
 the companion, allows it as a notification listener, and makes it
 a device admin that may only lock the screen\. See
@@ -3229,6 +3255,8 @@ false
 
 
 ## puppetroid\.devices\.\<name>\.media\.maxAge
+
+
 
 The most seconds that the owner keeps a file while an adapter that
 reads it has not acknowledged its notification\. An adapter that

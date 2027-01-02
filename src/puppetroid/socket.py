@@ -1,7 +1,6 @@
 import asyncio
 import base64
 import contextlib
-import hashlib
 import json
 import re
 import secrets
@@ -52,13 +51,17 @@ from .adapter.request import whole as _whole
 from .adapter.stderr import log
 from .audio import Lost, Talk
 from .audit import (
+    CODED,
     DIAL,
     SCOPE,
     SHA256,
+    Evidence,
     Held,
     Intact,
     MaintenanceRecord,
     OpRecord,
+    Output,
+    Picture,
     Scope,
     Witness,
     private,
@@ -274,13 +277,14 @@ class Connection:
         screened = isinstance(name, str) and name in SCREENED
         device = self.device(name, request.get("args")) if screened else None
         witness = Witness() if screened else None
+        evidence = witness or (Evidence() if name in CODED else None)
         if witness is not None:
             args = request.get("args")
             given = self.given(device)
             last = next(reversed(given), None)
             named = args.get("saw", last) if isinstance(args, dict) else last
             witness.saw = named if type(named) is int and named in given else None
-        SCOPE.set(Scope(self.owner.audit, None, ran, witness))
+        SCOPE.set(Scope(self.owner.audit, None, ran, evidence))
         try:
             response, kept = await self.answer(request, needed)
             line = encode(response)
@@ -288,10 +292,10 @@ class Connection:
             if not isinstance(e, Exception):
                 gone = isinstance(e, asyncio.CancelledError)
                 ended = "cancelled" if gone else f"error: {type(e).__name__}"
-                if witness is not None:
-                    witness.forget()
+                if evidence is not None:
+                    evidence.forget()
                 self.record(
-                    request, ended, None, started, ran, needed=needed, witness=witness
+                    request, ended, None, started, ran, needed=needed, evidence=evidence
                 )
                 raise
             asyncio.get_running_loop().call_exception_handler(
@@ -316,12 +320,13 @@ class Connection:
         result = response.get("result")
         run = result.get("run") if isinstance(result, dict) else None
         told, count = summary(response)
-        if witness is not None and not response["ok"]:
-            witness.forget()
+        if evidence is not None and not response["ok"]:
+            evidence.forget()
         if kept is not None:
             told = f"error: {kept}"
-        written = self.record(request, told, count, started, ran, run, needed, witness)
-        if isinstance(result, dict) and _scripted(request):
+        written = self.record(request, told, count, started, ran, run, needed, evidence)
+        scripted = isinstance(result, dict) and _scripted(request)
+        if scripted:
             result["record"] = written
             line = encode(response)
         lost = await asyncio.wrap_future(self.owner.audit.settled(written))
@@ -338,7 +343,12 @@ class Connection:
                         result.pop(shown, None)
                     result["unread"] = "not_recorded"
                     line = encode(response)
-            elif witness is not None or request.get("op") in RECEIPTS:
+            elif isinstance(result, dict) and request.get("op") in MAINTENANCE:
+                given = {"status": result["status"], "unread": "not_recorded"}
+                line = encode({"id": response["id"], "ok": True, "result": given})
+            elif witness or scripted or request.get("op") in RECEIPTS:
+                if scripted and self.lease is not None:
+                    self.owner.end_lease(self.lease, "its script was not kept")
                 error = f"audit unavailable: {lost}"
                 line = encode({"id": response["id"], "ok": False, "error": error})
         self.writer.write(line)
@@ -404,7 +414,7 @@ class Connection:
         ran: list[int] | None = None,
         run: int | None = None,
         needed: Sequence[str] = (),
-        witness: Witness | None = None,
+        evidence: Evidence | None = None,
     ) -> int:
         name = request.get("op")
         known = isinstance(name, str) and name in OPS
@@ -412,7 +422,8 @@ class Connection:
         typed = name in MAINTENANCE or _scripted(request)
         kind = MaintenanceRecord if typed else OpRecord
         given = args if known and isinstance(args, dict) else {}
-        content = None if witness is None else witness.told(str(name), given)
+        witness = evidence if isinstance(evidence, Witness) else None
+        content = None if evidence is None else evidence.told(str(name), given)
         if witness is not None and not witness.typed_openly:
             given = {key: value for key, value in given.items() if key != "text"}
         return self.owner.audit.record(
@@ -433,7 +444,7 @@ class Connection:
                 saw=None if witness is None or name not in WRITES else witness.saw,
             ),
             content,
-            None if witness is None else witness.picture,
+            None if evidence is None else evidence.attached,
         )
 
     async def refuse(self, id: object, error: str) -> None:
@@ -555,9 +566,13 @@ class Connection:
         apps = frozenset({self.lease.macro.grant.app})
         return Reach(lambda: apps, frozenset({Needs.ITS_FRONT}))
 
-    def witness(self) -> Witness | None:
+    def evidence(self) -> Evidence | None:
         scope = SCOPE.get()
-        return None if scope is None else scope.witness
+        return None if scope is None else scope.evidence
+
+    def witness(self) -> Witness | None:
+        evidence = self.evidence()
+        return evidence if isinstance(evidence, Witness) else None
 
     def show(self, **shown: Any) -> None:
         witness = self.witness()
@@ -1023,16 +1038,14 @@ async def screen_capture(connection: Connection, args: dict[str, Any]) -> Messag
     if witness is not None:
         hashed = owner.audit.hash(shown)
         witness.captured = {"id": id, "hash": hashed, "bytes": len(found.jpeg)}
-        witness.picture = found.jpeg
-        connection.show(
-            picture={
-                "sha256": hashlib.sha256(found.jpeg).hexdigest(),
-                "bytes": len(found.jpeg),
+        witness.attached = Picture(
+            found.jpeg,
+            {
                 "width": taken.width,
                 "height": taken.height,
                 "top": taken.top,
                 "screen": [taken.front.width, taken.front.height],
-            }
+            },
         )
     return {
         "capture": id,
@@ -1196,7 +1209,11 @@ async def device_shell(connection: Connection, args: dict[str, Any]) -> Message:
         or not all(isinstance(arg, str) for arg in argv)
     ):
         raise RequestError("argv is not a list of strings")
-    return await connection.owner.run_shell(device, argv, _typed(args, "stdin"))
+    ran = await connection.owner.run_shell(device, argv, _typed(args, "stdin"))
+    evidence = connection.evidence()
+    if evidence is not None:
+        evidence.gave(Output(ran.stdout, ran.stderr))
+    return {"status": ran.returncode, "stdout": ran.stdout, "stderr": ran.stderr}
 
 
 async def access_list(connection: Connection, args: dict[str, Any]) -> Message:
@@ -1228,6 +1245,9 @@ async def audit_content(connection: Connection, args: dict[str, Any]) -> Message
         shown = {"found": True, "content": found.content}
         if found.picture is not None:
             shown["picture"] = base64.b64encode(found.picture).decode()
+        if found.output is not None:
+            connection.send({"event": "output", "output": asdict(found.output)})
+            await connection.writer.drain()
         if found.lost is not None:
             shown["lost"] = found.lost
         return shown

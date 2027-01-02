@@ -68,10 +68,10 @@ class Adb:
                 input=stdin,
                 timeout=TIMEOUT if timeout is None else timeout,
             )
-        except subprocess.TimeoutExpired as e:
+        except subprocess.TimeoutExpired:
             audit.ran(self.name, entry, shown, "timed out", _ms(started))
             time.sleep(GRACE)
-            raise TimedOut(f"{self.name}: adb {args[0]} timed out") from e
+            raise TimedOut(f"{self.name}: adb {args[0]} timed out") from None
         except BaseException as e:
             audit.ran(
                 self.name, entry, shown, f"error: {type(e).__name__}", _ms(started)
@@ -120,9 +120,7 @@ class Adb:
     def run_shell(
         self, argv: Sequence[str], stdin: str | None = None
     ) -> subprocess.CompletedProcess[str]:
-        return self._run(
-            "run_shell", ("shell", shlex.join(argv)), ("shell", *argv), stdin=stdin
-        )
+        return self._run("run_shell", ("shell", shlex.join(argv)), stdin=stdin)
 
     def shell_stdin(self, *args: str) -> str:
         return self._check(
