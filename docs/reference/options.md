@@ -2972,7 +2972,7 @@ false
 
 
 The longest time in seconds that the CLI may ask for with one lease,
-as [` puppetroid-owner run --lease `](\.\./design/cli\.md\#run) does\. A value
+as [` puppetroid-owner run --lease `](\.\./design/cli\.md\#a-script-inside-a-lease) does\. A value
 below ` leaseTimeout ` counts as ` leaseTimeout `\. A
 lease of the CLI that asks for no time still gets
 ` leaseTimeout `\. An operator is trusted with the turn, as

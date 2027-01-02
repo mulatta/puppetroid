@@ -37,20 +37,29 @@ let
     };
 
   options = map (option: option.name) (lib.optionAttrSetToDocList (host 0).options.puppetroid);
-  commands = lib.importJSON ../modules/commands.json;
+  ofHost = lib.importJSON ../modules/commands.json;
+  ofClient = map lib.last (
+    lib.filter lib.isList (
+      builtins.split "(Command|_acts)\\([ \n]*\"([a-z]+)\"" (
+        builtins.readFile ../../src/puppetroid_client/phone_commands.py
+      )
+    )
+  );
+  command = span: lib.elemAt (lib.splitString " " span) 1;
 
   unknown = lib.filter (
     span:
     if lib.hasPrefix "puppetroid." span then
       !lib.any (name: name == span || lib.hasPrefix "${span}." name) options
     else
-      lib.hasPrefix "puppetroid " span && !lib.elem (lib.elemAt (lib.splitString " " span) 1) commands
+      lib.hasPrefix "puppetroid-owner " span && !lib.elem (command span) ofHost
+      || lib.hasPrefix "puppetroid " span && !lib.elem (command span) ofClient
   ) spans;
 
   evaluates = count: lib.isString (host count).config.system.build.toplevel.drvPath;
 in
 assert lib.assertMsg (declarations != [ ]) "README.md holds no declaration in a nix block.";
 assert lib.assertMsg (unknown == [ ])
-  "README.md names ${lib.concatStringsSep ", " unknown}, and the module has no such option and the CLI no such command.";
+  "README.md names ${lib.concatStringsSep ", " unknown}, and the module has no such option and neither program such a command.";
 assert lib.all evaluates (lib.range 1 (lib.length declarations));
 runCommand "readme" { } "touch $out"

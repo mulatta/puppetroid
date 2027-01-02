@@ -197,8 +197,8 @@ that is written in them. The owner cannot tell a password in them from another w
   the phone took it. A place on the status bar, which the picture leaves out, is drawn
   above it. When the content of the touch is gone, the command says so, and so does the
   drawing.
-- `puppetroid audit show <id>` prints a record with its content, for root and the
-  operators. It asks the owner with `audit.content`, which checks the hash and
+- `puppetroid audit show <id>` prints a record with its content, for root, the
+  operators and a client with `audit`. It asks the owner with `audit.content`, which checks the hash and
   leaves a record of its own. When there is no content, it says whether the record
   has none, the days are over, or the line was changed or is missing.
 

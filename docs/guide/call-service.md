@@ -46,16 +46,17 @@ the WebSocket is refused with `no_audio_link` and the call ends after 5 seconds.
 ## Numbers
 
 The operator allows each number whose calls a client may have, and blocks each
-number whose calls the service declines. A number is allowed, blocked, or neither.
+number whose calls the service declines. These commands run on the host. From another machine, a
+client with [`services`](../reference/options.md) writes `puppetroid admin calls allow <number>`. A number is allowed, blocked, or neither.
 No request of the API changes or shows the numbers.
 
 | Command | Does |
 | --- | --- |
-| `puppetroid calls allow <number>` | Serves the calls of this number from the next one on. A blocked number is blocked no more |
-| `puppetroid calls deny <number>` | Takes the number off the list, so its caller is a stranger. A call that rings right now is served no more, unless [`others`](#calls-of-others) is `serve`, and a call that a client holds goes on |
-| `puppetroid calls block <number>` | Declines the calls of this number from the next one on, and takes it off the list. A call that rings right now is served no more, but rings on, and a call that a client holds goes on |
-| `puppetroid calls unblock <number>` | Declines the calls of this number no more. The number does not go back on the list |
-| `puppetroid calls list` | Prints each allowed number, or with `--blocked` each blocked one |
+| `puppetroid-calls allow <number>` | Serves the calls of this number from the next one on. A blocked number is blocked no more |
+| `puppetroid-calls deny <number>` | Takes the number off the list, so its caller is a stranger. A call that rings right now is served no more, unless [`others`](#calls-of-others) is `serve`, and a call that a client holds goes on |
+| `puppetroid-calls block <number>` | Declines the calls of this number from the next one on, and takes it off the list. A call that rings right now is served no more, but rings on, and a call that a client holds goes on |
+| `puppetroid-calls unblock <number>` | Declines the calls of this number no more. The number does not go back on the list |
+| `puppetroid-calls list` | Prints each allowed number, or with `--blocked` each blocked one |
 
 A call from a blocked number reaches no client by any route. The service declines
 it as soon as it hears of the call, whatever [`others`](#calls-of-others) says.
@@ -269,7 +270,7 @@ The copy names everybody whom a client called, in clear, and has the audio of th
 
 ### Who held a call
 
-`puppetroid calls holds` prints the holds that are over, one on a line, in
+`puppetroid-calls holds` prints the holds that are over, one on a line, in
 the order in which they began:
 
 ```text
@@ -309,7 +310,7 @@ nothing says so. Both lose this:
 | --- | --- |
 | The dials and their keys | A client that repeats a dial from before rings the other party again. `GET /v1/dials` answers `not_found` for it. The dials of the last 24 hours do not count for `dialsPerDay` |
 | The allowed and the blocked numbers | No number is allowed and none is blocked. With `others = "decline"` every call is declined, and with `others = "serve"` the clients see the calls of the blocked numbers |
-| The rows of `puppetroid calls holds` | They are gone |
+| The rows of `puppetroid-calls holds` | They are gone |
 | The rows of the recordings | They are gone, and the service cannot tell whose the files are. It keeps each file until its retention and gives no new recording its number. The audit still has the hashes of each recording that it had noted |
 
 A client goes on with its token. It orders what it learns by the `run` of the service,
@@ -326,7 +327,7 @@ old file, so a command such as `block` then changes a store that the service doe
    where it keeps the `client_key` of a dial whose reply it still waits for. When the
    clock of the host was wrong, make each client forget the `run` too.
 3. When you have an old copy, print its numbers with
-   `puppetroid calls --state-dir <directory> list`, and with `list --blocked`.
+   `puppetroid-calls --state-dir <directory> list`, and with `list --blocked`.
 4. Allow and block the numbers again, each with its country code. The commands make a store
    that is missing too.
 5. Start the service, and then allow and block the numbers that have no country code, such

@@ -1,6 +1,6 @@
 # The owner
 
-`puppetroid serve` is the owner. It runs as one systemd service for the host
+`puppetroid-owner serve` is the owner. It runs as one systemd service for the host
 and does these things:
 
 - Starts one adb server as its child, on the unix socket
@@ -61,8 +61,8 @@ error. `call` of `puppetroid.adapter` sends it as `ref`, and
 [the chat core](chat.md) sends `outbox:<id>` with each reply.
 [The call service](call-service.md) sends `client:<name>`, the client of its API that
 asked, with `call.answer`, `call.audio` and `call.end`.
-[`puppetroid run`](cli.md#run) sends `run:<id>`, the id of the record that holds
-its script.
+[`puppetroid run`](cli.md#run) and `puppetroid-owner run` send `run:<id>`, the id of the
+record that holds the script.
 
 A request may also carry `protocol`, the version of the socket's contract
 [`contract/public/owner.json`](../../contract/public/owner.json). The CLI sends it
@@ -523,7 +523,7 @@ its result.
   and its error names the declared devices. The owner picks the device and
   not the CLI, because the owner's config is the one in force, and the CLI
   then needs no config.
-- `puppetroid shell [<device>] -- <argv>` sends the op and exits with
+- `puppetroid shell -- <argv>` sends the op and exits with
   `status`.
 - A script goes on standard input. `puppetroid shell < check.sh`, or
   a here-document, runs `sh` on the phone with the script as its input,
@@ -551,7 +551,7 @@ its result.
 
 An operator drives the screen through the same ops as an adapter. The CLI
 opens a lease and calls [the phone ops](screen.md#phone-ops) inside it.
-[`puppetroid run`](cli.md#run) does this for a script.
+[`puppetroid-owner run`](cli.md#a-script-inside-a-lease) does this for a script.
 
 - `lease.open` from the CLI takes `device`, as `device.shell` does: a
   declared device, or none when the owner declares one device. An adapter's
@@ -585,7 +585,7 @@ opens a lease and calls [the phone ops](screen.md#phone-ops) inside it.
 
 ## Device ops for the CLI
 
-`puppetroid observe`, `plan`, and `apply` send these ops, so an operator
+`puppetroid observe`, `plan`, and `apply` send these ops, so a person
 checks and fixes drift on a host where the owner runs, and the audit records
 who asked.
 

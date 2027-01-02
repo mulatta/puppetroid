@@ -214,6 +214,68 @@ cannot run management frame protection as an access point, for example, turns
 it off there with
 `services.hostapd.radios.<interface>.networks.<interface>.settings.ieee80211w`.
 
+## A person with a token
+
+A person or an agent works on the phone from their own machine with the program `puppetroid`.
+The host gives each of them a token and says what it opens.
+
+1. On the person's machine, make the token and print its hash. The token stays there. Only
+   the hash goes to the host:
+
+   ```sh
+   umask 077
+   mkdir -p ~/.config/puppetroid
+   openssl rand -hex 32 > ~/.config/puppetroid/phone.token
+   tr -d '\n' < ~/.config/puppetroid/phone.token | sha256sum
+   ```
+
+2. In the configuration of the host, turn the gateway on and name the client. The gateway has no
+   TLS, so its address is one that only the clients reach, such as one of a VPN:
+
+   ```text
+   puppetroid.gateway.enable = true;
+   puppetroid.gateway.listen = "10.0.0.1:7442";
+   networking.firewall.interfaces.wg0.allowedTCPPorts = [ 7442 ];
+   puppetroid.clients.alice = {
+     device = "phone1";
+     tokenHash = "sha256:<hex>";
+     apps = "all";
+     capture = "all";
+     shell = true;
+     configure = true;
+     audit = true;
+     services = true;
+   };
+   ```
+
+3. Install the package `puppetroid-client` of the flake on the person's machine, for example with
+   `nix profile install github:mulatta/puppetroid#puppetroid-client`. Without Nix, the directory
+   `src/puppetroid_client` of the source runs on Python 3.12 or later, as
+   `python3 -m puppetroid_client` from `src`.
+4. Write `~/.config/puppetroid/services.json`:
+
+   ```json
+   { "services": { "phone": { "kind": "screen", "url": "http://10.0.0.1:7442", "token": { "file": "~/.config/puppetroid/phone.token" } } } }
+   ```
+
+5. `puppetroid services` says `ok` beside the phone. `puppetroid read` prints its screen.
+   [The client](../design/cli.md#the-client) describes each command.
+
+The rights that fit:
+
+| Right | For a person | For an agent |
+| --- | --- | --- |
+| `apps` | `"all"` | A list |
+| `capture` | `"all"` | None, or a list |
+| `shell` | When needed. No list of `apps` binds a command | No |
+| `configure` | Yes | No |
+| `audit` | Yes | No. It shows what everybody else saw |
+| `services` | Yes | No. It can open a chat to another client |
+
+Give an agent a token, a Unix user and a home of its own. An agent that runs as the person's user reads the
+person's token file. A token does not end by itself. Take the client out of the configuration, or
+change its hash, and switch the host. The token then opens nothing.
+
 ## What the host's operator adds to the audit
 
 The owner records what goes through it and writes the record to two places on
@@ -238,7 +300,7 @@ keeps the audit's promises only when its operator adds these:
 - **The paths around the owner.** Root's logins and sudo, and any use of the
   adb server's socket by root, never reach the owner. The host's own logs of
   logins and sudo are the record of them; keep them with the audit's copy.
-  Give the people who look at the phone the operators' role, so their work
+  Give the people who look at the phone [a token](#a-person-with-a-token), so their work
   goes through the owner and needs no root.
 - **Watching the record itself.** A host that keeps the copy can tell when the
   owner runs but writes nothing, since each reconcile run writes two records,

@@ -9,7 +9,7 @@ write turn from an adapter to an operator and back. It is a lease whose
 holder is a person.
 
 1. An adapter calls `handoff.request` with a reason, or an operator runs
-   `puppetroid handoff take <device>` without one. An operator's take
+   `puppetroid-owner handoff take <device>` without one. An operator's take
    revokes the adapter's lease, the same way a timeout does.
 2. The owner records the handoff and its reason in `status.json`. Telling a
    person about it is the job of a consumer that watches the status, such as
@@ -18,7 +18,7 @@ holder is a person.
    owner opens the relay socket of [Remote view](#remote-view). The owner
    turns the panel on and stops checking it, so a person at the phone sees
    what the operator sees.
-4. The operator runs `puppetroid handoff return <device>`, or the handoff
+4. The operator runs `puppetroid-owner handoff return <device>`, or the handoff
    timeout passes. The owner closes the relay and every connection through
    it, stops any scrcpy server left on the phone, and runs reconcile once,
    because the operator may have changed declared state.
