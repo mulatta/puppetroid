@@ -87,6 +87,7 @@ let
     };
 
   imports = ''
+    import datetime as dt
     import re
     import shlex
     import statistics
@@ -419,6 +420,44 @@ let
         assert made[5]["result"].startswith("error: url of the scheme file"), made[5]
         assert all(made[i]["args"]["url"].startswith("h:") for i in (1, 3, 5, 7)), made
         assert made[3]["args"]["package"] == "${testPackage}", made[3]
+
+    with subtest("the reads of a hold share one start of the server, and an accessibility service is bound again when the hold is over"):
+        def watched():
+            log = machine.succeed(f"{adb} shell logcat -d -s PuppetroidTestApp")
+            return [line.split("watch: ")[1].strip() for line in log.splitlines() if "watch: " in line]
+
+        def since(last, kind):
+            return [r for r in records() if r["id"] > last and r["kind"] == kind]
+
+        def server_starts(last):
+            return [r for r in since(last, "adb") if r["status"] == "started" and "puppetroid.uiautomator.Main" in str(r["argv"])]
+
+        def wait_watched(seen):
+            with machine.nested(f"waiting until the service was {seen}"):
+                retry(lambda _: watched() == seen, timeout=dt.timedelta(seconds=60))
+
+        agent(["done", {}])
+        machine.succeed(f"{adb} shell settings put secure enabled_accessibility_services ${testPackage}/.Watch")
+        machine.succeed(f"{adb} shell settings put secure accessibility_enabled 1")
+        wait_watched(["bound"])
+        last = records()[-1]["id"]
+        _, *reads = agent(*[["nodes", {}]] * 10)
+        assert not [read for read in reads if read["isError"]], reads
+        assert len(server_starts(last)) == 1 and not since(last, "server"), since(last, "adb")
+        assert watched() == ["bound", "unbound"], watched()
+        agent(["done", {}])
+        wait_watched(["bound", "unbound", "bound"])
+        assert [(r["event"], r["why"]) for r in since(last, "server")] == [("stopped", "idle")], since(last, "server")
+        machine.succeed(f"{adb} shell settings delete secure enabled_accessibility_services")
+
+    with subtest("reads of an adapter without MCP share one start too"):
+        last = records()[-1]["id"]
+        hello, *reads = adapter("test-adapter", "test", *[["screen.read", {}]] * 21)
+        assert all(read["ok"] for read in reads), reads
+        assert len(server_starts(last)) == 1, since(last, "adb")
+        times = [read["time"] for read in reads]
+        took = sorted(after - before for before, after in zip(times, times[1:]))
+        print(f"20 reads outside a lease: median {statistics.median(took):.3f} s, from {took[0]:.3f} to {took[-1]:.3f} s, and the first, which starts the server, {times[0] - hello['time']:.3f} s")
 
     hellos = 1
     ${audited}
