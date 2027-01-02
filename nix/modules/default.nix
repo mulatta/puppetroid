@@ -212,7 +212,10 @@ in
     enable = lib.mkEnableOption "the puppetroid owner, its socket, its adb server, and the udev rule for Android phones";
     package = mkOption {
       type = types.package;
-      description = "The package of the owner and the CLI. The flake's module sets it.";
+      description = ''
+        The package of the owner. Its program is `puppetroid-owner`. The
+        flake's module sets it.
+      '';
     };
     companion = {
       apk = mkOption {
@@ -343,20 +346,20 @@ in
       description = ''
         Users who work on the phones without root. The module adds them to
         the group `puppetroid-operators`, writes them to `config.json`, and
-        puts `puppetroid` on the PATH. The group may open the owner's socket
+        puts `puppetroid-owner` on the PATH. The group may open the owner's socket
         and [the CLI socket](../design/adapters.md#adapter-options) of each
         chat adapter and of the call service, and
         may start, stop and restart the services of these. The owner counts
         them as [the CLI](../design/owner.md#the-socket), and its audit
         records each of their requests:
-        `puppetroid observe`, `plan`, and `apply` read the phone's state,
+        `puppetroid-owner observe`, `plan`, and `apply` read the phone's state,
         show what a run would change, and run reconcile now;
-        `puppetroid shell [<device>] -- <argv>` runs a command on the phone;
-        `puppetroid run` reads and drives the screen with a script;
-        `puppetroid access` prints the rights of the adapters;
-        `puppetroid audit verify` and `audit find` check and search the
+        `puppetroid-owner shell [<device>] -- <argv>` runs a command on the phone;
+        `puppetroid-owner run` reads and drives the screen with a script;
+        `puppetroid-owner access` prints the rights of the adapters;
+        `puppetroid-owner audit verify` and `audit find` check and search the
         audit, and `audit show` prints what an adapter with the screen read,
-        touched and typed. `puppetroid <name>`, or `puppetroid-<name>`, runs the CLI
+        touched and typed. `puppetroid-owner <name>`, or `puppetroid-<name>`, runs the CLI
         of such an adapter as the adapter's user, and the adapter's relay logs
         each command. An adapter's user is no operator, or evaluation fails.
       '';
@@ -580,8 +583,8 @@ in
       message = "puppetroid.accessPoint.device: no device ${cfg.accessPoint.device} is declared on this machine.";
     }
     ++ map (name: {
-      assertion = !lib.elem name commands;
-      message = "puppetroid.adapters.${name}: ${name} is a command of the puppetroid CLI, so `puppetroid ${name}` would not reach the adapter's CLI. Give the adapter another name.";
+      assertion = !lib.elem name ([ "owner" ] ++ commands);
+      message = "puppetroid.adapters.${name}: puppetroid-owner or one of its commands has this name already, so `puppetroid-owner ${name}` would not reach the adapter's CLI. Give the adapter another name.";
     }) (lib.attrNames cfg.adapters)
     ++ lib.mapAttrsToList (name: a: {
       assertion = lib.elem a.device declared;

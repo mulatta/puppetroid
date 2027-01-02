@@ -3,8 +3,6 @@ import math
 from collections.abc import Awaitable, Callable, Generator, Sequence
 from typing import Any
 
-from .access import resource_id
-
 KEYS = {
     "text": "text",
     "description": "desc",
@@ -19,6 +17,10 @@ SWIPE = 0.275
 type Call = Callable[..., Any]
 type Selector = dict[str, Any]
 type SharedFile = dict[str, str]
+
+
+def resource_id(app: str, name: str) -> str:
+    return f"{app}:id/{name}"
 
 
 class Unsupported(Exception):

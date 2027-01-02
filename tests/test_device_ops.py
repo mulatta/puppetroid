@@ -367,7 +367,9 @@ class Command(Declared):
             with self.subTest(command=command):
                 status, out, err = await self.command(command, "other")
                 self.assertEqual((status, out), (cli.ERROR, ""))
-                self.assertRegex(err, r"\Apuppetroid: .*'other' is not declared\n\Z")
+                self.assertRegex(
+                    err, r"\Apuppetroid-owner: .*'other' is not declared\n\Z"
+                )
         self.assertEqual(self.adb.ran, [])
 
     async def test_config_goes_only_with_direct(self):

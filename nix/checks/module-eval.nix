@@ -2029,10 +2029,12 @@ assert expect "files without a grant"
 assert expect "an adapter named like a command of the CLI"
   (failed (machine {
     adapters.shell.device = "phone1";
+    adapters.owner.device = "phone1";
     adapters.messages.device = "phone1";
   }))
   [
-    "puppetroid.adapters.shell: shell is a command of the puppetroid CLI, so `puppetroid shell` would not reach the adapter's CLI. Give the adapter another name."
+    "puppetroid.adapters.owner: puppetroid-owner or one of its commands has this name already, so `puppetroid-owner owner` would not reach the adapter's CLI. Give the adapter another name."
+    "puppetroid.adapters.shell: puppetroid-owner or one of its commands has this name already, so `puppetroid-owner shell` would not reach the adapter's CLI. Give the adapter another name."
   ];
 assert expect "two adapters that claim one channel of a device"
   (failed (machine {

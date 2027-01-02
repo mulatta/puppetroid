@@ -488,13 +488,13 @@ testers.runNixOSTest {
         last = json.loads(machine.succeed(f"jq -sc 'map(select(.refused)) | last' {events}"))
         assert last["op"] == "notifications.reply", last
         assert last["refused"].startswith("audit unavailable: "), last
-        status_code, out = machine.execute("puppetroid shell -- true 2>&1")
+        status_code, out = machine.execute("puppetroid-owner shell -- true 2>&1")
         assert status_code != 0 and "audit unavailable: " in out, (status_code, out)
         machine.sleep(2)
         assert replies() == replied, (replies(), replied)
 
         machine.succeed(f"rm {audit}/zeros")
-        machine.execute("puppetroid audit verify")
+        machine.execute("puppetroid-owner audit verify")
         machine.wait_until_fails(unavailable, timeout=30)
         machine.succeed(f"jq -e 'has(\"audit\") | not' {status}")
 
@@ -507,7 +507,7 @@ testers.runNixOSTest {
         kept = {json.loads(line)["id"] for line in machine.succeed(f"cat {audit}/metadata-*.jsonl").splitlines()}
         missing = sorted(journal - kept)
         assert missing and max(kept) > max(missing), (missing, max(kept))
-        status_code, out = machine.execute("puppetroid audit verify")
+        status_code, out = machine.execute("puppetroid-owner audit verify")
         print(f"audit verify after the full disk: {out.strip()}; ids missing from the file: {missing[0]} to {missing[-1]}")
         assert status_code != 0 and f"broken at id {missing[0]}:" in out, (status_code, out)
   '';

@@ -6,7 +6,7 @@ license = "AGPL-3.0-or-later"
 authors = [{ name = "Seungwon Lee" }]
 
 [project.scripts]
-puppetroid = "puppetroid.cli:main"
+puppetroid-owner = "puppetroid.cli:main"
 
 [build-system]
 requires = ["setuptools>=77"]

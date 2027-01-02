@@ -186,7 +186,7 @@ let
     with subtest("whoever takes over the gateway reaches no service socket, no adb and no audit, and runs nothing without a token"):
         gateway = "runuser -u puppetroid-gateway -- env"
         assert machine.succeed("systemctl show -P User puppetroid-gateway").strip() == "puppetroid-gateway"
-        for command in (f"{adb} shell id", "puppetroid shell -- id"):
+        for command in (f"{adb} shell id", "puppetroid-owner shell -- id"):
             assert "uid=" in machine.succeed(command)
             denied = machine.fail(f"{gateway} {command} 2>&1")
             assert "Permission denied" in denied and "uid=" not in denied, denied
@@ -345,7 +345,7 @@ let
         kept = [json.loads(line) for line in ledger(machine)]
         typed = next(r for r in kept if r.get("op") == "input.text" and r["peer"] == "client:agent" and r["result"] == "done" and r["args"].get("text_len") == len(korean))
         assert typed["app"] == "${testPackage}", typed
-        content = json.loads(machine.succeed(f"puppetroid audit show {typed['id']}"))["content"]
+        content = json.loads(machine.succeed(f"puppetroid-owner audit show {typed['id']}"))["content"]
         assert content["args"]["text"] == korean, content
         assert korean in [node.get("text") for node in content["read"]["nodes"]], content
         assert machine.succeed("stat -c %a:%U /var/lib/puppetroid/audit/content-*").split() == ["600:puppetroid"] * len(machine.succeed("ls /var/lib/puppetroid/audit/content-*").split())
@@ -571,11 +571,11 @@ let
         taken = [r for r in calls("client:agent") if "capture" in r][-1]
         touched = [r for r in calls("client:agent") if r["op"] == "input.tap" and r["result"] == "done"][-1]
         assert touched["saw"] == taken["id"] and "at" not in touched["args"], (touched, taken)
-        kept = json.loads(machine.succeed(f"puppetroid audit show {taken['id']}"))["content"]["picture"]
+        kept = json.loads(machine.succeed(f"puppetroid-owner audit show {taken['id']}"))["content"]["picture"]
         file = machine.succeed("ls /var/lib/puppetroid/audit/pictures-*/*.jpg").split()
         assert [path.rsplit("/", 1)[1] for path in file] == [f"{kept['sha256']}.jpg"], (file, kept)
         machine.succeed(f"echo {kept['sha256']} {file[0]} | sha256sum -c")
-        drawn = machine.succeed(f"puppetroid audit show {touched['id']} --picture")
+        drawn = machine.succeed(f"puppetroid-owner audit show {touched['id']} --picture")
         assert f'viewBox="0 0 {width} {height}"' in drawn and f'cx="{x}" cy="{y}"' in drawn, drawn[-300:]
 
     with subtest("an agent with a list of apps uses the one on it, and gets nothing of another that comes to the front"):

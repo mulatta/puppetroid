@@ -97,7 +97,7 @@ python3Packages.buildPythonApplication {
   ];
 
   meta = {
-    mainProgram = "puppetroid";
+    mainProgram = "puppetroid-owner";
     license = lib.licenses.agpl3Plus;
   };
 

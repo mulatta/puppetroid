@@ -6,7 +6,7 @@ from pathlib import Path
 from typing import Any, Literal, NewType
 
 from . import credential
-from .adapter.access import Apps, Client, Grants, Power, Screen, Whole, resource_id
+from .adapter.access import Apps, Client, Grants, Power, Screen, Whole
 from .adapter.clients import CLIENT, read_token_hash
 from .adapter.request import DAY, LEASE_TIMEOUT
 from .adapter.rights import PACKAGE, ConfigError
@@ -15,6 +15,7 @@ from .adapter.rights import grant as _grant
 from .adapter.rights import package as _package
 from .adapter.rights import string as _string
 from .adapter.rights import table as _object
+from .adapter.screen import resource_id
 from .adapter.selector import Selector, SelectorError, parse_selector
 from .apk import ApkError, read_apk
 from .audit import CONTENT_DAYS, OUTPUT_BYTES, PICTURE_BYTES

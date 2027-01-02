@@ -90,7 +90,9 @@ class UnreadableOutput(unittest.TestCase):
                 )
                 status = cli.main([command, "--direct", "--config", str(config), "p"])
                 self.assertEqual(status, cli.ERROR)
-                self.assertRegex(err.getvalue(), r"\Apuppetroid: .*zen_mode.*\n\Z")
+                self.assertRegex(
+                    err.getvalue(), r"\Apuppetroid-owner: .*zen_mode.*\n\Z"
+                )
 
 
 class DefaultDevice(unittest.TestCase):

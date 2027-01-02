@@ -3,7 +3,8 @@ import tomllib
 from pathlib import Path
 from typing import Any
 
-from .access import Adapter, Channel, Grant, Grants, resource_id
+from .access import Adapter, Channel, Grant, Grants
+from .screen import resource_id
 
 PACKAGE = re.compile(r"[A-Za-z][A-Za-z0-9_]*(?:\.[A-Za-z][A-Za-z0-9_]*)*")
 RESOURCE_NAME = re.compile(r"[A-Za-z_][A-Za-z0-9_.]*")

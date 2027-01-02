@@ -1,19 +1,16 @@
 import json
 import math
-from collections import defaultdict
 from collections.abc import Callable
 from dataclasses import dataclass, field
-from difflib import SequenceMatcher
 from typing import Any
 
 from .adapter import Refused, mcp
-from .adapter.nodes import acts, sized
 from .adapter.request import MAX_REF
 from .adapter.screen import WAIT, Device, Element, Failed, Selector, Unsupported, ask
 from .adapter.screen import selector as step
 from .adapter.screen import write as _write
+from .lines import acts, changes, line_of, name_of, screen_lines
 
-NAME = 80
 BUDGET = 3000
 READS = frozenset({"screen.read", "screen.wait", "screen.info", "screen.capture"})
 INSTRUCTIONS = (
@@ -131,7 +128,7 @@ class Caller:
                 and result["outcome"] == "done"
                 and named is not None
                 and named["package"] == screen["package"]
-                and _fits(lines := _lines(named["nodes"]))
+                and _fits(lines := screen_lines(named["nodes"]))
             ):
                 screen["before"] = Before(self.on["screen"], lines)
         return result
@@ -153,42 +150,6 @@ def _hidden(result: Message) -> bool:
         result.get("unread"),
         result.get("reason"),
     )
-
-
-def _name(node: Message) -> str:
-    return " ".join(dict.fromkeys(v for v in (node["text"], node["desc"]) if v))
-
-
-def _role(node: Message, acting: bool) -> str:
-    kind = node["class"].rsplit(".", 1)[-1]
-    if kind.endswith("EditText"):
-        return "textbox"
-    if "Switch" in kind:
-        return "switch"
-    if node["checkable"]:
-        return "checkbox"
-    if acting:
-        return "button"
-    return "image" if kind.endswith("ImageView") else "text"
-
-
-def _line(node: Message, acting: bool, name: str, ref: int | None) -> str:
-    parts = [_role(node, acting)]
-    if name:
-        cut = name if len(name) <= NAME else f"{name[: NAME - 1]}…"
-        parts.append(json.dumps(cut, ensure_ascii=False))
-    if ref is not None:
-        parts.append(f"[{ref}]")
-    if not name and node["res_id"]:
-        parts.append(f"hint={node['res_id'].rsplit('/', 1)[-1]}")
-    for state, on in (
-        ("checked", node["checked"]),
-        ("selected", node["selected"]),
-        ("disabled", not node["enabled"]),
-    ):
-        if on:
-            parts.append(state)
-    return " ".join(parts)
 
 
 def _take(lines: list[str], room: int) -> list[str]:
@@ -214,41 +175,9 @@ def _fit(lines: list[str]) -> list[str]:
     return [*head, LEFT_OUT.format(len(lines) - len(head) - len(tail)), *tail]
 
 
-def _lines(nodes: list[Message]) -> list[str]:
-    acting = [acts(node) for node in nodes]
-    names = [_name(node) if sized(node) else "" for node in nodes]
-    holders: list[int | None] = []
-    for node in nodes:
-        parent = node["parent"]
-        holders.append(parent if parent is None or acting[parent] else holders[parent])
-    inner: dict[int, list[str]] = defaultdict(list)
-    for place, holder in enumerate(holders):
-        if holder is not None and not acting[place] and names[place]:
-            inner[holder].append(names[place])
-    lines: list[str] = []
-    for place, node in enumerate(nodes):
-        name, holder = names[place], holders[place]
-        if acting[place]:
-            label = name or " ".join(inner[place])
-            lines.append(_line(node, True, label, node.get("element")))
-        elif name and (holder is None or (names[holder] and name not in names[holder])):
-            lines.append(_line(node, False, name, None))
-    return lines
-
-
 def show(nodes: list[Message]) -> str:
-    found = _lines(nodes)
+    found = screen_lines(nodes)
     return "\n".join(_fit(found)) if found else "no node"
-
-
-def _changes(before: list[str], now: list[str]) -> list[str]:
-    changed: list[str] = []
-    matcher = SequenceMatcher(None, before, now, autojunk=False)
-    for tag, start, end, new_start, new_end in matcher.get_opcodes():
-        if tag != "equal":
-            changed += [f"- {line}" for line in before[start:end]]
-            changed += [f"+ {line}" for line in now[new_start:new_end]]
-    return changed
 
 
 def _flag(arguments: Message, name: str, default: bool) -> bool:
@@ -285,11 +214,11 @@ def after(result: Message, event: str = "it") -> str:
         return unread.format(event)
     state = "at rest" if screen["rested"] else "still changing"
     name = screen["name"]
-    now = _lines(screen["nodes"])
+    now = screen_lines(screen["nodes"])
     whole = SHOWN.format(name, event, state)
     before = screen.get("before")
     if before is not None:
-        changed = _changes(before.lines, now)
+        changed = changes(before.lines, now)
         if not changed:
             return SAME.format(name, event, state, before.screen)
         added = sum(line.startswith("+") for line in changed)
@@ -712,7 +641,7 @@ def _failure(e: Failed) -> str:
     if e.reason == "ambiguous":
         found = e.result.get("nodes", [])
         candidates = (
-            f"instance={instance}: {_line(node, acts(node), _name(node), None)}"
+            f"instance={instance}: {line_of(node, acts(node), name_of(node), None)}"
             for instance, node in enumerate(found)
         )
         head = (

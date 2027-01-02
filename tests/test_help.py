@@ -47,7 +47,9 @@ class Help(Forwarded):
             with self.subTest(argv=argv):
                 ran = self.run_cli(*argv)
                 self.assertEqual(ran.returncode, 0, ran.stderr)
-                self.assertTrue(ran.stdout.startswith("usage: puppetroid"), ran.stdout)
+                self.assertTrue(
+                    ran.stdout.startswith("usage: puppetroid-owner"), ran.stdout
+                )
         self.assertEqual(self.ssh(), [])
 
     def test_help_says_what_the_cli_is_for_and_lists_each_command(self):
@@ -66,6 +68,7 @@ class Help(Forwarded):
         ran = self.run_cli("--help")
         self.assertRegex(ran.stdout, r"\n {2,}example\n")
         self.assertNotIn("idle", ran.stdout)
+        self.assertNotRegex(ran.stdout, r"\n {2,}owner\n")
 
     def test_shell_usage_shows_argv_script_and_both(self):
         usage = self.run_cli("shell", "--help").stdout.split("\n\n")[0]

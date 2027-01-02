@@ -105,7 +105,9 @@ class Sources(Run):
         self.assertEqual(ran.returncode, 0, ran.stderr)
         ran = await self.run_cli("tablet", "-c", "d.press('home')")
         self.assertEqual(ran.returncode, cli.ERROR)
-        self.assertEqual(ran.stderr, "puppetroid: device 'tablet' is not declared\n")
+        self.assertEqual(
+            ran.stderr, "puppetroid-owner: device 'tablet' is not declared\n"
+        )
 
 
 class Length(Run):
@@ -271,7 +273,9 @@ class Failures(Run):
         self.socket = self.socket.with_name("none.sock")
         ran = await self.run_cli("-c", "d.press('home')")
         self.assertEqual(ran.returncode, cli.ERROR)
-        self.assertRegex(ran.stderr, r"^puppetroid: the owner is not running at .*\n$")
+        self.assertRegex(
+            ran.stderr, r"^puppetroid-owner: the owner is not running at .*\n$"
+        )
 
 
 class Turn(Run):
@@ -304,7 +308,7 @@ class Version(Run):
             )
         refused = f"protocol {newer} is not known, the owner speaks {PROTOCOL}"
         self.assertEqual(
-            (status, err.getvalue()), (cli.ERROR, f"puppetroid: {refused}\n")
+            (status, err.getvalue()), (cli.ERROR, f"puppetroid-owner: {refused}\n")
         )
 
 
