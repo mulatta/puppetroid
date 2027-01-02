@@ -11,10 +11,10 @@ let
       script = ''
         tests write_turn_test.qnt
         quint run write_turn.qnt --main write_turn_2x2 --max-samples 2000 --max-steps 40 \
-          --invariants oneWriter writersHoldTurn noLeaseBeforeReturnRun seenOnItsVersion warmOnlyWhenIdle holdKeepsOthersOut refusedOnlyWhileUsed neverGrantedWhileUsed nobodyAsksBesideAUser
+          --invariants oneWriter writersHoldTurn noLeaseBeforeReturnRun seenOnItsVersion warmOnlyWhenIdle holdKeepsOthersOut onlyTheTakerWrites nobodyPassesATaker refusedOnlyWhileUsed neverGrantedWhileUsed nobodyAsksBesideAUser
         reached write_turn.qnt write_turn_2x2
         quint verify write_turn.qnt --main write_turn_2x2 --backend tlc \
-          --invariants oneWriter writersHoldTurn noLeaseBeforeReturnRun seenOnItsVersion warmOnlyWhenIdle holdKeepsOthersOut refusedOnlyWhileUsed neverGrantedWhileUsed nobodyAsksBesideAUser
+          --invariants oneWriter writersHoldTurn noLeaseBeforeReturnRun seenOnItsVersion warmOnlyWhenIdle holdKeepsOthersOut onlyTheTakerWrites nobodyPassesATaker refusedOnlyWhileUsed neverGrantedWhileUsed nobodyAsksBesideAUser
         for t in returnsToIdle everyHoldEnds; do
           quint verify write_turn.qnt --main write_turn_1x2 --backend tlc --temporal $t
         done

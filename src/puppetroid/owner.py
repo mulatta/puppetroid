@@ -2,6 +2,7 @@ import asyncio
 import contextlib
 import hashlib
 import json
+import math
 import os
 import secrets
 import shutil
@@ -28,10 +29,10 @@ from pathlib import Path
 from typing import Any, Literal
 
 from . import bond, credential, helper, pairing
-from .adapter.access import Apps, Client, Whole
+from .adapter.access import Apps, Client, Power, Whole
 from .adapter.request import CLOSED, TIMED_OUT, RequestError, not_free
 from .adapter.stderr import log
-from .adb import PhoneGone, connect, reached
+from .adb import PhoneGone, connect, reached, stop_shells
 from .audio import Talk
 from .audit import (
     SCOPE,
@@ -49,6 +50,7 @@ from .audit import (
 )
 from .companion import LINK_WAIT, Companion, Installs, Opener, Up, open_companion
 from .config import Adapter, ConfigError, parse_config
+from .cut import ACTION, Action, unless_cut, until_cut
 from .files import Files, Shelf
 from .model import Desired, Finding, Package, Reason, paths
 from .peer import (
@@ -98,12 +100,14 @@ from .socket import ClientConnection, Untrusted, changed, listen
 from .tell import Ends, LinkState
 from .turn import (
     RECONCILE,
+    TAKEN,
     DeviceTurn,
     Hold,
     Lease,
     LeaseError,
     Single,
     Stale,
+    Taken,
 )
 from .uiautomator import MethodFailed, Uiautomator
 
@@ -112,6 +116,7 @@ type PanelCheck = Callable[[str], bool]
 type OpenServer = Callable[[str], Uiautomator]
 type Home = Callable[[str], None]
 type Boot = Callable[[str], None]
+type StopShells = Callable[[str], bool]
 type Asked = tuple[int, list[Finding]]
 type RunShell = Callable[
     [str, Sequence[str], str | None], subprocess.CompletedProcess[str]
@@ -119,7 +124,7 @@ type RunShell = Callable[
 
 LIMIT = 3
 UNCOUNTED = frozenset({"panel"})
-SCHEDULED = frozenset({"interval", "panel"})
+SCHEDULED = frozenset({"interval", "panel", "taken"})
 
 PANEL_CHECK = 10
 FOLDED = 3600
@@ -127,6 +132,8 @@ FOLD_CHECK = 60
 LIST_WAIT = 10
 RETRY = 1
 STOP_WAIT = 10
+TAKE_IDLE = 300
+TAKE_WAIT = 10
 SELECTORS = ("model:", "product:", "device:", "usb:")
 COMMANDS = Path("/run/puppetroid-commands")
 ADB_KEY = "adb-key"
@@ -259,6 +266,7 @@ class Owner:
         uid_of: Lookup = uid_of,
         audit: Audit | None = None,
         shell: RunShell = adb_shell,
+        stop_shells: StopShells = stop_shells,
     ):
         self.config = config
         self.state = state
@@ -274,6 +282,7 @@ class Owner:
         self.uid_of = uid_of
         self.shell = shell
         self.commands = COMMANDS
+        self.stop_shells = stop_shells
         self.audit = audit or Audit(secrets.token_bytes(32))
         self.peers = Peers(os.getuid(), {})
         self.panel_failed: set[str] = set()
@@ -478,12 +487,14 @@ class Owner:
                         if self.peers.identify(uid) != lease.holder:
                             self.end_lease(lease, f"uid {uid} is no longer an operator")
             for single in turn.singles():
-                asker = None if single.hold is None else single.hold.holder
-                if isinstance(asker, ClientToken) and not self._may_hold(asker, name):
+                hold = single.hold
+                if hold is None or self._may_hold(hold, name):
+                    continue
+                if isinstance(hold.holder, ClientToken):
                     turn.withdraw(single)
-                    single.answer.set_exception(changed(asker.client))
+                    single.answer.set_exception(changed(hold.holder.client))
             hold = turn.hold
-            if hold is not None and not self._may_hold(hold.holder, name):
+            if hold is not None and not self._may_hold(hold, name):
                 self._end_hold(name, "unregistered")
 
     def party(self, holder: Holder) -> Adapter | Client | None:
@@ -493,13 +504,13 @@ class Owner:
             case ClientToken(name):
                 return self.clients.get(name)
 
-    def _may_hold(self, holder: Holder, device: str) -> bool:
-        party = self.party(holder)
-        return (
-            party is not None
-            and party.device == device
-            and isinstance(party.screen, Whole | Apps)
-        )
+    def _may_hold(self, hold: Hold, device: str) -> bool:
+        party = self.party(hold.holder)
+        if party is None or party.device != device:
+            return False
+        if hold.taken:
+            return isinstance(party, Client) and Power.TAKE in party.powers
+        return isinstance(party.screen, Whole | Apps)
 
     def _touch(self) -> None:
         self.changed.set()
@@ -624,6 +635,9 @@ class Owner:
 
     def _watch_hold(self, name: str, hold: Hold) -> None:
         ends, why = self.turns[name].hold_ends(hold)
+        if ends == math.inf:
+            hold.set_timer(None)
+            return
         loop = asyncio.get_running_loop()
         left = ends - time.monotonic()
         hold.set_timer(loop.call_later(left, self._end_hold, name, why))
@@ -642,10 +656,91 @@ class Owner:
     def _hold_ended(self, name: str, hold: Hold, why: HoldEnd) -> None:
         self.audit.record(HoldRecord(label(hold.holder), name, "ended", why))
 
-    def end_hold_of(self, holder: Holder, why: HoldEnd) -> None:
+    def end_hold_of(self, holder: Holder, why: HoldEnd, taken: bool = False) -> None:
         for name, turn in self.turns.items():
-            if turn.hold is not None and turn.hold.holder == holder:
+            hold = turn.hold
+            if hold is not None and (hold.holder, hold.taken) == (holder, taken):
                 self._end_hold(name, why)
+
+    async def take(self, name: str, holder: Holder) -> tuple[Hold, str | None]:
+        turn = self.turns[name]
+        hold, cut = turn.hold, None
+        if hold is None or not hold.taken or hold.holder != holder:
+            hold, cut = self._take_from_others(name, holder)
+            work = partial(self._make_sure, name, hold, cut)
+            hold.sure = self._ask(name, work, holder=holder).answer
+        elif hold.rested is not None:
+            hold.rested = time.monotonic()
+            self._watch_hold(name, hold)
+        assert hold.sure is not None
+        await asyncio.wait({hold.sure}, timeout=TAKE_WAIT)
+        if hold.sure.done():
+            hold.sure.result()
+        if turn.hold is not hold:
+            raise Taken
+        return hold, None if cut is None else cut.op
+
+    def _take_from_others(
+        self, name: str, holder: Holder
+    ) -> tuple[Hold, Action | None]:
+        turn = self.turns[name]
+        user = turn.user
+        action = turn.action
+        if action is not None and action.holder == holder:
+            action = None
+        before = action and action.holder if user is None else user.holder
+        hold = Hold(holder, TAKE_IDLE, math.inf, taken=True)
+        if isinstance(user, Lease):
+            self.end_lease(user, TAKEN)
+        elif user is not None:
+            self._hold_ended(name, user, "taken")
+        turn.take(hold)
+        for single in turn.singles():
+            if single.op == "device.take":
+                turn.withdraw(single)
+                single.answer.set_exception(Taken())
+        self.audit.record(
+            HoldRecord(
+                label(holder),
+                name,
+                "took",
+                taken_from=None if before in (None, holder) else label(before),
+                cut=None if action is None else action.op,
+            )
+        )
+        if action is not None:
+            action.stop(Taken())
+        self._touch()
+        return hold, action
+
+    async def _make_sure(self, name: str, hold: Hold, cut: Action | None) -> None:
+        async def sure(work: Awaitable[bool | None]) -> bool:
+            try:
+                return await work is not False
+            except (CommandFailed, ValueError, OSError) as e:
+                log(f"{name}: what was cut off may go on: {e}")
+                return False
+
+        known = await asyncio.gather(
+            sure(self._stop_what_answers_nothing(name)),
+            sure(self._write(self.stop_shells, name)),
+            sure(self._withdraw_files(name)),
+        )
+        hold.stopped = all(known) and (cut is None or not cut.may_go_on)
+
+    async def _stop_what_answers_nothing(self, name: str) -> None:
+        if not self.turns[name].serving:
+            await self._confirm_stop(name)
+
+    async def _withdraw_files(self, name: str) -> bool:
+        companion = self.companions.get(name)
+        if companion is None:
+            return True
+        streams = await companion.withdraw()
+        for files in self.shelf.kept:
+            if files.device == name:
+                files.withdraw(streams or ())
+        return streams is not None
 
     def adapter_left(self, adapter: str) -> None:
         self.greeted[adapter] -= 1
@@ -714,10 +809,12 @@ class Owner:
         turn = self.turns[lease.device]
         scope = SCOPE.get()
         ids, evidence = (None, None) if scope is None else (scope.ids, scope.evidence)
-        SCOPE.set(Scope(self.audit, lease.opened, ids, evidence))
+        op = None if scope is None else scope.op
+        SCOPE.set(Scope(self.audit, lease.opened, ids, evidence, op))
         async with lease.ops:
             turn.require(lease)
-            yield turn
+            with turn.acting(Action(op, lease.holder)):
+                yield turn
 
     async def put_file(self, files: Files, id: str, data: bytes, last: bool) -> None:
         companion = self._companion(files.device)
@@ -867,13 +964,15 @@ class Owner:
             if seen is not None and seen != turn.version:
                 raise Stale(turn.version)
 
+        writes = seen is not None
+
         async def run() -> tuple[T, int]:
             current()
-            writes = seen is not None
             return await self._serve(name, work, writes, current, writes, look)
 
         hold = Hold(holder, self.hold_idle[name], self.hold_timeouts[name])
-        return await self._single(name, run, partial(self._rest, name), holder, hold)
+        rest = partial(self._rest, name)
+        return await self._single(name, run, rest, holder, hold, writes)
 
     async def _rest(self, name: str) -> None:
         if self.stopping:
@@ -898,11 +997,32 @@ class Owner:
         after: Callable[[], Coroutine[Any, Any, None]] | None = None,
         holder: Peer | None = None,
         hold: Hold | None = None,
+        acts: bool = True,
     ) -> T:
+        single = self._ask(name, work, after, holder, hold, acts)
+        try:
+            return await asyncio.shield(single.answer)
+        finally:
+            self.turns[name].withdraw(single)
+
+    def _ask(
+        self,
+        name: str,
+        work: Callable[[], Coroutine[Any, Any, Any]],
+        after: Callable[[], Coroutine[Any, Any, None]] | None = None,
+        holder: Peer | None = None,
+        hold: Hold | None = None,
+        acts: bool = True,
+    ) -> Single:
+        turn = self.turns[name]
+
         async def run() -> None:
             SCOPE.set(scope)
+            assert turn.action is not None
             try:
-                single.answer.set_result(await work())
+                with turn.acting(turn.action):
+                    result = await work()
+                single.answer.set_result(result)
             except BaseException as e:
                 single.answer.set_exception(e)
                 if not isinstance(e, Exception):
@@ -914,13 +1034,11 @@ class Owner:
             raise Stopping("the owner is stopping")
         scope = SCOPE.get()
         answer = asyncio.get_running_loop().create_future()
-        single = Single(run, answer, holder, hold)
-        self.turns[name].ask(single)
+        op = None if scope is None else scope.op
+        single = Single(run, answer, holder, hold, op, acts)
+        turn.ask(single)
         self._advance(name)
-        try:
-            return await asyncio.shield(single.answer)
-        finally:
-            self.turns[name].withdraw(single)
+        return single
 
     async def _write[**P, T](
         self, work: Callable[P, T], *args: P.args, **kwargs: P.kwargs
@@ -977,9 +1095,10 @@ class Owner:
             turn.version += 1
             return await send()
 
-        async def run_in(lease: Lease) -> T:
+        async def run_in(lease: Lease, action: Action) -> T:
             try:
-                return await run()
+                with turn.acting(action):
+                    return await run()
             finally:
                 lease.ops.release()
 
@@ -987,7 +1106,8 @@ class Owner:
         if isinstance(lease, Lease) and lease.holder == holder:
             await lease.ops.acquire()
             if lease.ended is None:
-                return await self._to_its_end(run_in(lease))
+                turn.action = Action("notifications.act", holder)
+                return await self._to_its_end(run_in(lease, turn.action))
             lease.ops.release()
         return await self._single(name, run, partial(self._rest, name), holder)
 
@@ -1044,35 +1164,41 @@ class Owner:
         name = lease.device
         turn = self.turns[name]
         async with lease.ops:
-            while lease.used or self._restores(name):
-                changed = self.changed
-                try:
-                    await self._confirm_stop(name)
-                    connection = turn.connection
-                    if self._restores(name):
-                        turn.version += 1
-                        await self._write(self.home, name)
-                    if connection == turn.connection:
-                        return
-                except Stopping:
+            with turn.acting(Action(None, lease.holder)):
+                await self._restore(lease)
+
+    async def _restore(self, lease: Lease) -> None:
+        name = lease.device
+        turn = self.turns[name]
+        while turn.user is lease and (lease.used or self._restores(name)):
+            changed = self.changed
+            try:
+                await self._confirm_stop(name)
+                connection = turn.connection
+                if self._restores(name):
+                    turn.version += 1
+                    await self._write(self.home, name)
+                if connection == turn.connection:
                     return
-                except PhoneGone as e:
-                    if e.finding.reason is Reason.NO_SERIAL or name not in self.devices:
-                        return
-                    ran = self.ran.get(name)
-                    if ran is None or ran.findings != [e.finding]:
-                        config_hash = ran.config_hash if ran else self.config_hash
-                        with unwritten_status_logged(name):
-                            self._record(name, config_hash, [e.finding])
-                except (CommandFailed, ValueError, OSError) as e:
-                    if changed.is_set():
-                        continue
-                    log(f"{name}: the phone was not restored after the lease: {e}")
+            except Stopping:
+                return
+            except PhoneGone as e:
+                if e.finding.reason is Reason.NO_SERIAL or name not in self.devices:
                     return
-                if name in self.connected:
-                    await asyncio.sleep(RETRY)
-                else:
-                    await changed.wait()
+                ran = self.ran.get(name)
+                if ran is None or ran.findings != [e.finding]:
+                    config_hash = ran.config_hash if ran else self.config_hash
+                    with unwritten_status_logged(name):
+                        self._record(name, config_hash, [e.finding])
+            except (CommandFailed, ValueError, OSError) as e:
+                if changed.is_set():
+                    continue
+                log(f"{name}: the phone was not restored after the lease: {e}")
+                return
+            if name in self.connected:
+                await asyncio.sleep(RETRY)
+            else:
+                await changed.wait()
 
     def request_all(self, cause: str) -> None:
         for name in self.devices:
@@ -1137,9 +1263,10 @@ class Owner:
         self.latest_run[name] = start
         connection = self.turns[name].connection
         SCOPE.set(Scope(self.audit, start))
+        forced = name in self.forced
         try:
             with contextlib.suppress(Stopping):
-                ran = await self._in_turn(name, self._run_once(name))
+                ran = await self._in_turn(name, self._cuttable_run(name))
                 if ran is not None:
                     config_hash, findings = ran
                     if name in self.audio_links:
@@ -1153,6 +1280,10 @@ class Owner:
                         and self.config_hash == config_hash
                     ):
                         self._record(name, config_hash, findings)
+        except Taken:
+            if forced:
+                self.forced.add(name)
+            self.request(name, "taken")
         finally:
             ms = round((time.monotonic() - started) * 1000)
             count = None if findings is None else len(findings)
@@ -1186,8 +1317,10 @@ class Owner:
         connection = turn.connection
 
         def current() -> bool:
+            action = ACTION.get()
             return (
                 not self.stopping
+                and not (action and action.cut)
                 and self.devices.get(name) is desired
                 and turn.connection == connection
                 and companion.listed is listed
@@ -1202,7 +1335,9 @@ class Owner:
         apart = LinkState.DOWN, LinkState.UNBONDED
         if (
             listed is None
-            or not await link.until(lambda: agent.moved.state in apart, LINK_WAIT)
+            or not await unless_cut(
+                link.until(lambda: agent.moved.state in apart, LINK_WAIT)
+            )
             or not current()
         ):
             return None
@@ -1259,6 +1394,14 @@ class Owner:
         except (CommandFailed, ValueError, OSError):
             self.audit.record(PairingRecord(name, "failed"))
         return Finding(path, Reason.COMMAND_FAILED)
+
+    async def _cuttable_run(self, name: str) -> tuple[str, list[Finding]] | None:
+        turn = self.turns[name]
+        assert turn.action is not None
+        with turn.acting(turn.action):
+            ran = await self._run_once(name)
+            with until_cut():
+                return ran
 
     async def _run_once(self, name: str) -> tuple[str, list[Finding]] | None:
         if name not in self.devices:
@@ -1326,8 +1469,9 @@ class Owner:
         async def listed() -> Companion | None:
             asked, companion = None, self.companions.get(name)
             while companion is not None and companion is not asked:
+                listed = asyncio.wait_for(companion.knows_calls.wait(), LIST_WAIT)
                 with contextlib.suppress(TimeoutError):
-                    await asyncio.wait_for(companion.knows_calls.wait(), LIST_WAIT)
+                    await unless_cut(listed)
                 asked, companion = companion, self.companions.get(name)
             return companion
 

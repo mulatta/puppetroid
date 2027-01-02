@@ -1,9 +1,11 @@
 import threading
+import time
 from typing import Any
 
 from fakescreen import DUMP, EXIST, INFOS, Screen
 
 from puppetroid.adb import PhoneGone
+from puppetroid.cut import ACTION, until_cut
 from puppetroid.model import Finding, Reason
 from puppetroid.phone import Done, Outcome
 from puppetroid.reconcile import CommandFailed
@@ -40,7 +42,11 @@ class FakeServer(Uiautomator):
             raise PhoneGone(self.name, Finding("", Reason.DEVICE_GONE))
         self.log.append(step)
         if self.held == step:
-            self.released.wait(5)
+            cut, ends = threading.Event(), time.monotonic() + 5
+            with until_cut(cut.set):
+                while not (self.released.wait(0.005) or cut.is_set()):
+                    if time.monotonic() > ends:
+                        break
             self.log.append(f"{step} ended")
 
     def _step(self, step: str) -> None:
@@ -54,6 +60,9 @@ class FakeServer(Uiautomator):
     def call(self, method: str, params: list[Any], timeout: float) -> Any:
         self.write(method)
         self.calls.append((method, params))
+        action = ACTION.get()
+        if action is not None and action.cut:
+            raise Unanswered(f"{method} was cut off")
         if method in self.breaks:
             raise RuntimeError(method)
         if method in self.fails:

@@ -7,6 +7,7 @@ or unplugged cable can leave a phone held forever. The owner has the states
 `idle`, `reconciling`, `leased`, `draining`, and `single`. The states
 `handoff` and `returning`, and every exit that names a handoff, are planned
 with [Handoff](../plan/handoff.md#handoff). `spec/write_turn.qnt` already models them.
+[A client that takes the phone](#a-person-takes-the-phone) leaves every state at once.
 
 | State | Who may write | Entered by | Left by |
 | --- | --- | --- | --- |
@@ -16,22 +17,102 @@ with [Handoff](../plan/handoff.md#handoff). `spec/write_turn.qnt` already models
 | `draining` | The adapter's commands that were already running, and no new one | The end of a lease | The last running command ends or reaches its timeout: `idle`, after the server is stopped and `idleScreen` is restored. Planned: `handoff` after a drain toward it, and `handoff.take` turns a drain toward `idle` into one toward `handoff` |
 | `handoff`, planned | One operator, through the relay | `handoff.request`, or `handoff.take` from `idle`, `leased`, or `draining` | `handoff.return` or the handoff timeout: `returning` |
 | `returning`, planned | Reconcile | The end of a handoff | One reconcile run ends or fails: `idle`, without restoring `idleScreen` |
-| `single` | One `device.shell` command, one `notifications.act`, one [phone op outside a lease](screen.md#a-phone-op-outside-a-lease), or the stop of a warm server | `device.shell` while `idle`, after the server is stopped, `notifications.act`, after an abandoned call is stopped, the op, which starts the server unless a warm one runs, or the end of [the hold](screen.md#the-hold-of-an-agent) or of `serverIdle`, whichever comes last, while `idle` | The command, the action, the op or the stop ends or fails: `idle`, after the op's server is stopped, unless it stays warm |
+| `single` | One `device.shell` command, one `notifications.act`, one [phone op outside a lease](screen.md#a-phone-op-outside-a-lease), the stop of a warm server, or the stop of what a take cut off | `device.shell` while `idle`, after the server is stopped, `notifications.act`, after an abandoned call is stopped, the op, which starts the server unless a warm one runs, or the end of [the hold](screen.md#the-hold-of-an-agent) or of `serverIdle`, whichever comes last, while `idle` | The command, the action, the op or the stop ends or fails: `idle`, after the op's server is stopped, unless it stays warm |
 
 A request that the state does not allow waits for `idle`, up to its own
-limit. The planned `handoff.take` is the exception, because it preempts a
-lease. The turn goes to the
+limit. `device.take` is the exception, and so is the planned `handoff.take`. The turn goes to the
 parties in the order in which they asked. An adapter that leases again at once
 therefore waits behind a reconcile run that was requested during its first
 lease. [A lease of the CLI](owner.md#a-lease-of-the-cli) waits in the same order.
 
-Beside the state, the owner keeps one value for who uses the screen: nobody, a lease, or
-[the hold of an agent](screen.md#the-hold-of-an-agent). A hold covers the time between
+Beside the state, the owner keeps one value for who uses the screen: nobody, a lease,
+[the hold of an agent](screen.md#the-hold-of-an-agent), or a client that took the phone.
+A hold covers the time between
 two phone ops outside a lease, when the state is `idle`. During a hold only two kinds of
 parties get the turn, whoever asked before them: first a lease of the CLI, which ends
 the hold, and then the ops of the holder. When a hold ends, those of the holder that
 still wait go behind everyone else who waits. Otherwise an agent with several calls at
 once would begin its next hold before a run that waited for the last one.
+
+## A person takes the phone
+
+`device.take` gives the phone to a client with the right `take`, whatever another party
+does. Nobody has to agree. The owner does this in one step, before it waits for
+anything:
+
+- The lease or the hold of the other party ends. What still waits stays in the queue.
+- The phone is the taker's, by the name of its client.
+- The count of writes moves, so every screen from before the take is old, also the
+  taker's own.
+- The running action is cut off, unless it is the taker's own. See [What a take
+  stops](#what-a-take-stops). An op of the taker that runs goes on, and the answer comes
+  after it.
+
+The op answers when the owner knows that the old action has stopped, or after 10 seconds.
+The answer has `stopped`, which is false when the owner cannot know. Then the phone is the
+taker's all the same, and the taker decides whether to look first. `cut` names the op that was
+cut off, and `left` has the seconds until the phone goes back.
+
+On the emulator of the `share` check, 20 takes during a swipe answered in 0.30 to 0.68
+seconds. Before this op, a client waited 34 to 35 seconds there, until the same swipe had
+ended. The time of a take is that of five adb commands, one after the other, each of 40 to
+70 ms. The last but one releases the touch, and its first run took 410 ms.
+
+What was cut off tells its own party:
+
+| Cut | Its caller gets |
+| --- | --- |
+| A write that may have reached the phone, `share.send` or `notifications.act` | The `outcome` `unknown`. [The chat service](chat.md#a-file) then calls the message `unknown` and never sends it again |
+| A read, a `device.shell`, or a write that had not reached the phone | The error `the phone was taken` |
+| A reconcile run | `device.reconcile` answers an error. The run has no findings and changes no `status.json`, and the owner runs it again when the phone is back |
+| A lease | Each later op of it gets `the phone was taken`. Its end does not return to `idleScreen`, because that would be a write beside the taker |
+
+While a client has taken the phone:
+
+- Only its ops get the turn. A lease of the CLI waits too, and so does the taker's own
+  `device.reconcile`.
+- A lease with [`unless_in_use`](screen.md#a-lease-that-does-not-wait) is refused.
+- What takes no turn goes on: calls, notifications and replies to them, SMS, and the
+  files that an adapter puts on the phone.
+
+The phone goes back when the first of these happens:
+
+- The taker sends `device.give_back`. `screen.done` does not give it back, because a
+  script sends that after each piece of work.
+- The taker did nothing on the phone for 300 seconds. Each write, each `device.shell` and
+  another `device.take` of the taker starts this time again, and it does not run while
+  they do. A read does not count, so a page that only shows the phone cannot keep it.
+- Another client with `take` takes it.
+- A reload takes the right `take`, the phone or the client away.
+- The owner restarts.
+
+No connection of the taker has to stay open. Whoever waited then gets the turn in the order
+in which they asked. The screen stays as the taker left it.
+
+[The audit](audit.md#the-audit) has a `hold` record with the taker, the party that had the
+phone and the op that was cut off.
+
+### What a take stops
+
+Each thread that works for the running action is cut off where it waits, and runs no next
+command. So an op that looks for a node and then taps it sends no tap after the cut.
+
+| What runs | What stops it | How the owner knows |
+| --- | --- | --- |
+| A tap, a swipe, a read | The owner ends the uiautomator server, as after a timeout, and releases the touch. See [below](#an-abandoned-command) | The phone lists no process of the server |
+| `app.start`, and each command of a reconcile run | The command has 0.5 seconds to end and is then killed. No next one runs | It ended by itself. When it was killed, Android may go on with it, and `stopped` is false |
+| `device.shell` | The command is killed at once. So is each process that any earlier `device.shell` left on the phone. The owner finds them by a variable in their environment | Never. Android may do what the command asked of it, such as an `input swipe`. So `stopped` is false |
+| `share.send`, and a file that an app has not read to its end | [The companion withdraws the files](share.md#a-share-that-was-cut-off) | The companion says so |
+| `notifications.act` | Nothing calls an action back. The owner waits no longer for its outcome | The companion reads its lines in order, so its answer to the next one comes after the action |
+| A warm server | Nothing. It runs no call, and the taker's first op uses it | |
+
+`stopped` is false too when the phone is away or does not answer, and when the companion's
+link is down and it may still give a file to an app. When the server may still run, the
+device stays unconfirmed, and the next op stops the server first.
+
+A process that the shell command started as another user, such as with `su`, is not found.
+
+## An abandoned command
 
 A command that the owner stops waiting for may still run on the phone. Closing
 a request to [the uiautomator server](screen.md#the-uiautomator-server) does not stop
@@ -123,6 +204,8 @@ for every order of events:
   gives up its place, provided that each party before it gives the turn back. During a
   hold, a lease of the CLI and the ops of the holder pass it.
 - During a hold nobody else writes the device.
+- After a take whose answer has `stopped` true, only the taker writes the device until it
+  no longer has the phone.
 - Every hold ends, also when the ops of its adapter never stop. Whoever waited then gets
   the turn before that adapter does.
 - A lease that asked with [`unless_in_use`](screen.md#a-lease-that-does-not-wait) is
@@ -132,7 +215,7 @@ for every order of events:
 and those `device.reconcile` asks for, adapters' leases and their ops, `device.shell`,
 `notifications.act`, a handoff, an operator who holds a lease as an adapter does,
 adapters that read outside a lease and write with `seen`, their holds, leases with
-`unless_in_use`, and the warm server. A write of a lease or with `seen` may first tap a
+`unless_in_use`, a take, and the warm server. A write of a lease or with `seen` may first tap a
 [known popup](screen.md#known-popups). An action in the adapter's own lease is one of
 its ops there.
 
@@ -142,13 +225,15 @@ the phone, or the phone went away, since that read. A read has a start and
 an end, so that something can happen in between. The invariant
 `seenOnItsVersion` says that no write with `seen` starts after such a write
 or unplug, and `warmOnlyWhenIdle` holds the property of the warm server.
+`onlyTheTakerWrites` and `nobodyPassesATaker` hold the property of a take. In the model an
+adapter takes the phone as a client does.
 Which ops take the turn comes from `spec/owner.qnt`, and a unit test compares
 that set with the ops whose `turn` is `takes` in `contract/public/owner.json`.
 
 The flake check `spec` checks these properties with TLC for two devices, two adapters on
-one of them, and an operator, in 143395 distinct states. It checks that every state
+one of them, and an operator, in 303807 distinct states. It checks that every state
 reaches `idle` and that every hold ends for one device, two adapters and an operator, in
-1205 states, because the check did not end within 10 minutes for two devices. It also
+2553 states, because the check did not end within 10 minutes for two devices. It also
 fails when the simulator cannot reach a state that a `reached…` value of the model
 names, because an invariant holds for free over states that no step reaches.
 
@@ -177,15 +262,16 @@ when a read that began before the loss puts its screen into the new table.
 `device.shell` or `notifications.act` is left out, and when a read does not
 wait for the stop of an abandoned op, or when a warm server whose call got no
 answer serves the next op. It shows them too when the owner goes on after a
-popup tap without an answer, when an unplug does not move the count, and when
-a read takes its version after it read the phone. With the count left out of
+popup tap without an answer, when an unplug does not move the count, when
+a read takes its version after it read the phone, when a take answers before the old op
+has stopped, and when a lease of the CLI passes a taker. With the count left out of
 the return to `idleScreen`, TLC finds a write with `seen` over the restored
 screen.
 
 Neither model has a clock. A hold may end at any moment between two ops, and
 its longest time may pass at any moment.
 
-The model leaves these out: an action of the adapter that has the hold, an action that
+The model leaves these out: what Android goes on with after the owner killed a command, an action of the adapter that has the hold, an action that
 still runs on the phone after the owner stopped waiting for it, a version that a read
 inside a lease returned, the start of a server, the owner's check of `seen` after it,
 and every op that takes no turn, such as `notifications.reply` and the call ops.

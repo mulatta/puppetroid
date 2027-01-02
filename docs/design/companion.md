@@ -43,6 +43,7 @@ newline. A peer closes the link on a longer line:
 | Phone to host | `sent` | `id`, `outcome`, and when it failed `reason` and maybe `detail` |
 | Phone to host | `stored` | `id`, and `size` and `sha256`, those of the file that the companion holds, or `reason`, the class of the exception |
 | Phone to host | `fetched` | `stream`: an app has read each byte of this file of an adapter. See [When the app has the file](share.md#when-the-app-has-the-file) |
+| Phone to host | `withdrawn` | `id`, and `streams`, those of the files that `withdraw` took from the apps |
 | Phone to host | `shared` | `id`, the one that the owner gave to the screen `.Share`, `outcome`, and when it failed `reason` and maybe `detail`. See [A share](share.md#a-share) |
 | Phone to host | `call` | `call`, `state` (`ringing`, `dialing`, `active`, `held`, or `ended`), `number` or null, `dialed`, `app`, `request` on the first call that goes out after a `dial`, on `held` `explained`, and on `ended` `cause` (`host`, `remote`, `link`, or `other`) and `ms`, the time since the call became active or null. See [What the companion reports](calls.md#what-the-companion-reports) |
 | Phone to host | `calls` | `calls`: each call that is on, with the fields of a `call` line and `answered`, which is true when the companion took an `answer` for it. Sent once on each link, after the ends that no owner has read yet |
@@ -59,6 +60,7 @@ newline. A peer closes the link on a longer line:
 | Host to phone | `ping` | None. The first when the owner has read `calls`, then one every 2 seconds. The companion's link is up from the first one on |
 | Host to phone | `piece` | `stream`, `data`, `last`, and on the last one `id`: bytes of a file that an adapter put. The companion answers the last one with one `stored`. See [Files and shares](share.md) |
 | Host to phone | `clear` | `streams`. The companion deletes the files of these streams, those that are not whole too |
+| Host to phone | `withdraw` | `id`. The companion deletes each file that a share offered, and an app that has one open gets no more of it. It answers with one `withdrawn`. See [A share that was cut off](share.md#a-share-that-was-cut-off) |
 
 - The companion sends every extra whose value is a number, a boolean, or a short
   string. An adapter can then follow a format change of its app without a new
@@ -157,7 +159,7 @@ the device's apps declares `notifications`, or the device declares `sms` or
    for adb and removes the reverse then. The connection that adbd already
    passed on stays open, so while the link is up no socket of that name exists
    on the phone.
-4. The first line must be `hello` with that token and `version` 14 within
+4. The first line must be `hello` with that token and `version` 15 within
    another 15 seconds. The token is good for that one connection. A companion
    of another version fails here, and the owner logs the version. Where the
    owner holds the APK, the next reconcile run installs the companion that

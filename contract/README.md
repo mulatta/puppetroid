@@ -184,7 +184,7 @@ adapter library, which the owner uses too, with this list.
 | `client.apps` | a client whose `apps` in the host's config name an app, or are `"all"` |
 | `client.touch` | such a client without `readOnly` |
 | `client.capture` | such a client whose `capture` names an app |
-| `client.shell`, `client.configure`, `client.audit`, `client.services` | a client with this right |
+| `client.shell`, `client.configure`, `client.audit`, `client.services`, `client.take` | a client with this right |
 
 A client is no `adapter` and no `cli`. An op without a `client` peer, such as
 `lease.open`, is refused to every client. An adapter with `notifications`, `sms`, `calls` or `screen` is an `adapter`
@@ -237,6 +237,7 @@ whenever the owner named one.
 | `lease or alone` | runs inside a lease of its connection; a client, and an adapter with `screen` and no lease, may run it alone. It then waits for the turn, has it for this op, and begins or goes on with [the adapter's hold](../docs/design/screen.md#the-hold-of-an-agent) |
 | `lease or seen` | runs inside a lease of its connection; an adapter with `screen` and no lease may run it alone with `seen`, and a client with the name of a `screen`, in its hold too, and the owner refuses it with `stale` when another write ran since that version |
 | `takes` | waits for the turn and holds it: `lease.open` until the lease ends, `device.reconcile` for one run, `device.shell` for one command, `notifications.act` for one action, unless the adapter that calls it holds the lease: the action is then an op of that lease |
+| `cuts` | cuts off what another party does, and takes the turn from whoever has it: `device.take`, until the taker gives the phone back or leaves it idle |
 | `none` | neither waits for the turn nor holds it |
 
 `args` names each argument with its `kind`, its `audit` rule, and [the words

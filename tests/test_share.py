@@ -56,7 +56,9 @@ class Files(OwnerSocket):
         self.phone = await self.up()
         self.stored: dict[str, bytes] = {}
         self.whole: set[str] = set()
+        self.heard: list[str] = []
         self.clears = 0
+        self.withdraws = True
         self.spoil: dict[str, Any] = {}
         self.serving = asyncio.create_task(self.serve(self.phone))
         self.addCleanup(self.serving.cancel)
@@ -68,10 +70,16 @@ class Files(OwnerSocket):
     async def serve(self, phone: Phone) -> None:
         while (message := await phone.reader.readline()) != b"":
             said = json.loads(message)
+            self.heard.append(said["type"])
+            if said["type"] == "withdraw" and self.withdraws:
+                offered = {file.stream for *_, files in self.started for file in files}
+                for stream in offered:
+                    self.stored.pop(stream, None)
+                phone.send(type="withdrawn", id=said["id"], streams=list(offered))
             if said["type"] == "clear":
                 self.clears += 1
                 for stream in said["streams"]:
-                    del self.stored[stream]
+                    self.stored.pop(stream, None)
                     self.whole.discard(stream)
             if said["type"] != "piece":
                 continue
@@ -153,7 +161,7 @@ class Files(OwnerSocket):
             while self.clears < times:
                 await asyncio.sleep(0.01)
 
-    def refused(self, response: dict[str, Any], reason: str) -> None:
+    def refused(self, response: dict[str, Any], reason: str | None) -> None:
         self.assertEqual((response["ok"], response.get("reason")), (False, reason))
 
 

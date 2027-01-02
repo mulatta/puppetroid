@@ -23,6 +23,8 @@ class Role(StrEnum):
     CLIENT_AUDIT = "client.audit"
     CLIENT_SERVICES = "client.services"
 
+    CLIENT_TAKE = "client.take"
+
 
 class Channel(StrEnum):
     NOTIFICATIONS = "notifications"
@@ -43,6 +45,7 @@ OPENED = {
     Power.CONFIGURE: Role.CLIENT_CONFIGURE,
     Power.AUDIT: Role.CLIENT_AUDIT,
     Power.SERVICES: Role.CLIENT_SERVICES,
+    Power.TAKE: Role.CLIENT_TAKE,
 }
 
 

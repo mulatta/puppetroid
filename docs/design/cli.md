@@ -34,6 +34,8 @@ token. It lies in `$XDG_CONFIG_HOME/puppetroid`, by default `~/.config/puppetroi
 | `info` | Prints the app in front and the size of its window | `apps` |
 | `capture FILE` | Writes a picture of the screen as JPEG | `capture` |
 | `done` | Ends [the hold](screen.md#the-hold-of-an-agent), so that others get the phone now | `apps` |
+| `take` | [Takes the phone](write-turn.md#a-person-takes-the-phone) at once and says what was cut off. It goes back after 5 minutes without an action | `take` |
+| `give-back` | Gives back the phone that `take` took | `take` |
 | `run -c CODE`, `run -f FILE`, `run < SCRIPT` | Runs a script. See [Run](#run) | `apps` |
 | `shell -- ARGV`, `shell < SCRIPT`, `shell -i -- ARGV < INPUT` | Runs one command in the phone's shell, prints its output, and exits with its status. Without a command, `sh` runs standard input. See [Maintenance ops](owner.md#maintenance-ops) | `shell` |
 | `observe` | Prints the current state as JSON in the shape of a declaration: apps with their state, the input method, the panel, Do Not Disturb, and every setting except `global.zen_mode`, which it prints as `dnd`, and `global.zen_mode_config_etag`, which changes with it. Use it as a first draft of a declaration. Runtime permissions cost one `dumpsys package` each, so it prints them only for the packages named with `--package`. It prints no app ops, because adb lists an app's ops only as the whole dump that puppetroid does not read | `configure` |

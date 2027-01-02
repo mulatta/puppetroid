@@ -15,6 +15,9 @@ it keeps in later screens. A line with - went, and one with + is new."""
 HOLD = """\
 Between two commands the screen is kept for you for a while, and others wait. End it
 with puppetroid done."""
+TAKEN = """\
+Nobody else writes to the phone while it is yours. A screen that you read before is
+old. Reading alone does not keep the phone, and puppetroid done does not give it back."""
 UNCHANGED = """\
 An app that redraws its own window is not noticed."""
 FUNCTIONS = """\
@@ -122,6 +125,21 @@ COMMANDS = (
         "done",
         "let others have the screen now",
         screen.done,
+        screen.no_arguments,
+        lines=False,
+    ),
+    Command(
+        "take",
+        "take the phone now and cut off what another party does on it",
+        upkeep.take,
+        screen.no_arguments,
+        (TAKEN,),
+        lines=False,
+    ),
+    Command(
+        "give-back",
+        "give back the phone that you took",
+        upkeep.give_back,
         screen.no_arguments,
         lines=False,
     ),

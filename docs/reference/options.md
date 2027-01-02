@@ -2079,7 +2079,9 @@ false
 
 
 
-Whether the client may take the phone from another party\. Nothing uses this right yet\.
+Whether the client may take the phone from another party\. It then cuts off what runs, and nobody else gets the phone until
+the client gives it back or does nothing on it for 5 minutes\. See
+[A person takes the phone](\.\./design/write-turn\.md\#a-person-takes-the-phone)\.
 
 
 

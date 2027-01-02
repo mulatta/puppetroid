@@ -139,7 +139,7 @@ of a video.
 | --- | --- |
 | `executed` | Android took the share. The app may still ask a person, fail to read the file, or not send it |
 | `failed` | Nothing was shared. `reason` says why |
-| `unknown` | The companion did not say within 10 seconds whether it sent the share, or the link broke. The caller does not repeat the share, or a person may get the files twice |
+| `unknown` | The companion did not say within 10 seconds whether it sent the share, the link broke, or a client took the phone. The caller does not repeat the share, or a person may get the files twice |
 
 | `reason` | What happened |
 | --- | --- |
@@ -155,11 +155,23 @@ of a video.
 because Android starts the screen behind it. A share would reach the app there
 too, and nobody could see what the app did with it.
 
+### A share that was cut off
+
+When a client [takes the phone](write-turn.md#a-person-takes-the-phone), the owner asks the
+companion to withdraw each file that a share offered, also of a share that ended. The
+companion deletes the files, and each app gets an error for its next read, also from a file
+that it had opened. The companion answers after the last read that it served. So after the
+answer no app gets another byte. What an app has read it keeps, and it may still send it.
+
+A `share.send` that was cut off answers `unknown`. The owner counts a withdrawn file as lost,
+so a wait for `files.fetched` ends with `lost`. A file that no share offered stays.
+
 ## What the caller has to know
 
 - **The caller waits until the app has the file.** The app reads the file when
   it likes, which can be after a confirmation that it asks for. An app that
-  opened the file reads it to its end, also after the file was deleted. One that
+  opened the file reads it to its end, also after the file was deleted, unless
+  [the share was cut off](#a-share-that-was-cut-off). One that
   opens it after that gets a `FileNotFoundException`, and the picture is lost. The
   caller therefore waits for [`files.fetched`](#when-the-app-has-the-file), and ends
   the block of `put_file` after that.

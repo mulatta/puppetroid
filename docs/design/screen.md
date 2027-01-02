@@ -337,6 +337,7 @@ adapter belong to the same hold. It ends when the first of these happens:
 | A lease of the CLI or of the same adapter opened | `lease` |
 | The last connection of the adapter closed. Not for a client | `gone` |
 | A reload took the adapter or the client from the device, or left it neither the whole screen nor a list of apps | `unregistered` |
+| [A client took the phone](write-turn.md#a-person-takes-the-phone), which also cuts off the op that runs | `taken` |
 
 During a hold:
 
@@ -378,6 +379,7 @@ Another party uses the screen while one of these stands:
 
 - a hold of another adapter, also between two of its ops
 - an open lease of the CLI or of another adapter
+- a client that [took the phone](write-turn.md#a-person-takes-the-phone)
 
 The lease waits for these, as one without the argument does:
 

@@ -254,6 +254,23 @@ class Upkeep(Line):
             )
         self.assertEqual(await self.line("apply"), (0, "phone: converged\n", ""))
 
+    async def test_a_phone_is_taken_and_given_back(self):
+        self.owner.stop_shells = lambda name: True
+        code, out, err = await self.line("take")
+        self.assertEqual((code, err), (0, ""))
+        self.assertEqual(
+            out,
+            "the phone is yours\n"
+            "it goes back after 300 s without an action, or with give-back\n",
+        )
+        hold = self.owner.turns["phone"].hold
+        assert hold is not None
+        self.assertTrue(hold.taken)
+        await self.line("done")
+        self.assertIsNotNone(self.owner.turns["phone"].hold)
+        self.assertEqual(await self.line("give-back"), (0, "", ""))
+        self.assertIsNone(self.owner.turns["phone"].hold)
+
     async def test_a_right_that_is_missing_is_named(self):
         self.configure("idler")
         code, out, err = await self.line("shell", "--", "id")

@@ -81,7 +81,11 @@ in
               taps, types, swipes, scrolls and presses nothing.
             '';
           };
-          take = power "take the phone from another party" "Nothing uses this right yet.";
+          take = power "take the phone from another party" ''
+            It then cuts off what runs, and nobody else gets the phone until
+            the client gives it back or does nothing on it for 5 minutes. See
+            [A person takes the phone](../design/write-turn.md#a-person-takes-the-phone).
+          '';
           shell = power "run a command in the phone's shell with `device.shell`" ''
             No list of {option}`apps` binds a command, so this right reaches
             everything that the shell user of the phone does.

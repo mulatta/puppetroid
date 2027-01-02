@@ -24,6 +24,7 @@ The peers of an op are the callers that the owner answers. An adapter with `noti
 | `client.configure` | a client with `configure` |
 | `client.audit` | a client with `audit` |
 | `client.services` | a client with `services` |
+| `client.take` | a client with `take` |
 
 ## Claims
 
@@ -45,6 +46,7 @@ The turn of an op says how it meets the write turn of its device.
 | `lease or alone` | runs inside a lease of its connection. A client, and an adapter with `screen` and no lease, may run it alone, and it then waits for the turn and holds it for this op |
 | `lease or seen` | runs inside a lease of its connection. A client, and an adapter with `screen` and no lease, may run it alone with `seen`, and the owner refuses it with `stale` when another write ran since that version |
 | `takes` | waits for the turn and holds it. `lease.open` holds it until the lease ends, `device.reconcile` for one run, `device.shell` for one command, and `notifications.act` for one action. When the adapter that calls `notifications.act` holds the lease, the action is an op of that lease |
+| `cuts` | cuts off what another party does, and takes the turn from whoever has it |
 | `none` | neither waits for the turn nor holds it |
 
 ## Answers
@@ -128,6 +130,8 @@ The audit rule of an argument says what the op's record keeps of it.
 | [`device.observe`](#deviceobserve) | `cli`, `client.configure` |  | `none` |
 | [`device.plan`](#deviceplan) | `cli`, `client.configure` |  | `none` |
 | [`device.reconcile`](#devicereconcile) | `cli`, `client.configure` |  | `takes` |
+| [`device.take`](#devicetake) | `client.take` |  | `cuts` |
+| [`device.give_back`](#devicegive_back) | `client.take` |  | `none` |
 | [`device.shell`](#deviceshell) | `cli`, `client.shell` |  | `takes` |
 | [`service.run`](#servicerun) | `client.services` |  | `none` |
 | [`access.list`](#accesslist) | `cli`, `client.audit` |  | `none` |
@@ -1076,6 +1080,46 @@ The result is a JSON object of these fields:
 | `device` | `string` | yes |  | The device. |
 | `run` | `integer` | yes |  | The id of the run's `start` record in the audit. |
 | `findings` | `array` | yes |  | What the run left, in the shape of `device.plan`. |
+
+### `device.take`
+
+Takes the phone at once. The running action of another party is cut off, and nobody else gets [the write turn](../design/write-turn.md#a-person-takes-the-phone) until the taker gives the phone back or leaves it idle. The answer comes when the old action has stopped, and after 10 seconds at the latest. When the taker has the phone already, the op cuts nothing and starts the idle time again.
+
+- Peers: `client.take`
+- Claim: none
+- Turn: `cuts`
+
+| Argument | Kind | Required | Limits | Audit | Description |
+| --- | --- | --- | --- | --- | --- |
+| `device` | `string` | no |  | `device` | The phone of the client, which may leave it out. |
+
+The result is a JSON object of these fields:
+
+| Field | Kind | Always | Limits | Description |
+| --- | --- | --- | --- | --- |
+| `cut` | `string` or `null` | yes |  | The op that was cut off, `device.reconcile` for every reconcile run, or null when none ran. |
+| `stopped` | `boolean` | yes |  | True when the owner knows that nothing of the old action runs on the phone. False when it cannot know, and the phone is the taker's all the same. See [What a take stops](../design/write-turn.md#what-a-take-stops). |
+| `left` | `integer` | yes |  | The seconds after which the phone goes back by itself when the taker does nothing on it. A read does not count as doing something. |
+
+The owner refuses the request with an error in these cases of its own:
+
+| `reason` | When |
+| --- | --- |
+| none | Another client took the phone before the answer. |
+
+### `device.give_back`
+
+Gives a phone back that the client took, so that who waits for it gets it. An op that still runs goes on to its end. When the client has not taken the phone, the op does nothing.
+
+- Peers: `client.take`
+- Claim: none
+- Turn: `none`
+
+| Argument | Kind | Required | Limits | Audit | Description |
+| --- | --- | --- | --- | --- | --- |
+| `device` | `string` | no |  | `device` | The phone of the client, which may leave it out. |
+
+The result is `{}`.
 
 ### `device.shell`
 

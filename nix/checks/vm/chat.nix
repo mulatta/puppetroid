@@ -49,6 +49,12 @@ let
   };
   agentToken = "invented-agent-token";
   deskToken = "invented-desk-token";
+
+  personToken = "invented-token-of-a-person";
+
+  clientSocket = writers.writePython3Bin "client-socket" { } (
+    builtins.readFile ./helpers/client-socket.py
+  );
 in
 testers.runNixOSTest {
   name = "puppetroid-chat";
@@ -63,7 +69,9 @@ testers.runNixOSTest {
         module
       ];
 
+      environment.etc."puppetroid-test/person".text = personToken;
       environment.systemPackages = [
+        clientSocket
         mcpClient
         pkgs.android-tools
         pkgs.curl
@@ -90,6 +98,12 @@ testers.runNixOSTest {
               send = if name == "third" then "none" else "listed";
             }) tokens;
           };
+        };
+        clients.person = {
+          device = "phone1";
+          apps = [ ];
+          take = true;
+          tokenHash = "sha256:${builtins.hashString "sha256" personToken}";
         };
         gateway.enable = true;
         gateway.listen = "0.0.0.0:7442";
@@ -491,6 +505,30 @@ testers.runNixOSTest {
             "share: 1 to opens-after-10",
             "shared: opens-after-10 FileNotFoundException",
         ], said_by_the_app("opens-after-10")
+
+    with subtest("a file that somebody cut by taking the phone is unknown and never goes again, and a text goes on"):
+        for message, (behaviour, last) in enumerate((("opens-after-20", "FileNotFoundException"), ("reads-for-20", "IOException")), 11):
+            converse(message, behaviour)
+            status, queued = post_file("a.png", behaviour)
+            assert (status, queued["state"]) == (202, "queued"), (status, queued)
+            machine.wait_until_succeeds(f"{adb} logcat -d -s PuppetroidTestApp:I | grep -q 'share: 1 to {behaviour}'", timeout=60)
+            machine.sleep(3)
+            taken = json.loads(machine.succeed("runuser -u puppetroid-gateway -- client-socket /etc/puppetroid-test/person '[[\"device.take\", {}]]'"))
+            print(f"take during a share: {json.dumps(taken)}")
+            assert taken["result"]["stopped"], taken
+            becomes(queued, "unknown")
+            body = json.dumps({"chat_id": "2003", "text": f"invented beside {behaviour}", "client_key": f"text-{behaviour}"})
+            status, text = call(first, "outbox", f"-d '{body}'")
+            assert (status, text["state"]) == (202, "queued"), (status, text)
+            becomes(text, "executed")
+            machine.succeed("systemctl restart puppetroid.service puppetroid-invented.service")
+            machine.wait_until_succeeds("curl -sf http://127.0.0.1:7441/healthz", timeout=60)
+            machine.wait_until_succeeds(f"{adb} logcat -d -s PuppetroidTestApp:I | grep -q 'shared: {behaviour} {last}'", timeout=60)
+            machine.sleep(5)
+            assert post_file("a.png", behaviour) == (202, queued | {"state": "unknown"})
+            shares = [line for line in said_by_the_app(behaviour) if line.startswith("share: 1 to")]
+            assert len(shares) == 1, said_by_the_app(behaviour)
+            nothing_stays_behind()
         machine.succeed("puppetroid-invented chats deny 2003")
 
     with subtest("a client reads a photo by the ID that its message lists"):

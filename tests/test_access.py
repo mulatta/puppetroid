@@ -109,7 +109,7 @@ GROUPS = {
         "audit.content",
         "access.list",
     ),
-    "client": ("script.open", "service.run"),
+    "client": ("script.open", "service.run", "device.take", "device.give_back"),
 }
 
 

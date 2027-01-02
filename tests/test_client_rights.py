@@ -36,7 +36,7 @@ RIGHTS: dict[str, set[str]] = {
     "apps": READS | TOUCHES,
     "read only": READS,
     "capture": READS | TOUCHES | {"screen.capture"},
-    "take": set(),
+    "take": {"device.take", "device.give_back"},
     "shell": {"device.shell"},
     "configure": {"device.observe", "device.plan", "device.reconcile"},
     "audit": {"audit.verify", "audit.find", "audit.content", "access.list"},
