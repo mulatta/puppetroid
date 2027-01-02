@@ -116,6 +116,7 @@ testers.runNixOSTest {
           device = "phone1";
           apps = "all";
           shell = true;
+          configure = true;
           audit = true;
           services = true;
           tokenHash = "sha256:${builtins.hashString "sha256" deskToken}";
@@ -455,8 +456,7 @@ testers.runNixOSTest {
         assert "uid=2000(shell)" in line("shell -- id")
         line("shell -- sh -c 'exit 7'", code=7)
 
-    with subtest("a command of a service runs for the token on a host without operators"):
-        assert machine.succeed("jq -c .operators /etc/puppetroid/config.json").strip() == "[]"
+    with subtest("a command of a service runs for the token, and the relay logs it without its arguments"):
         line("admin invented chats allow 2002 --send first --read second --read third")
         row = machine.succeed("puppetroid-invented chats list").splitlines()
         assert any(r.startswith("2002\t") for r in row), row
@@ -465,6 +465,27 @@ testers.runNixOSTest {
         assert [(r["args"]["service"], r["result"]) for r in of_desk()[-3:]] == [("invented", "exit 0"), ("invented", "exit 0"), ("invented", "exit 2")], of_desk()[-3:]
         socket = machine.succeed("stat -c '%U %a' /run/puppetroid-commands/invented.sock").strip()
         assert socket == "puppetroid 600", socket
+        logged = "journalctl -t puppetroid-invented-command -o cat"
+        machine.wait_until_succeeds(f"test $({logged} | wc -l) -ge 3")
+        uid = int(machine.succeed("id -u puppetroid"))
+        logs = [json.loads(r) for r in machine.succeed(logged).splitlines()]
+        assert logs == [
+            {"uid": uid, "command": "chats allow", "status": 0},
+            {"uid": uid, "command": "chats list", "status": 0},
+            {"uid": uid, "command": None, "status": 2},
+        ], logs
+        assert "2002" not in machine.succeed("journalctl -u 'puppetroid-invented-command*' -o cat")
+
+    with subtest("a token with configure observes, plans and applies"):
+        permission = "android.permission.POST_NOTIFICATIONS"
+        line("done")
+        observed = json.loads(desk.succeed("puppetroid observe --package ${testPackage}"))
+        assert observed["permissions"]["${testPackage}"][permission] == "grant", observed
+        machine.succeed(f"{adb} shell pm revoke ${testPackage} {permission}")
+        assert f"grant permissions.${testPackage}.{permission}" in line("plan", code=2)
+        line("apply")
+        line("plan")
+        assert [(r["op"], r["result"]) for r in of_desk()[-4:]] == [("device.observe", "ok"), ("device.plan", "ok"), ("device.reconcile", "ok"), ("device.plan", "ok")], of_desk()[-4:]
 
     with subtest("the network is cut in the middle of a script, and the phone is free when the hold is over"):
         run_script("cut", f"d.app_start('${testPackage}')\nassert d(resourceId='{ids}/send').wait(timeout=20)\nprint('half', flush=True)\nwhile True: d(resourceId='{ids}/field').set_text('invented before a cut')\n")

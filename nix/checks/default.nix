@@ -170,7 +170,7 @@ in
   };
   notifications = androidPkgs.callPackage ./vm/notifications.nix {
     module = nixosModules.default;
-    inherit (packages) companion-test;
+    inherit (packages) companion-test puppetroid-client;
     puppetroid-adapter = adapterLibrary;
   };
   sms = androidPkgs.callPackage ./vm/sms.nix {
@@ -181,14 +181,14 @@ in
   calls = androidPkgs.callPackage ./vm/calls.nix {
     module = nixosModules.default;
     callsModule = nixosModules.calls;
-    inherit (packages) companion-test;
+    inherit (packages) companion-test puppetroid-client;
     puppetroid-adapter = adapterLibrary;
     part = "owner";
   };
   calls-service = androidPkgs.callPackage ./vm/calls.nix {
     module = nixosModules.default;
     callsModule = nixosModules.calls;
-    inherit (packages) companion-test;
+    inherit (packages) companion-test puppetroid-client;
     puppetroid-adapter = adapterLibrary;
     part = "service";
   };
@@ -212,13 +212,9 @@ in
     module = nixosModules.default;
     inherit (packages) companion-test puppetroid-adapter puppetroid-client;
   };
-  operators = androidPkgs.callPackage ./vm/operators.nix {
-    module = nixosModules.default;
-    inherit (packages) companion-test puppetroid-adapter;
-  };
   mcp = androidPkgs.callPackage ./vm/mcp.nix {
     module = nixosModules.default;
-    inherit (packages) companion-test;
+    inherit (packages) companion-test puppetroid-client;
     puppetroid-adapter = adapterLibrary;
   };
   share = androidPkgs.callPackage ./vm/share.nix {
