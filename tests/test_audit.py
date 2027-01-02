@@ -23,6 +23,8 @@ from puppetroid.adb import Adb
 from puppetroid.audit import (
     Audit,
     Broken,
+    Gone,
+    Held,
     Intact,
     Journal,
     LeaseRecord,
@@ -335,6 +337,31 @@ class Folds(unittest.TestCase):
         self.assertEqual(len(self.lines), 2)
         self.audit.stop()
         self.assertEqual(self.counted(), {PS: 3})
+
+    def test_ten_thousand_requests_without_a_client_are_one_record_a_minute(self):
+        for minute in range(2):
+            for _ in range(10000):
+                self.audit.turn_away()
+            self.clock.now += 59
+            self.assertEqual(len(self.lines), minute)
+            self.audit.flush(3600)
+        self.audit.flush(3600)
+        self.audit.turn_away()
+        self.audit.stop()
+        self.assertEqual(
+            [
+                {k: r[k] for k in ("kind", "count", "first", "last")}
+                for r in self.records()
+            ],
+            [
+                {"kind": "refused", "count": count, "first": at, "last": at}
+                for count, at in (
+                    (10000, START),
+                    (10000, START + 59),
+                    (1, START + 118),
+                )
+            ],
+        )
 
     def test_after_the_stop_each_command_is_written_at_once(self):
         self.audit.stop()
@@ -910,6 +937,27 @@ class Find(Files):
         )
         _, found = recorder.find(TEXT)
         self.assertEqual(len(found), 1)
+
+    def test_who_asks_for_one_phone_gets_the_records_of_no_other(self):
+        recorder, _ = self.audit(at(2026, 12, 1))
+        given = recorder.args("sms.send", {"address": NUMBER})
+        ids = {
+            device: recorder.record(
+                OpRecord("cli:0", device, "sms.send", given, None, "executed", 5),
+                {"args": {"address": NUMBER}},
+            )
+            for device in ("phone", "tablet", None)
+        }
+        _, found = recorder.find(NUMBER, "phone")
+        self.assertEqual([json.loads(line)["id"] for line in found], [ids["phone"]])
+        self.assertIsInstance(recorder.content(ids["phone"], "phone"), Held)
+        for other in ("tablet", None):
+            with self.subTest(other=other):
+                self.assertEqual(
+                    recorder.content(ids[other], "phone"),
+                    Gone("no record has this id"),
+                )
+                self.assertIsInstance(recorder.content(ids[other]), Held)
 
     def test_an_audit_without_files_finds_nothing_and_verifies_nothing(self):
         bare = Audit(KEY)

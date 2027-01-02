@@ -270,6 +270,14 @@ class ServerRecord:
 
 
 @dataclass(frozen=True)
+class RefusedRecord:
+    kind: ClassVar[str] = "refused"
+    count: int
+    first: float
+    last: float
+
+
+@dataclass(frozen=True)
 class AdbRecord:
     kind: ClassVar[str] = "adb"
     device: str
@@ -326,6 +334,7 @@ type Record = (
     | PopupRecord
     | PicturesRecord
     | ServerRecord
+    | RefusedRecord
     | AdbRecord
 )
 type Sink = Callable[[str, float], None]
@@ -530,6 +539,7 @@ class Audit:
         self.lock = threading.Lock()
         self.works: dict[str, Work] | None = {}
         self.calls: set[str] = set()
+        self.refused: RefusedRecord | None = None
 
     def hash(self, value: object) -> str:
         data = value if isinstance(value, str) else json.dumps(value, sort_keys=True)
@@ -557,17 +567,17 @@ class Audit:
         until = self.last()
         return verify([(m, _lines(p)) for m, p in self._kept(until[0])], until)
 
-    def find(self, value: str) -> tuple[str, list[str]]:
+    def find(self, value: str, device: str | None = None) -> tuple[str, list[str]]:
         hashed = self.hash(value)
         named = f'"{hashed}"'.encode()
         return hashed, [
             line.decode()
             for _, path in self._kept(self.last()[0])
             for line in _lines(path)
-            if named in line
+            if named in line and _tells_of(line, device)
         ]
 
-    def content(self, id: int) -> Held | Gone:
+    def content(self, id: int, device: str | None = None) -> Held | Gone:
         named = f'{{"id":{id},'.encode()
         found = next(
             (
@@ -578,7 +588,7 @@ class Audit:
             ),
             None,
         )
-        if found is None:
+        if found is None or not _tells_of(found, device):
             return Gone("no record has this id")
         record = json.loads(found)
         if "content" not in record:
@@ -739,6 +749,16 @@ class Audit:
             self._write(record)
             work.repeats[argv] = Repeats(record)
 
+    def turn_away(self) -> None:
+        with self.lock:
+            now = round(self.clock(), 3)
+            count, first = (
+                (0, now)
+                if self.refused is None
+                else (self.refused.count, self.refused.first)
+            )
+            self.refused = RefusedRecord(count + 1, first, now)
+
     def flush(self, age: float) -> None:
         with self.lock:
             self._flush(age)
@@ -762,6 +782,9 @@ class Audit:
                 self._write(kind(len(deleted), sum(deleted)))
 
     def _flush(self, age: float) -> None:
+        if self.refused is not None:
+            self._write(self.refused)
+            self.refused = None
         now = self.clock()
         for work in (self.works or {}).values():
             for repeats in work.repeats.values():
@@ -935,6 +958,10 @@ def _listed(arg: Mapping[str, Any], value: object) -> bool:
     if value is None:
         return True
     return type(value) is KINDS[arg["kind"]] and value in arg.get("enum", (value,))
+
+
+def _tells_of(line: bytes, device: str | None) -> bool:
+    return device is None or json.loads(line).get("device") == device
 
 
 def _month(at: float) -> str:

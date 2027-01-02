@@ -348,9 +348,7 @@ def _on_screen(
             kind = "adapter" if isinstance(who, Adapter) else "client"
             listed = ", ".join(sorted(apps.packages))
             beyond = f"may use only {listed}, and this {op} asks for more"
-            return _obeyed(
-                LISTED, apps, op, args, Refused(f"{kind} {name!r} {beyond}")
-            )
+            return _obeyed(LISTED, apps, op, args, Refused(f"{kind} {name!r} {beyond}"))
         case _:
             return Allowed()
 
