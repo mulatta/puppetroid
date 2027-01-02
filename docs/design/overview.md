@@ -26,11 +26,11 @@ Five roles use a phone:
 
 | Role | What it is | Where it runs | Reaches the phone |
 | --- | --- | --- | --- |
-| Owner | `puppetroid serve`, one process per host | The host with the USB cable | Directly, and it is the only one |
+| Owner | `puppetroid-owner serve`, one process per host | The host with the USB cable | Directly, and it is the only one |
 | Adapter | A program that knows one app on the phone, such as a messenger, and exposes that app's functions | The same host | Through the owner's socket only |
 | Consumer | Business logic that uses an adapter, such as a bot | Anywhere | Never |
-| Client | A person or an agent that works on the phone itself, with a token that [its host gave rights to](owner.md#the-client-socket) | Anywhere | Through [the gateway](gateway.md), which passes each request to the owner |
-| Operator | A person who takes the phone over from an adapter, such as to pass an SMS verification | Anywhere | Through the owner's socket, as [the CLI](cli.md#cli): `shell`, `run`, `observe`, `plan`, and `apply`. A [handoff](../plan/handoff.md#handoff), which is planned, will also give the screen to another machine |
+| Client | A person or an agent that works on the phone itself, with a token that [its host gave rights to](owner.md#the-client-socket) | Anywhere | Through [the gateway](gateway.md), which passes each request to the owner, with [`puppetroid`](cli.md#the-client), MCP or HTTP |
+| Operator | A person who takes the phone over from an adapter, such as to pass an SMS verification | Anywhere | Through the owner's socket, with [`puppetroid-owner`](cli.md#the-program-of-the-host): `shell`, `run`, `observe`, `plan`, and `apply`. A [handoff](../plan/handoff.md#handoff), which is planned, will also give the screen to another machine |
 
 The owner and its adapters work the way ModemManager and its clients do on
 Linux. ModemManager owns the modem, and no client sends AT commands to it.

@@ -1,6 +1,7 @@
 import json
 import os
 import re
+import socket
 from collections.abc import Generator, Iterator, Mapping
 from contextlib import AbstractContextManager, contextmanager
 from dataclasses import dataclass
@@ -20,6 +21,8 @@ from .services import Address, TokenSource, read_token
 type Body = dict[str, Any]
 
 TIMEOUT_S = 10.0
+SILENT_S = 30
+PROBES = 3
 PIECE = 65536
 MAX_ERROR = 65536
 HIDDEN = "[token]"
@@ -49,7 +52,8 @@ class Refused(Failure):
 class NotTheApi(Failure):
     def __init__(self) -> None:
         super().__init__(
-            "what listens there answers, but not as a chat service. Check the url"
+            "what listens there answers, but not as a service of this kind. Check the"
+            " url"
         )
 
 
@@ -115,6 +119,12 @@ class Api:
         with self.get(path, query) as reply:
             return reply.body()
 
+    def ask(self, path: str, body: Body) -> AbstractContextManager[Reply]:
+        given = json.dumps(body).encode()
+        return self._ask(
+            "POST", path, given, 200, None, {"Content-Type": "application/json"}
+        )
+
     def post(self, path: str, body: Body, headers: Mapping[str, str]) -> Body:
         given = json.dumps(body).encode()
         named = {"Content-Type": "application/json", **headers}
@@ -141,7 +151,7 @@ class Api:
         path: str,
         body: bytes | BinaryIO | None,
         wanted: int,
-        read_s: float,
+        read_s: float | None,
         named: Mapping[str, str],
     ) -> Generator[Reply]:
         address = self.address
@@ -153,6 +163,8 @@ class Api:
             with _network(asked=False):
                 connection.connect()
                 connection.sock.settimeout(read_s)
+                if read_s is None:
+                    _notice_silence(connection.sock)
                 try:
                     connection.request(method, address.path + path, body, headers)
                 except (BrokenPipeError, ConnectionResetError):
@@ -189,6 +201,17 @@ class Api:
             code = None
         known = isinstance(code, str) and CODE.fullmatch(code)
         return Refused(response.status, code if known else "")
+
+
+def _notice_silence(connection: socket.socket) -> None:
+    connection.setsockopt(socket.SOL_SOCKET, socket.SO_KEEPALIVE, 1)
+    linux, darwin = "TCP_KEEPIDLE", "TCP_KEEPALIVE"
+    for option, value in (
+        (getattr(socket, linux, None) or getattr(socket, darwin), SILENT_S),
+        (socket.TCP_KEEPINTVL, SILENT_S // PROBES),
+        (socket.TCP_KEEPCNT, PROBES),
+    ):
+        connection.setsockopt(socket.IPPROTO_TCP, option, value)
 
 
 def as_body(value: object) -> Body:

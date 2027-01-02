@@ -4,11 +4,12 @@ from collections.abc import Sequence
 from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 
-from . import chat
+from . import chat, phone_commands
 from .command import SCRIPTS, Command, new_parser, table
 from .failure import Exit, Failure
 from .http import Api, Body
 from .output import note, open_streams, read_or_not
+from .phone import Phone
 from .services import (
     EXAMPLE,
     PLACE,
@@ -22,14 +23,24 @@ from .show import as_json, row
 
 INTERRUPTED = 130
 NOT_BUILT = "the commands of this kind are not built yet"
-COMMANDS: dict[str, tuple[Command, ...]] = {"chat": chat.COMMANDS}
+PHONE = "screen"
+COMMANDS: dict[str, tuple[Command, ...]] = {
+    PHONE: phone_commands.COMMANDS,
+    "chat": chat.COMMANDS,
+}
+OF_PHONE = frozenset(command.name for command in phone_commands.COMMANDS)
 CODES = (
     ("0", "done"),
     ("1", "not done"),
     ("2", "the command or the configuration cannot be read"),
-    ("3", "send, outbox: nobody knows whether it was sent. Look before you repeat"),
+    ("", "plan, apply, audit verify: something differs"),
+    ("3", "nobody knows whether it was done. Look before you repeat it"),
     ("4", "send, outbox: it still waits"),
+    ("", "shell, admin: the status of the command"),
 )
+NAMING = """\
+A command of a phone needs no SERVICE while the configuration has one service of the
+kind screen. With more of them, put the name first: puppetroid NAME read."""
 CONFIGURATION = f"""\
 configuration:
   {PLACE}, or --config FILE, names the services:
@@ -60,14 +71,14 @@ def main(argv: Sequence[str] | None = None) -> int:
 def _run(argv: Sequence[str] | None) -> int:
     root = new_parser(
         "puppetroid",
-        "Read and answer the chats of a phone through its services, with a token.",
-        *(
-            table(f"commands of a {kind} service", _summaries(commands))
-            for kind, commands in COMMANDS.items()
-        ),
+        "Work on a phone and its chats over the network, with a token.",
+        table("commands of a phone", _summaries(COMMANDS[PHONE])),
+        NAMING,
+        table("commands of a chat service", _summaries(COMMANDS["chat"])),
         table("exit codes", CODES),
         CONFIGURATION,
-        "puppetroid SERVICE COMMAND --help says more about a command.",
+        "puppetroid COMMAND --help and puppetroid SERVICE COMMAND --help say more about"
+        " a command.",
     )
     root.add_argument(
         "--config",
@@ -79,17 +90,31 @@ def _run(argv: Sequence[str] | None) -> int:
     root.add_argument(
         "service",
         metavar="SERVICE",
-        help=f"the name of a service in the configuration, or {SERVICES} to list them"
-        " and their health",
+        help="a command of a phone, the name of a service in the configuration, or"
+        f" {SERVICES} to list them and their health",
     )
     root.add_argument("words", nargs=argparse.REMAINDER, metavar="COMMAND ...")
-    given = root.parse_args(argv)
+    argv = list(sys.argv[1:] if argv is None else argv)
+    end = _after_service(argv)
+    given = root.parse_args(argv[:end])
+    given.words = argv[end:]
     listing = _listing(given.words) if given.service == SERVICES else None
+    if given.service in OF_PHONE and given.words[:1] in (["--help"], ["-h"]):
+        return _command(None, PHONE, [given.service, "--help"])
     path = given.config or services_path()
     try:
-        services = load_services(path)
+        services = load_services(path, OF_PHONE)
     except ConfigError as e:
         root.error(str(e))
+    if given.service in OF_PHONE:
+        phones = sorted(name for name, s in services.items() if s.kind == PHONE)
+        if len(phones) != 1:
+            names = ", ".join(phones) or "none"
+            root.error(
+                f"{given.service} is for one phone, and {path} names {names}. Put the"
+                f" name first: puppetroid NAME {given.service}"
+            )
+        return _command(services[phones[0]], PHONE, [given.service, *given.words])
     if listing is not None:
         return _list(services, listing.json)
     if given.service not in services:
@@ -98,32 +123,52 @@ def _run(argv: Sequence[str] | None) -> int:
     service = services[given.service]
     if service.kind not in COMMANDS:
         root.error(f"{service.name} is of the kind {service.kind}, and {NOT_BUILT}")
-    return _command(service, given.words)
+    return _command(service, service.kind, given.words)
 
 
-def _command(service: Service, words: Sequence[str]) -> int:
-    parser = new_parser(
-        f"puppetroid {service.name}", f"The commands of the {service.kind} service."
-    )
+def _command(service: Service | None, kind: str, words: Sequence[str]) -> int:
+    name = "" if service is None or kind == PHONE else f" {service.name}"
+    parser = new_parser(f"puppetroid{name}", f"The commands of a {kind} service.")
     named = parser.add_subparsers(metavar="COMMAND", required=True)
-    for command in COMMANDS[service.kind]:
+    words, passed = _split(kind, words)
+    for command in COMMANDS[kind]:
         made = named.add_parser(
             command.name,
             help=command.help,
             description=_sentence(command.help),
-            epilog="\n\n".join((*command.about, SCRIPTS)),
+            epilog="\n\n".join((*command.about, *([SCRIPTS] if command.lines else []))),
             formatter_class=parser.formatter_class,
             allow_abbrev=False,
         )
         command.arguments(made)
-        _json_option(made)
+        if command.lines:
+            _json_option(made)
         made.set_defaults(command=command)
     args = parser.parse_args(words)
+    assert service is not None
+    args.entry, args.passed = service.name, passed
     try:
         return args.command.run(Api(service.address, service.token), args)
     except Failure as e:
         note(f"{service.name}: {e}")
         return e.exit or args.command.failure
+
+
+def _after_service(argv: Sequence[str]) -> int:
+    place = 0
+    while place < len(argv) and argv[place].startswith("-"):
+        place += 2 if argv[place] == "--config" else 1
+    return place + 1
+
+
+def _split(kind: str, words: Sequence[str]) -> tuple[list[str], list[str]]:
+    match [kind, *words]:
+        case ["screen", "admin", service, *after] if not service.startswith("-"):
+            return ["admin", service], after
+        case ["screen", "shell", *rest] if "--" in rest:
+            place = rest.index("--")
+            return ["shell", *rest[:place]], rest[place + 1 :]
+    return list(words), []
 
 
 def _listing(words: Sequence[str]) -> argparse.Namespace:
@@ -166,8 +211,12 @@ def _list(services: dict[str, Service], whole: bool) -> int:
 def _health(service: Service) -> tuple[Body | None, str | None]:
     if service.kind not in COMMANDS:
         return None, NOT_BUILT
+    api = Api(service.address, service.token)
     try:
-        health = chat.health(Api(service.address, service.token))
+        if service.kind == PHONE:
+            Phone(api).greet()
+            return None, None
+        health = chat.health(api)
     except Failure as e:
         return None, str(e)
     return health, chat.trouble(health)

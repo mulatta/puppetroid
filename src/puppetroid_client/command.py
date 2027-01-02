@@ -15,8 +15,25 @@ def table(title: str, rows: Iterable[tuple[str, str]]) -> str:
     return "\n".join((f"{title}:", *lines))
 
 
+class _Parser(argparse.ArgumentParser):
+    def parse_args(self, args=None, namespace=None):
+        parsed, left = self.parse_known_args(args, namespace)
+        if left:
+            options = [
+                word.split("=")[0] if word.startswith("--") else word[:2]
+                for word in left
+                if word.startswith("-")
+            ]
+            self.error(
+                f"there is no option {', '.join(options)}"
+                if options
+                else "there are more words than this command takes"
+            )
+        return parsed
+
+
 def new_parser(prog: str, description: str, *about: str) -> argparse.ArgumentParser:
-    return argparse.ArgumentParser(
+    return _Parser(
         prog=prog,
         description=description,
         epilog="\n\n".join(about),
@@ -29,7 +46,8 @@ def new_parser(prog: str, description: str, *about: str) -> argparse.ArgumentPar
 class Command:
     name: str
     help: str
-    run: Callable[[Api, argparse.Namespace], Exit]
+    run: Callable[[Api, argparse.Namespace], int]
     arguments: Callable[[argparse.ArgumentParser], None]
     about: tuple[str, ...] = ()
     failure: Exit = Exit.FAILED
+    lines: bool = True

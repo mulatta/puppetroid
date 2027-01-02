@@ -17,7 +17,7 @@ Bluetooth.
 
 | You reach the phone over | What you get | Described in |
 | --- | --- | --- |
-| A CLI | `puppetroid plan` and `puppetroid apply` for the declaration, `puppetroid shell`, and `puppetroid run` for a script that drives the screen | [CLI](docs/design/cli.md) |
+| A command line | `puppetroid read` and `puppetroid tap` for the screen, `puppetroid run` for a script that drives it, `puppetroid shell`, and `puppetroid plan` and `puppetroid apply` for the declaration, from any machine with a token | [CLI](docs/design/cli.md) |
 | MCP | Tools that read and drive the screen, and tools for the chats that you allow | [The screen tools](docs/reference/mcp.md), [the chat tools](docs/reference/chat-mcp.md) |
 | HTTP | SMS and KakaoTalk as a chat API, calls with their audio over a WebSocket, and the ops of the owner for a client with a token | [The chat API](docs/reference/chat-api.md), [Run the call service](docs/guide/call-service.md), [The API of the gateway](docs/reference/gateway-api.md) |
 
@@ -65,7 +65,7 @@ measured. The design pages say for each part what was checked on the phone.
 
 Another phone or another host may work, and a vendor's build may report
 findings that the tested phone does not. To try your own phone, declare it as
-[Quick start](#quick-start) shows. `puppetroid observe` then prints the state
+[Quick start](#quick-start) shows. `puppetroid-owner observe` then prints the state
 of the phone as JSON in the shape of a declaration. When something fails,
 expect to read [the documentation](docs/README.md) and the source.
 
@@ -141,10 +141,12 @@ lists no app and no setting, and `puppetroid.devices.<name>.unlistedApps` is
 8. As root on the host, ask the owner what differs from the declaration:
 
    ```sh
-   puppetroid plan
+   puppetroid-owner plan
    ```
 
    The command prints `phone1: no changes`.
+9. Make a token for yourself, and work on the phone from your own machine.
+   [A person with a token](docs/guide/host-and-phone.md#a-person-with-a-token) has the steps.
 
 Without `puppetroid.adbKeyFile`, adb makes a key of its own in the owner's
 home, and the phone allows that key.
@@ -157,7 +159,7 @@ lists every option.
 
 ```text
 consumer --MCP or HTTP--> adapter --+
-client ----MCP or HTTP--> gateway -----+
+client --CLI, MCP, HTTP--> gateway ----+
                                     +--> owner --adb over USB--> phone
 operator --CLI----------------------+
 
@@ -166,13 +168,13 @@ owner <--> audio helper <--> BlueALSA <--Bluetooth, the audio of a call--> phone
 
 | Role | What it is |
 | --- | --- |
-| Owner | `puppetroid serve`, one process for each host. While it runs, every operation of puppetroid on the phone goes through it. It lets one party at a time write the phone, and it records each request in the audit |
+| Owner | `puppetroid-owner serve`, one process for each host. While it runs, every operation of puppetroid on the phone goes through it. It lets one party at a time write the phone, and it records each request in the audit |
 | Audio helper | `puppetroid-audio`, on a host that answers calls. It keeps the Bluetooth link to the phone as the owner wants it, and moves the audio of a call between the owner and BlueALSA, which holds the audio connection to the phone |
 | Adapter | A program that knows one app or one channel, such as SMS, and serves it as an API. It runs as a user of its own and reaches the phone through the owner's socket only |
-| Gateway | `puppetroid gateway`, which opens one network port for the clients and passes each request with its token to the owner |
+| Gateway | `puppetroid-owner gateway`, which opens one network port for the clients and passes each request with its token to the owner |
 | Consumer | A bot or an agent that uses the API of an adapter. It never reaches the phone |
 | Client | A person or an agent that works on the phone itself, with a token. The host says which apps and ops the token opens |
-| Operator | A person who works on the phone through the CLI |
+| Operator | A person who works on the phone on its host, with `puppetroid-owner` |
 
 The owner reads the phone at an interval, compares it with the declaration,
 and applies what differs. It reports what it could not apply as a finding

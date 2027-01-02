@@ -92,7 +92,8 @@ puppetroid.adapters.example.chat.sendsPerMinute = 20;
 
 ## Chats, aliases, and clients
 
-The `chats` command on the host decides what the API serves.
+The `chats` command on the host decides what the API serves. From another machine, a client
+with [`services`](../reference/options.md) runs it as `puppetroid admin <name> chats list`.
 
 | Command | Does |
 | --- | --- |

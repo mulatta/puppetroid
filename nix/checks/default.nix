@@ -210,7 +210,7 @@ in
   };
   chat = androidPkgs.callPackage ./vm/chat.nix {
     module = nixosModules.default;
-    inherit (packages) companion-test puppetroid-adapter;
+    inherit (packages) companion-test puppetroid-adapter puppetroid-client;
   };
   operators = androidPkgs.callPackage ./vm/operators.nix {
     module = nixosModules.default;

@@ -20,7 +20,10 @@ def escaped(text: str) -> str:
 
 
 def as_json(body: Body) -> str:
-    text = json.dumps(body, ensure_ascii=False)
+    return harmless(json.dumps(body, ensure_ascii=False))
+
+
+def harmless(text: str) -> str:
     if text.isprintable():
         return text
     return "".join(

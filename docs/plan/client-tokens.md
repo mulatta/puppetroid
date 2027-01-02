@@ -30,7 +30,7 @@ Hermes ──chat token──▶ chat service
 
 | Part | Checks | Keeps |
 | --- | --- | --- |
-| Gateway, `puppetroid gateway` | The size and the form of a request. It refuses a request with an `Origin` | Nothing. It opens one connection to the owner for each request |
+| Gateway, `puppetroid-owner gateway` | The size and the form of a request. It refuses a request with an `Origin` | Nothing. It opens one connection to the owner for each request |
 | Client socket, new | The token, in `hello`. Only the gateway's Unix user can open it | |
 | Service socket, `owner.sock` | The Unix user, as today. Protocol 2 stays, so no adapter is rebuilt | |
 | Owner | The token, the right, the turn and the screen, in this order | The hashes and the rights, the last screens of each client, the turn, the audit |
@@ -181,7 +181,7 @@ unnoticed.
 
 ### 4. The gateway, and MCP through it
 
-Builds: `puppetroid gateway` with `/mcp` and one path for the ops, as a service with a Unix
+Builds: `puppetroid-owner gateway` with `/mcp` and one path for the ops, as a service with a Unix
 user of its own. `adapters.<name>.screenMcp` and `adapter-mcp` go away in the same step, and
 the module says what to write instead. The adapter's own tables go with them.
 
@@ -217,7 +217,7 @@ because the one of today exists only for a host with `operators`.
 The program of the host becomes `puppetroid-owner`, because two programs cannot both be
 `puppetroid`.
 
-- [ ] Unit: no command takes a token as an argument. A token file that others can read is
+- [x] Unit: no command takes a token as an argument. A token file that others can read is
       refused.
 - [ ] Live: from a second VM that has no account on the host, read, tap, run a script in two
       parts, run `shell`, and allow a chat. A tap after a change in between is refused.
@@ -225,8 +225,11 @@ The program of the host becomes `puppetroid-owner`, because two programs cannot 
 - [ ] Live: `chats allow` works on a host whose `operators` is empty.
 - [ ] Live: cut the network in the middle of a script. The phone is free again when the hold
       is over, and the last record says what ran.
-- [ ] Perf: a script of 20 reads and taps, against the same script on `main`. More than 1.5
-      times the time fails on loopback. Report it with 20 ms of delay too.
+- [x] Perf: a script of 20 reads and taps, against the same script on `main`. More than 1.5
+      times the time fails on loopback. Report it with 20 ms of delay too. The emulator took
+      16.8 s for 20 reads and 20 taps the old way on the host, 17.2 s over loopback, 17.0 s
+      from another machine and 16.9 s with a round trip of 20 ms, as the median of 7 runs,
+      and of 5 with the delay. The phone's own time limits all of them. A tap took 0.5 s of it.
 - [ ] The operator uses it once before it lands.
 
 ### 6. Remove the old way in

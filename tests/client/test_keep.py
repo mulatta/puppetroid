@@ -368,7 +368,7 @@ class Health(ClientCase):
         ):
             with self.subTest(body=body):
                 _, whole = self.listed(1, body)
-                self.assertIn("not as a chat service", whole["problem"])
+                self.assertIn("not as a service of this kind", whole["problem"])
                 self.assertIsNone(whole["health"])
 
     def test_services_that_nobody_reads_keeps_its_code(self):

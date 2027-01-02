@@ -34,7 +34,7 @@ The operator has read the rest and has not confirmed each point.
 - **The adapter's file states the rights, and the host's configuration puts them
   in force.** The owner reads its own config only. A running adapter cannot
   change what it may do. An update of an adapter can ask for more, so
-  `puppetroid access` shows the rights that are in force, and with `--config`
+  `puppetroid access` shows the rights that are in force, and `puppetroid-owner access --config`
   those of a config that is not deployed yet.
 - **The IDs in the file stay short up to the owner.** The owner puts the app's
   package in front, because the fake owner of the tests reads the file without Nix.

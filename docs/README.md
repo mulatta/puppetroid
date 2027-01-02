@@ -41,7 +41,7 @@ Start with [the overview](design/overview.md) and
 | [The chat core](design/chat.md) | The store, the API and the MCP tools of a chat adapter |
 | [How the call service works](design/call-service.md) | Who ends a call, and how the service is built |
 | [What each step of the calls proved](design/call-trials.md) | The finished steps of the calls, with their checks |
-| [CLI](design/cli.md) | The commands, `run`, and commands on another host |
+| [CLI](design/cli.md) | The program for a person or an agent with a token, and the program of the host |
 | [Package](design/package.md) | The packages, the units and the udev rule |
 
 ## Reference

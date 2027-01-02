@@ -266,6 +266,7 @@ class ClientCase(unittest.TestCase):
         self.home = Path(self.enterContext(tempfile.TemporaryDirectory()))
         self.token_file = self.home / "token"
         self.token_file.write_text(TOKEN + "\n")
+        self.token_file.chmod(0o600)
         self.environment = {
             "HOME": str(self.home),
             "PATH": os.environ["PATH"],

@@ -302,8 +302,8 @@ which screen follows a tap, and how long a screen takes are what you told it.
 
 ## Run it on a host
 
-Find the IDs of the real app first. An operator of a host with the phone opens
-the app and reads its screen. The ID for the file is the part after `:id/`:
+Find the IDs of the real app first. Open the app on the phone and read its screen, with
+[a token](host-and-phone.md#a-person-with-a-token) that may use the app. The ID for the file is the part after `:id/`:
 
 ```sh
 puppetroid run -c 'for node in d.nodes(): print(node["res_id"], node["text"])'
@@ -336,7 +336,7 @@ they would get. Write the name of your host in place of `phone-host`:
 ```sh
 nix build -o new-config.json \
   '.#nixosConfigurations.phone-host.config.environment.etc."puppetroid/config.json".source'
-diff <(puppetroid access) <(puppetroid access --config new-config.json)
+diff <(puppetroid-owner access) <(puppetroid-owner access --config new-config.json)
 ```
 
 [The options reference](../reference/options.md) lists the other options, and

@@ -61,6 +61,7 @@ python3Packages.buildPythonApplication {
       ../../docs/guide/write-an-adapter.md
       ../../nix/modules/commands.json
       ../../spec/owner.qnt
+      ../../src/puppetroid_client
       (lib.fileset.difference ../../tests (
         lib.fileset.unions [
           ../../tests/adapter

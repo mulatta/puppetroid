@@ -1,13 +1,13 @@
 # The gateway
 
-`puppetroid gateway` opens the one network port of the persons and agents with a token. It
+`puppetroid-owner gateway` opens the one network port of the persons and agents with a token. It
 passes each request with its token to the owner over
 [the client socket](owner.md#the-client-socket), and the answer back. The owner checks
 the token and the right, and gives the phone its turn. The gateway decides nothing.
 
 | Path | What comes in | Described in |
 | --- | --- | --- |
-| `/v1/ops` | One op of the owner. The answer is the owner's lines | [The API of the gateway](../reference/gateway-api.md) |
+| `/v1/ops` | One op of the owner. The answer is the owner's lines. [The client `puppetroid`](cli.md#the-client) sends each of its commands here | [The API of the gateway](../reference/gateway-api.md) |
 | `/mcp` | MCP. Each tool call becomes one op | [MCP through the gateway](mcp.md) |
 
 The host turns it on with [`puppetroid.gateway.enable`](../reference/options.md) and names

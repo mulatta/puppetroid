@@ -101,10 +101,10 @@ With `operators` set, the module adds a socket unit
 `puppetroid-operators` with mode 0660, and a template unit
 `puppetroid-<name>-cli@.service` with the adapter's user, its state
 directory, and the sandbox of `puppetroid-<name>.service`. Each connection
-starts one instance of the template, which runs `puppetroid adapter-cli
+starts one instance of the template, which runs `puppetroid-owner adapter-cli
 serve` with the program. That command reads one line, a JSON list of the
 arguments, runs the program with them, and writes one line,
-`{"status", "stdout", "stderr"}`. `puppetroid adapter-cli call` is the other
+`{"status", "stdout", "stderr"}`. `puppetroid-owner adapter-cli call` is the other
 end, and it prints what came back and exits with `status`.
 
 The relay logs one JSON line for each connection to the journal, with the

@@ -33,7 +33,7 @@ says "read", "inferred", or "not tried".
 
 | Process | User | Does | Can open a Bluetooth socket |
 | --- | --- | --- | --- |
-| `puppetroid serve`, the owner | `puppetroid` | Decides: when the link is up, which call has audio, when to pair, whether the passkeys match | Yes. Its unit has no such filter, and it drives the phone over adb anyway |
+| `puppetroid-owner serve`, the owner | `puppetroid` | Decides: when the link is up, which call has audio, when to pair, whether the passkeys match | Yes. Its unit has no such filter, and it drives the phone over adb anyway |
 | `puppetroid-audio.service`, the helper | `puppetroid-audio` | Keeps the link as the owner wants it, answers BlueZ's pairing questions, and moves samples | No, through `io_uring` neither. See [the sandbox](#who-can-reach-the-link) |
 | `puppetroid-bluealsa.service`, BlueALSA 4.3.1 | `puppetroid-bluealsa` | Speaks the hands-free profile, holds the AT channel and SCO, codes mSBC | Yes, with no capability |
 | `bluetooth.service`, BlueZ 5.87 | root | Holds the controller, the bond and its key | Yes |
