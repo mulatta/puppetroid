@@ -404,6 +404,18 @@ tells the model of `MEDIA:`. The SMS plugin sends no file, so its hint does not.
   [reads it at its next turn](#a-file-that-did-not-arrive).
 - `puppetroid-sms` takes no files, so the model reads `no_files` for each one.
 
+### A text from outside the running adapter
+
+Hermes can send a text without the running adapter: for a scheduled job in a process of its
+own, for `hermes send` without a gateway, and for a plugin that asks for it, such as
+[`puppetroid-call`](call/README.md#what-reaches-the-chat). The plugin gives Hermes the
+function `standalone_sender_fn` for this.
+
+- The text takes [the pieces](#a-long-reply) and [the name of the chat](#the-name-of-a-chat)
+  as an answer does.
+- It takes no file. A text with a file is refused whole, and the error says so.
+- The model of the chat does not hear when such a text did not arrive.
+
 ### The store of a reply
 
 The chat IDs of an adapter count in one store. After `account reset` the adapter has
@@ -664,9 +676,9 @@ Nothing moves a session from one name to the other.
 ## Tests
 
 The flake check `hermes-unit` runs the tests that need no Hermes. The tests of
-`test_adapter.py`, `test_channels.py`, `test_delivery.py`, `test_groups.py`,
-`test_pictures.py`, `test_random.py`, and `test_routing.py` import Hermes and skip without
-it. All but the first start a real gateway with a stub in place of the model. They run when
+`test_adapter.py`, `test_calls.py`, `test_channels.py`, `test_delivery.py`,
+`test_groups.py`, `test_pictures.py`, `test_random.py`, and `test_routing.py` import Hermes
+and skip without it. All but the first start a real gateway with a stub in place of the model. They run when
 the package is given the Hermes that will load it:
 
 ```nix
@@ -676,6 +688,9 @@ the package is given the Hermes that will load it:
 `hermes` is a package of llm-agents.nix's `hermes-agent`. No check of this repository
 runs them, so run them by hand after a change of the plugin or of Hermes. The code was
 written against Hermes 1.0.3, and its tests pass with 1.0.3, 1.0.7, and 1.1.1.
+
+`test_calls.py` runs [`puppetroid-call`](call/README.md) beside a chat plugin, with a
+stand-in for the voice program. It needs Hermes 1.1.1.
 
 `test_random.py` plays a short random schedule in two groups and then counts how often each
 message is in the last request of each session. `PUPPETROID_SEED` and `PUPPETROID_STEPS`

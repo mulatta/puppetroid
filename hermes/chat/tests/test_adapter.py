@@ -214,6 +214,52 @@ class Registration(HermesCase):
         self.assertFalse(self.entry.allow_update_command)
 
 
+class Standalone(HermesCase):
+    async def send(self, chat_id, text, url=None, settings=None, **named):
+        extra = {"url": url or self.url, "token": TOKEN} | (settings or {})
+        config = PlatformConfig(enabled=True, extra=extra)
+        sender = self.entry.standalone_sender_fn
+        assert sender is not None
+        return await sender(config, chat_id, text, thread_id=None, **named)
+
+    async def test_text_arrives_in_pieces_without_the_running_adapter(self):
+        settings = {"max_message_length": 5}
+        result = await self.send(ALLOWED, "first secon", settings=settings)
+        self.assertEqual(self.outbox(), [(ALLOWED, "first"), (ALLOWED, "secon")])
+        last = self.store.db.execute("SELECT max(id) FROM outbox").fetchone()[0]
+        self.assertEqual(result, {"success": True, "message_id": str(last)})
+
+    async def test_media_line_is_text_and_a_file_is_refused(self):
+        text = "MEDIA:/etc/hostname"
+        self.assertTrue((await self.send(ALLOWED, text, media_files=None))["success"])
+        files = [("/etc/hostname", False)]
+        result = await self.send(ALLOWED, "invented", media_files=files)
+        self.assertIn("only text", result["error"])
+        self.assertEqual(self.outbox(), [(ALLOWED, text)])
+
+    async def test_alias_is_the_chat_that_hermes_knows_by_it(self):
+        names = self.hermes_home / "plugin-data" / self.channel / "names"
+        names.parent.mkdir(parents=True)
+        names.write_text(json.dumps({"front": ALLOWED, "gone": None}))
+        self.assertTrue((await self.send("front", "invented"))["success"])
+        result = await self.send("gone", "invented")
+        self.assertIn("no_chat_has_the_alias", result["error"])
+        self.assertEqual(self.outbox(), [(ALLOWED, "invented")])
+
+    async def test_failure_is_an_error_that_a_person_can_read(self):
+        refused = await self.send(DENIED, "invented")
+        self.assertIn("refused the message", refused["error"])
+        unreachable = await self.send(ALLOWED, "invented", "http://127.0.0.1:9")
+        self.assertIn("did not answer", unreachable["error"])
+
+    async def test_the_model_of_the_chat_hears_nothing_of_it(self):
+        adapter = self.adapter()
+        await self.send(ALLOWED, "invented")
+        self.assertEqual(self.noted(), [])
+        await adapter.send(ALLOWED, "answer")
+        self.assertEqual(len(self.noted()), 1)
+
+
 class SmsCase(HermesCase):
     channel = "puppetroid-sms"
     app = SMS

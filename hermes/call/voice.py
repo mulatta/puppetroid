@@ -1,32 +1,53 @@
 import json
 from collections.abc import AsyncGenerator, AsyncIterator, Mapping
 from contextlib import asynccontextmanager
+from dataclasses import dataclass
 from typing import Any, Literal
 
 import aiohttp
 
 VERSION = 1
 SILENCE_S = 45
+BROKEN = (OSError, aiohttp.ClientError)
 
 type Then = Literal["more", "pause", "end"]
+
+
+class Refused(ConnectionError):
+    def __init__(self, told: Mapping[str, Any]) -> None:
+        field = f" ({told['field']})" if told["field"] else ""
+        super().__init__(
+            f"the voice program: {told['error']}{field}: {told['message']}"
+        )
+        self.error = str(told["error"])
+        self.at: int | None = told["at"]
+
+
+@dataclass(frozen=True, slots=True)
+class Place:
+    run: str
+    after: int
 
 
 class Voice:
     def __init__(self, http: aiohttp.ClientSession) -> None:
         self._http = http
 
-    async def register(self, keys: Mapping[str, str]) -> dict[str, Any]:
-        body = {"version": VERSION, "keys": keys, "incoming": None}
-        return await self._ask("PUT", "/v1/agent", body)
+    async def register(
+        self, keys: Mapping[str, str], incoming: Mapping[str, Any] | None
+    ) -> Place:
+        body = {"version": VERSION, "keys": keys, "incoming": incoming}
+        welcome = await self._ask("PUT", "/v1/agent", body)
+        return Place(welcome["run"], welcome["seq"])
 
     @asynccontextmanager
     async def events(
-        self, welcome: Mapping[str, Any]
+        self, place: Place
     ) -> AsyncGenerator[AsyncIterator[tuple[str, dict[str, Any]]]]:
-        place = {"run": welcome["run"], "after": welcome["seq"]}
-        async with self._http.get("/v1/events", params=place) as response:
+        asked = {"run": place.run, "after": place.after}
+        async with self._http.get("/v1/events", params=asked) as response:
             if response.status >= 400:
-                raise _refusal(await response.json())
+                raise Refused(await response.json())
             yield _events(response.content)
 
     async def dial(self, key: str, number: str, brief: Mapping[str, Any]) -> str:
@@ -46,7 +67,7 @@ class Voice:
         async with self._http.request(method, path, json=body) as response:
             told = await response.json()
         if response.status >= 400:
-            raise _refusal(told)
+            raise Refused(told)
         return told
 
 
@@ -60,6 +81,12 @@ async def connected(socket: str) -> AsyncGenerator[Voice]:
         yield Voice(http)
 
 
+def reason(failure: BaseException) -> str:
+    while isinstance(failure, BaseExceptionGroup):
+        failure = failure.exceptions[0]
+    return str(failure) or type(failure).__name__
+
+
 async def _events(
     lines: aiohttp.StreamReader,
 ) -> AsyncGenerator[tuple[str, dict[str, Any]]]:
@@ -70,10 +97,3 @@ async def _events(
             name = value
         elif field == "data":
             yield name, json.loads(value)
-
-
-def _refusal(told: Mapping[str, Any]) -> ConnectionError:
-    field = f" ({told['field']})" if told["field"] else ""
-    return ConnectionError(
-        f"the voice program: {told['error']}{field}: {told['message']}"
-    )

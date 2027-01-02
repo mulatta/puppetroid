@@ -4,20 +4,35 @@ import json
 import logging
 import threading
 import uuid
-from concurrent.futures import Future
+from concurrent.futures import CancelledError, Future
+from contextlib import nullcontext
+from dataclasses import dataclass
+from functools import partial
 from typing import Any
 
-from agent.secret_scope import get_secret
 from gateway.session_context import get_session_env
 
-from .call import LINE, Job, hold
+from .adapter import NAME, CallAdapter, Missing, read_keys, resident_at
+from .call import LINE, Outcome, Talk, carry
+from .line import Feed, line_of_one_call
+from .number import plain, shown
+from .resident import Resident
 from .settings import Settings, Unset, read
+from .voice import reason
 
 __all__ = ["register"]
 
 log = logging.getLogger(__name__)
 
 TOOLSET = "puppetroid-call"
+
+
+@dataclass(frozen=True, slots=True)
+class Job:
+    number: str
+    purpose: str
+    first: str
+    chat: str
 
 
 class Desk:
@@ -32,7 +47,7 @@ class Desk:
             return None
         asked = args or {}
         message = self._settings.confirm.format(
-            number=asked.get("number"),
+            number=shown(str(asked.get("number"))),
             purpose=asked.get("purpose"),
             first=asked.get("first"),
         )
@@ -40,50 +55,86 @@ class Desk:
         return {"action": "approve", "message": message, "rule_key": rule}
 
     def place(self, args: dict[str, Any], **_: Any) -> str:
-        keys = {}
-        for vendor, variable in self._settings.keys.items():
-            if not (key := get_secret(variable)):
-                return _failed(f"the environment has no {variable}")
-            keys[vendor] = key
         chat = get_session_env("HERMES_SESSION_KEY")
-        job = Job(
-            str(uuid.uuid4()), args["number"], args["purpose"], args["first"], chat
-        )
+        job = Job(plain(args["number"]), args["purpose"], args["first"], chat)
         placed: Future[None] = Future()
-        context = contextvars.copy_context()
-        threading.Thread(
-            target=context.run, args=(self._work, job, keys, placed), daemon=True
-        ).start()
-        if (failure := placed.exception()) is not None:
-            return _failed(_why(failure))
+        if (here := resident_at(self._settings.socket)) is not None:
+            working = self._work(job, {}, here, placed)
+            asyncio.run_coroutine_threadsafe(working, here.loop)
+        else:
+            try:
+                keys = read_keys(self._settings)
+            except Missing as missing:
+                return _failed(str(missing))
+            context = contextvars.copy_context()
+            work = partial(asyncio.run, self._work(job, keys, None, placed))
+            threading.Thread(target=context.run, args=(work,), daemon=True).start()
+        try:
+            failure = placed.exception()
+        except CancelledError:
+            return _failed("the gateway stopped")
+        if failure is not None:
+            return _failed(reason(failure))
         return json.dumps({"status": "dialing"})
 
     def end(self, args: dict[str, Any], **_: Any) -> str:
         return json.dumps({"status": "hanging up"})
 
-    def _work(self, job: Job, keys: dict[str, str], placed: Future[None]) -> None:
+    async def _work(
+        self,
+        job: Job,
+        keys: dict[str, str],
+        here: Resident | None,
+        placed: Future[None],
+    ) -> None:
+        settings = self._settings
         try:
-            ended = asyncio.run(hold(job, self._settings, keys, placed))
+            async with (
+                line_of_one_call(settings.socket, keys)
+                if here is None
+                else nullcontext(here.line)
+            ) as line:
+                line.takes_a_call()
+
+                async def begin() -> tuple[str, Feed]:
+                    key, brief = str(uuid.uuid4()), settings.brief(job.first)
+                    call = await line.dial(key, job.number, brief)
+                    placed.set_result(None)
+                    return call
+
+                outcome = await carry(self._talk(job), line, begin)
         except Exception as failure:  # noqa: BLE001
             if not placed.done():
                 placed.set_exception(failure)
                 return
-            ended = {"why": "lost", "detail": _why(failure), "record": []}
+            outcome = Outcome("lost", reason(failure), [])
+        finally:
+            placed.cancel()
+        await self._tells(job, outcome)
+
+    def _talk(self, job: Job) -> Talk:
+        settings = self._settings
+        return Talk(
+            profile=settings.profile,
+            toolsets=(LINE, *settings.toolsets),
+            prompt=settings.texts["brief"].format(
+                number=job.number, purpose=job.purpose, first=job.first
+            ),
+            texts=settings.texts,
+            wants_account=False,
+        )
+
+    async def _tells(self, job: Job, outcome: Outcome) -> None:
         result = self._settings.texts["result"].format(
             number=job.number,
             purpose=job.purpose,
-            why=ended["why"],
-            detail=ended["detail"] or "",
-            record="\n".join(f"{one['who']}: {one['text']}" for one in ended["record"]),
+            why=outcome.why,
+            detail=outcome.detail,
+            record="\n".join(f"{one['who']}: {one['text']}" for one in outcome.record),
         )
-        if not self._ctx.inject_message(result, session_key=job.chat):
+        injects = partial(self._ctx.inject_message, result, session_key=job.chat)
+        if not await asyncio.to_thread(injects):
             log.error("the chat that asked for a call did not take its result")
-
-
-def _why(failure: BaseException) -> str:
-    while isinstance(failure, BaseExceptionGroup):
-        failure = failure.exceptions[0]
-    return str(failure) or type(failure).__name__
 
 
 def _failed(why: str) -> str:
@@ -119,3 +170,14 @@ def register(ctx: Any) -> None:
         default_platforms=("nowhere",),
     )
     ctx.register_hook("pre_tool_call", desk.confirm)
+    if (incoming := settings.incoming) is not None:
+        ctx.register_platform(
+            name=NAME,
+            label="Phone calls",
+            adapter_factory=lambda config: CallAdapter(
+                config, ctx.state, settings, incoming
+            ),
+            check_fn=lambda: True,
+            is_connected=lambda config: True,
+            allow_update_command=False,
+        )

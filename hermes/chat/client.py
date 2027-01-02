@@ -185,6 +185,12 @@ class Names:
         if path.exists():
             self.rooms = json.loads(path.read_text())
 
+    def room(self, name: str) -> str:
+        room = self.rooms.get(name, name)
+        if room is None:
+            raise Refused(404, "no_chat_has_the_alias")
+        return room
+
     def give(self, name: str, room: str | None) -> None:
         rooms = self.rooms | {name: room}
         _write(self.path, json.dumps(rooms))

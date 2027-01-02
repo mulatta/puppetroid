@@ -1,8 +1,8 @@
 name: puppetroid-call
 version: 0.1.0
 description: >
-  Places the phone calls that a chat asks for and holds the talk, through
-  puppetroid's voice program.
+  Places the phone calls that a chat asks for, answers those that come in, and
+  holds the talk, through puppetroid's voice program.
 provides_tools:
   - call_place
   - call_end

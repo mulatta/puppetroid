@@ -7,16 +7,21 @@ import yaml
 from call import register
 from call.settings import Unset, read
 from fakehermes import Context
-from support import FIRST, NUMBER, PURPOSE, SETTINGS
+from support import FIRST, INCOMING, NUMBER, PURPOSE, SETTINGS
 
 CODE = Path(__file__).resolve().parent.parent
 MANIFEST = yaml.safe_load((CODE.parent / "puppetroid-call/plugin.yaml").read_text())
 HERMES = {
-    "agent.secret_scope": {"get_secret"},
+    "agent.context_references": {"inert_references"},
+    "gateway.config": {"Platform", "PlatformConfig", "load_gateway_config"},
+    "gateway.platform_registry": {"PlatformEntry", "platform_registry"},
+    "gateway.platforms._shared": {"get_scoped_secret"},
+    "gateway.platforms.base": {"BasePlatformAdapter", "SendResult"},
     "gateway.session_context": {"get_session_env"},
     "hermes_cli.chat_launch": {"hermes_command"},
     "hermes_cli.profiles": {"get_profile_dir"},
     "hermes_constants": {"get_hermes_home"},
+    "hermes_time": {"get_timezone"},
 }
 
 
@@ -41,9 +46,22 @@ class Plugin(unittest.IsolatedAsyncioTestCase):
         args = {"number": NUMBER, "purpose": PURPOSE, "first": FIRST}
         first, second = (confirm(tool_name="call_place", args=args) for _ in range(2))
         self.assertEqual(first["action"], "approve")
-        self.assertEqual(first["message"], f"Dial {NUMBER} for {PURPOSE}? {FIRST}")
+        self.assertEqual(first["message"], f"Dial +1555 0100 for {PURPOSE}? {FIRST}")
         self.assertNotEqual(first["rule_key"], second["rule_key"])
         self.assertIsNone(confirm(tool_name="call_end", args={}))
+
+    async def test_the_number_is_shown_in_groups_and_any_other_text_as_it_is(self):
+        confirm = self.registered(SETTINGS).hooks["pre_tool_call"]
+        for number, shown in (
+            ("+821000000001", "+8210 0000 0001"),
+            ("+82 10-0000-0001", "+8210 0000 0001"),
+            ("010.0000.0001", "010 0000 0001"),
+            ("112", "112"),
+            ("the shop", "the shop"),
+        ):
+            args = {"number": number, "purpose": PURPOSE, "first": FIRST}
+            asked = confirm(tool_name="call_place", args=args)["message"]
+            self.assertEqual(asked, f"Dial {shown} for {PURPOSE}? {FIRST}")
 
     async def test_a_setting_that_is_missing_or_wrong_is_named(self):
         texts = {"heard": "{herd}", "herd": "Heard."}
@@ -56,6 +74,47 @@ class Plugin(unittest.IsolatedAsyncioTestCase):
         self.assertTrue(
             line.endswith(": confirm, goodbye, profile, texts.heard, texts.herd"), line
         )
+
+    async def test_what_is_wrong_with_incoming_is_named(self):
+        chat = INCOMING["chat"]
+        for wrong, named in (
+            ("yes", "incoming"),
+            ({}, "incoming.first, incoming.purpose, incoming.chat"),
+            (INCOMING | {"first": " "}, "incoming.first"),
+            (INCOMING | {"goodbye": ""}, "incoming.goodbye"),
+            (INCOMING | {"toolsets": ["web"]}, "incoming.toolsets"),
+            (INCOMING | {"chat": "me"}, "incoming.chat"),
+            (INCOMING | {"chat": {"chat_id": 1}}, "incoming.chat.chat_id, .*platform"),
+            (INCOMING | {"chat": chat | {"thread": "1"}}, "incoming.chat.thread"),
+        ):
+            settings = SETTINGS | {"profile": "phone", "incoming": wrong}
+            with (
+                self.subTest(named=named, wrong=wrong),
+                self.assertRaisesRegex(Unset, f"^{named}$"),
+            ):
+                read(settings.get)
+
+    async def test_answering_needs_a_profile_named(self):
+        with self.assertLogs("call", "ERROR") as logs:
+            chat = self.registered(SETTINGS | {"incoming": INCOMING, "profile": None})
+        self.assertTrue(logs.output[0].endswith(": profile"), logs.output[0])
+        self.assertEqual((chat.tools, chat.platforms), ({}, {}))
+
+    async def test_the_profile_that_answers_may_be_the_one_of_the_chat(self):
+        settings = {"incoming": INCOMING, "profile": Context.profile_name}
+        chat = self.registered(SETTINGS | settings)
+        self.assertEqual(list(chat.platforms), ["puppetroid-call"])
+
+    async def test_without_incoming_nothing_starts_with_the_gateway(self):
+        self.assertEqual(self.registered(SETTINGS).platforms, {})
+
+    async def test_incoming_has_a_goodbye_of_its_own_or_the_common_one(self):
+        for more, goodbye in (
+            ({}, SETTINGS["goodbye"]),
+            ({"goodbye": "Until later."}, "Until later."),
+        ):
+            settings = SETTINGS | {"profile": "phone", "incoming": INCOMING | more}
+            self.assertEqual(read(settings.get).incoming.goodbye, goodbye)
 
     async def test_a_text_of_the_settings_replaces_the_one_of_the_plugin(self):
         chat = self.registered(SETTINGS)
@@ -77,14 +136,23 @@ class Plugin(unittest.IsolatedAsyncioTestCase):
             ):
                 read((SETTINGS | {"opening": {"after": after}}).get)
 
-    async def test_the_example_of_the_readme_is_complete(self):
+    async def test_the_examples_of_the_readme_are_complete(self):
         readme = (CODE / "README.md").read_text()
-        example = yaml.safe_load(readme.split("```yaml\n")[1].split("```")[0])
-        entry = example["plugins"]["entries"][MANIFEST["name"]]
-        self.assertTrue(entry["allow_gateway_injection"])
-        chat = self.registered(entry["settings"])
-        self.assertEqual(sorted(chat.tools), sorted(MANIFEST["provides_tools"]))
-        self.assertEqual(list(chat.hooks), MANIFEST["provides_hooks"])
+        placing, answering, phone = (
+            yaml.safe_load(one.split("```")[0])["plugins"]["entries"][MANIFEST["name"]]
+            for one in readme.split("```yaml\n")[1:]
+        )
+        for entry, platforms in (
+            (placing, []),
+            (answering, [MANIFEST["name"]]),
+            (phone, []),
+        ):
+            chat = self.registered(entry["settings"])
+            self.assertEqual(sorted(chat.tools), sorted(MANIFEST["provides_tools"]))
+            self.assertEqual(list(chat.hooks), MANIFEST["provides_hooks"])
+            self.assertEqual(list(chat.platforms), platforms)
+        self.assertTrue(placing["allow_gateway_injection"])
+        self.assertTrue(answering["allow_gateway_injection"])
 
     def test_it_imports_only_public_names_of_hermes(self):
         found = {}

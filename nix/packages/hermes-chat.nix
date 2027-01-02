@@ -13,12 +13,20 @@ stdenvNoCC.mkDerivation {
 
   src = lib.fileset.toSource {
     root = ../../.;
-    fileset = lib.fileset.unions [
-      ../../contract/public/chat-api.json
-      ../../hermes/chat
-      ../../hermes/puppetroid-kakaotalk
-      ../../hermes/puppetroid-sms
-    ];
+    fileset = lib.fileset.unions (
+      [
+        ../../contract/public/chat-api.json
+        ../../hermes/chat
+        ../../hermes/puppetroid-kakaotalk
+        ../../hermes/puppetroid-sms
+      ]
+      ++ lib.optionals (hermes-agent != null) [
+        ../../contract/public/voice-api.json
+        ../../hermes/call
+        ../../hermes/puppetroid-call
+        ../../tests/voice/session/voice_contract.py
+      ]
+    );
   };
 
   nativeCheckInputs = [

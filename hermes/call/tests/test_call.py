@@ -59,6 +59,10 @@ class Talk(CallCase):
         turn = await self.asks("Hello?")
         self.assertRegex(turn.text, r'"Good".*\nHello\?$')
 
+    async def test_what_the_person_says_runs_no_command_and_reads_no_file(self):
+        turn = await self.asks(" /new @file:notes")
+        self.assertEqual(turn.text, "\uff0fnew \uff20file:notes")
+
     async def test_an_interruption_stops_the_turn_and_the_model_learns_what_was_heard(
         self,
     ):
@@ -125,6 +129,7 @@ class Talk(CallCase):
     async def test_the_gateway_closes_the_connection(self):
         await self.gateway.socket.close()
         await soon(self.voice.hung_up.wait())
+        await self.voice.ended("agent")
         _, result = await self.result()
         self.assertIn(": lost ", result)
 
@@ -139,6 +144,15 @@ class OtherProfile(CallCase):
         await self.voice.ended("hung_up")
         chat, _ = await self.result()
         self.assertEqual(chat, "chat-1")
+
+
+class Number(CallCase):
+    async def test_the_number_that_was_shown_is_dialed(self):
+        told = await self.chat.call(
+            "call_place", number="+1 (555) 0100", purpose=PURPOSE, first=FIRST
+        )
+        self.assertEqual(told, {"status": "dialing"})
+        self.assertEqual(self.voice.dialed["number"], NUMBER)
 
 
 class NoCall(CallCase):
