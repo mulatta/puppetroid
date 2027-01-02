@@ -13,7 +13,7 @@ class Voice:
     def __init__(self):
         self.misfits, self.run = [], "run-1"
         self.keys = self.dialed = self.incoming = None
-        self.refusal = None
+        self.refusal, self.tells_time = None, True
         self.agents = 0
         self._told = []
         self._news = asyncio.Event()
@@ -47,10 +47,18 @@ class Voice:
         self._over, self._turn, self._record = set(), 0, []
         self._is_on = False
 
-    async def comes_in(self, number="+821000000001"):
+    async def goes_unanswered(self, why, detail=None, number="+821000000001"):
+        await self._is_ready()
+        self._begins("incoming", number)
+        self._tells_call("ended", why, detail)
+
+    async def _is_ready(self):
         async with asyncio.timeout(20):
             while not (self._stream and self.incoming):
                 await asyncio.sleep(0.01)
+
+    async def comes_in(self, number="+821000000001"):
+        await self._is_ready()
         self._begins("incoming", number)
         self.said[0] = self.incoming["first"]
         self._tells_call("ringing")
@@ -133,6 +141,8 @@ class Voice:
         told["seq"] = len(self._told) + 1
         if not fits(told, EVENTS[name]):
             self.misfits.append((name, told))
+        if not self.tells_time:
+            told.pop("time", None)
         self._told.append((name, told))
         self._news.set()
 

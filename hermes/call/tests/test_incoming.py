@@ -1,6 +1,7 @@
 import asyncio
 import json
 import unittest
+from datetime import UTC, datetime
 from unittest.mock import patch
 
 from call import register
@@ -99,6 +100,39 @@ class Answered(PhoneCase):
         self.voice._tells("heard", call="call-99", turn=1, text="No.", whole=False)
         await self.answers(turn, "Who is calling?")
         self.assertEqual((await self.asks("Lee.")).text, "Lee.")
+
+
+class Unanswered(PhoneCase):
+    async def test_a_call_that_nobody_answered_is_told_without_a_session(self):
+        for why, detail, named in (
+            ("not_answered", "stt", "did not work"),
+            ("missed", None, "stopped while the phone rang"),
+        ):
+            with self.subTest(why=why):
+                await self.voice.goes_unanswered(why, detail, CALLER)
+                message = await self.message()
+                first, reason = message.split("\n")
+                self.assertEqual(first, f"[Call] 2027-01-01 01:00, {CALLER}")
+                self.assertIn(named, reason)
+                self.assertIn("a person", reason)
+        await self.nothing_more()
+        self.assertEqual(self.gateway.sessions, [])
+
+    async def test_a_caller_who_gave_up_before_the_answer_is_told(self):
+        await self.voice.goes_unanswered("hung_up", "remote", CALLER)
+        message = await self.message()
+        self.assertIn("The caller hung up.", message)
+        self.assertIn(CALLER, message)
+        self.assertEqual(self.gateway.sessions, [])
+
+    async def test_a_program_that_tells_no_time_leaves_it_to_the_clock_here(self):
+        self.voice.tells_time = False
+        before = datetime.now(UTC).replace(second=0, microsecond=0)
+        await self.voice.goes_unanswered("missed")
+        told = (await self.message()).split("] ")[1][:16]
+        at = datetime.strptime(told, "%Y-%m-%d %H:%M").replace(tzinfo=UTC)
+        self.assertLessEqual(before, at)
+        self.assertLessEqual(at, datetime.now(UTC))
 
 
 class Toolsets(PhoneCase):
@@ -279,6 +313,23 @@ class Restarted(PhoneCase):
             self.assertIn(ACCOUNT, await self.message())
         await self.nothing_more()
         self.assertEqual(self.state.get("incoming")["calls"], {})
+
+    async def test_a_message_that_comes_again_after_a_restart_is_the_same(self):
+        self.owner.takes_in_silence = True
+        self.voice.tells_time = False
+        await self.voice.comes_in()
+        await self.answers(await self.asks("This is Lee."), "Fine.")
+        await self.voice.ended("hung_up")
+        with patch("call.resident.AGAIN_S", ()), self.assertLogs("call", "ERROR"):
+            await self.accounts(ACCOUNT)
+            first = await self.message()
+            await asyncio.sleep(0.2)
+        self.owner.takes_in_silence = False
+        await self.stops()
+        with patch("time.time", lambda: 0):
+            await self.starts()
+            self.assertEqual(await self.message(), first)
+        await self.nothing_more()
 
     async def test_a_reason_that_repeats_the_account_is_not_logged(self):
         self.owner.failures = [f"cannot send: {ACCOUNT}"] * 9

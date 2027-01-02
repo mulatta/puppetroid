@@ -19,6 +19,7 @@ NOTE = "incoming"
 AGAIN_S = (5, 30, 120, 600, 1800)
 HERMES_S = 2
 LONGEST_S = 60
+UNANSWERED = ("not_answered", "missed")
 
 log = logging.getLogger(__name__)
 
@@ -91,7 +92,8 @@ class Resident:
             self.line.leaves("the gateway stopped")
 
     def _comes_in(self, told: dict[str, Any]) -> Feed:
-        kept = Kept(told["number"], time.time(), told["seq"] - 1, Feed())
+        at = told.get("time", time.time())
+        kept = Kept(told["number"], at, told["seq"] - 1, Feed())
         self._calls[told["id"]] = kept
         self._begins(self._answers(told["id"], kept))
         return kept.feed
@@ -153,26 +155,30 @@ class Resident:
 
     async def _recalls(self, talk: Talk, ended: dict[str, Any]) -> Outcome:
         account = ""
-        try:
-            account = await told_again(talk, ended["record"])
-        except Exception as failure:  # noqa: BLE001
-            log.warning("no session wrote the account of a call: %s", reason(failure))
+        if said_by("person", ended["record"]):
+            try:
+                account = await told_again(talk, ended["record"])
+            except Exception as failure:  # noqa: BLE001
+                why = reason(failure)
+                log.warning("no session wrote the account of a call: %s", why)
         detail = ended["detail"] or ""
         return Outcome(ended["why"], detail, ended["record"], account)
 
     def _report(self, kept: Kept, number: str, outcome: Outcome) -> str:
         texts, words = self._settings.texts, said_by("person", outcome.record)
+        why = texts.get(f"ended_{outcome.why}", texts["ended_phone"])
+        told = {
+            "time": f"{datetime.fromtimestamp(kept.at, get_timezone()):%Y-%m-%d %H:%M}",
+            "number": number,
+            "why": why.format(detail=outcome.detail).strip(),
+        }
+        if outcome.why in UNANSWERED:
+            return texts["unanswered"].format(**told)
         quoted = "\n".join(f"> {one}" for one in words)
         account = outcome.account.strip() or (
             texts["quoted"].format(words=quoted) if words else texts["silent"]
         )
-        why = texts.get(f"ended_{outcome.why}", texts["ended_phone"])
-        return texts["report"].format(
-            time=f"{datetime.fromtimestamp(kept.at, get_timezone()):%Y-%m-%d %H:%M}",
-            number=number,
-            why=why.format(detail=outcome.detail).strip(),
-            account=account,
-        )
+        return texts["report"].format(**told, account=account)
 
     async def _sends(self, id: str, kept: Kept, unsent: list[str]) -> None:
         waits = iter(AGAIN_S)

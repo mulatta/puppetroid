@@ -92,6 +92,10 @@ TEXTS = {
         " nothing.\n"
         "{account}",
     ),
+    "unanswered": Text(
+        ("time", "number", "why"),
+        "[Call] {time}, {number}\n{why}",
+    ),
     "hidden": Text((), "a hidden number"),
     "quoted": Text(
         ("words",),
@@ -110,6 +114,16 @@ TEXTS = {
     ),
     "ended_stopped": Text(("detail",), "The voice program was stopped."),
     "ended_phone": Text(("detail",), "The phone ended the call. {detail}"),
+    "ended_not_answered": Text(
+        ("detail",),
+        "The agent did not answer, because hearing or speaking did not work. The phone"
+        " rang on, and a person may have taken the call. {detail}",
+    ),
+    "ended_missed": Text(
+        ("detail",),
+        "The voice program stopped while the phone rang, so the agent did not answer."
+        " Nobody knows whether a person took the call.",
+    ),
     "ended_lost": Text(("detail",), "The call broke off. {detail}"),
     "result": Text(
         ("number", "purpose", "why", "detail", "record"),

@@ -80,8 +80,10 @@ Anybody can call, and a number can be forged. So a caller gets no more than a ta
 
 ### What reaches the chat
 
-The chat gets the time, the number, why the call ended, and the account. The message says
-that these are the words of the caller and that nobody checked them.
+The chat gets the time at which the phone rang, the number, why the call ended, and the
+account. The message says that these are the words of the caller and that nobody checked
+them. For a call that the agent did not answer, the message has the time, the number and
+the reason, and no session of Hermes starts.
 
 - It is a text that the plugin sends, and no answer of the chat's model. It starts no turn,
   and the chat's session does not hold it. When you ask the chat about a call, paste the
@@ -91,7 +93,7 @@ that these are the words of the caller and that nobody checked them.
   2 minutes, 10 minutes and 30 minutes. Then it writes one line into the log and tries
   again at the next start of the gateway.
 - When the gateway dies in the moment after the chat took a message, the message can come
-  a second time.
+  a second time. The text is the same then, with the same time.
 
 ### When a program stops
 
@@ -104,6 +106,7 @@ the account.
 | The connection, for less than 3 seconds | It goes on in the same session |
 | The gateway | The voice program says the goodbye after 3 seconds and hangs up. The chat gets the account when the gateway is back |
 | The voice program | It is over. The chat reads that it broke off, and what was said until then |
+| The voice program, while the phone rings | When the phone still rings at its next start, the call is answered. Otherwise the chat reads then that the agent missed it. Nobody knows whether a person took the call |
 | The session of Hermes, or none can be opened | The plugin hangs up, and the voice program says the goodbye. The chat gets the words of the caller |
 
 While the voice program is away, the plugin tries again after half a second, and then
@@ -159,10 +162,11 @@ These texts are for the person in the chat that `incoming` names, and no model r
 | Text | Takes | What the person reads |
 | --- | --- | --- |
 | `report` | `{time}`, `{number}`, `{why}`, `{account}` | The message about a call |
+| `unanswered` | `{time}`, `{number}`, `{why}` | The message about a call that the agent did not answer |
 | `hidden` | | In place of a number that is hidden |
 | `quoted` | `{words}` | In place of an account that the session did not write |
 | `silent` | | In place of an account when the caller said nothing |
-| `ended_hung_up`, `ended_agent`, `ended_time`, `ended_taken`, `ended_quiet`, `ended_agent_silent`, `ended_agent_gone`, `ended_voice_failed`, `ended_stopped`, `ended_phone` | `{detail}` | Why the call ended, for each [reason of the API](../../docs/reference/voice-api.md#values-of-why). `{detail}` is a word more about it |
+| `ended_hung_up`, `ended_agent`, `ended_time`, `ended_taken`, `ended_quiet`, `ended_agent_silent`, `ended_agent_gone`, `ended_voice_failed`, `ended_stopped`, `ended_phone`, `ended_not_answered`, `ended_missed` | `{detail}` | Why the call ended, for each [reason of the API](../../docs/reference/voice-api.md#values-of-why). `{detail}` is a word more about it |
 | `ended_lost` | `{detail}` | The same, when a connection broke |
 
 In a text that takes names, write `{{` for a brace.
