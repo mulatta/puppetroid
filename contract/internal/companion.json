@@ -50,6 +50,7 @@
       "last": true
     },
     { "type": "clear", "streams": ["f1", "f2"] },
+    { "type": "withdraw", "id": "w1" },
     {
       "type": "read",
       "id": "q1",
@@ -73,7 +74,7 @@
       "type": "hello",
       "token": "token",
       "session": "s1",
-      "version": 14,
+      "version": 15,
       "dropped": 0
     },
     {
@@ -251,6 +252,11 @@
       "detail": "ActivityNotFoundException"
     },
     { "type": "fetched", "stream": "0123456789abcdef0123456789abcdef" },
+    {
+      "type": "withdrawn",
+      "id": "w1",
+      "streams": ["0123456789abcdef0123456789abcdef"]
+    },
     {
       "type": "calls",
       "calls": [

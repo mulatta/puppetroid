@@ -652,6 +652,10 @@ for each file, when Android has asked it for every byte of the file on behalf of
 app that got the share. The owner reads over a `fetched` whose `stream` is already
 cleared, because the app can finish a file that it opened before.
 
+`withdraw` from the owner and `withdrawn` from the companion came with link version 15 and
+versionCode 22. The owner sends one when a client takes the phone, unless it knows
+that no share may still give a file to an app.
+
 A `dial` has the `number` and the `request`, 32 hex digits. The companion answers
 with one `result`. `executed` says that Android took the request and not that a
 call exists, so the owner waits for a `call` line with the `request`. A `failed`

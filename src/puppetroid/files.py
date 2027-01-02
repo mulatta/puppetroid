@@ -1,6 +1,6 @@
 import base64
 import hashlib
-from collections.abc import Mapping
+from collections.abc import Container, Mapping
 from dataclasses import dataclass, field
 from typing import Any
 
@@ -93,6 +93,11 @@ class Files:
         if self.held.get(id) is file:
             self.held[id] = Lost(file.link, file.stream, file.size)
         return lost()
+
+    def withdraw(self, streams: Container[str]) -> None:
+        for id, file in self.held.items():
+            if file.stream in streams:
+                self.held[id] = Lost(file.link, file.stream, file.size)
 
     def lose_all(self) -> None:
         self.held = {

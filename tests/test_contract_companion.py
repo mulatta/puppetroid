@@ -166,6 +166,12 @@ class Owner(unittest.IsolatedAsyncioTestCase):
             sent.append(request)
             phone.send(type="result", id=request["id"], outcome=outcome)
             await running
+        withdrawing = asyncio.create_task(self.owner.withdraw())
+        request = await received(phone)
+        sent.append(request)
+        (withdrawn,) = examples("withdrawn")
+        phone.send(**withdrawn | {"id": request["id"]})
+        self.assertEqual(await withdrawing, withdrawn["streams"])
         phone.close()
         phone = await self.up()
         sent += [await received(phone), await received(phone)]

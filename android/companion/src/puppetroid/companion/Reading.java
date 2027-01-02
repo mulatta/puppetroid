@@ -28,12 +28,16 @@ final class Reading extends ProxyFileDescriptorCallback {
 
     @Override
     public int onRead(long offset, int size, byte[] data) throws ErrnoException {
-        int got = 0;
+        int got;
         try {
-            in.seek(offset);
-            for (int n = 0; n >= 0 && got < size; n = in.read(data, got, size - got)) {
-                got += n;
-            }
+            got = file.read(() -> {
+                int read = 0;
+                in.seek(offset);
+                for (int n = 0; n >= 0 && read < size; n = in.read(data, read, size - read)) {
+                    read += n;
+                }
+                return read;
+            });
         } catch (IOException e) {
             throw new ErrnoException("read", OsConstants.EIO, e);
         }

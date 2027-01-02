@@ -34,6 +34,10 @@ public final class Share extends Activity {
         if (!getSystemService(PowerManager.class).isInteractive()) {
             return failed(id, "asleep");
         }
+        return Shelf.sharing(() -> started(id, share));
+    }
+
+    private JSONObject started(String id, JSONObject share) throws JSONException {
         JSONArray files = share.getJSONArray("files");
         ArrayList<Uri> uris = new ArrayList<>();
         for (int i = 0; i < files.length(); i++) {

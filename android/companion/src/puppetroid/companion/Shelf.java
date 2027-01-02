@@ -14,12 +14,15 @@ import java.util.HashSet;
 import java.util.List;
 import java.util.Map;
 import java.util.Set;
+import java.util.WeakHashMap;
 import java.util.concurrent.ConcurrentHashMap;
+import org.json.JSONArray;
 import org.json.JSONException;
 import org.json.JSONObject;
 
 final class Shelf {
     private static final Map<String, Whole> WHOLE = new ConcurrentHashMap<>();
+    private static final Map<Whole, String> OFFERED = new WeakHashMap<>();
 
     static final class Whole {
         final File file;
@@ -27,12 +30,32 @@ final class Shelf {
         final Fetched fetched;
         volatile String name;
         volatile String mime;
+        private boolean withdrawn;
 
         Whole(File file, long size) {
             this.file = file;
             this.size = size;
             fetched = new Fetched(size);
         }
+
+        synchronized int read(Reads from) throws IOException {
+            if (withdrawn) {
+                throw new IOException("the file was withdrawn");
+            }
+            return from.read();
+        }
+
+        private synchronized void withdraw() {
+            withdrawn = true;
+        }
+    }
+
+    interface Reads {
+        int read() throws IOException;
+    }
+
+    interface Starts {
+        JSONObject start() throws JSONException;
     }
 
     private static final class Arriving {
@@ -106,6 +129,25 @@ final class Shelf {
         clear(List.copyOf(whole));
     }
 
+    static JSONObject sharing(Starts share) throws JSONException {
+        synchronized (OFFERED) {
+            return share.start();
+        }
+    }
+
+    JSONObject withdraw(String id) throws JSONException {
+        Set<String> streams = new HashSet<>();
+        synchronized (OFFERED) {
+            for (Map.Entry<Whole, String> offered : OFFERED.entrySet()) {
+                offered.getKey().withdraw();
+                streams.add(offered.getValue());
+            }
+            OFFERED.clear();
+        }
+        clear(streams);
+        return new JSONObject().put("type", "withdrawn").put("id", id).put("streams", new JSONArray(streams));
+    }
+
     static Whole whole(String stream) {
         Whole file = stream == null ? null : WHOLE.get(stream);
         return file == null || file.file.length() != file.size ? null : file;
@@ -118,6 +160,7 @@ final class Shelf {
         }
         file.name = name;
         file.mime = mime;
+        OFFERED.put(file, stream);
         return Files.uri(stream, name);
     }
 

@@ -219,6 +219,8 @@ final class Link {
                     cleared.add(streams.getString(i));
                 }
                 shelf.clear(cleared);
+            } else if (type.equals("withdraw")) {
+                send(shelf.withdraw(message.getString("id")));
             } else if (type.equals("read")) {
                 String id = message.getString("id");
                 JSONObject after = message.getJSONObject("after");

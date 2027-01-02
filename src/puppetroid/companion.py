@@ -19,6 +19,7 @@ from .adb import Adb, connect
 from .audio import UNATTENDED, CallAudio, Cause, Line, State, Talk, Turn
 from .audit import Audit, CallEvent, CallRecord, LinkRecord
 from .config import DialLimits, MediaLimits
+from .cut import NotRun, unless_cut
 from .files import Files, Ready, Shelf, lost
 from .model import COMPANION, Finding
 from .peer import AdapterUser, label
@@ -32,7 +33,7 @@ if TYPE_CHECKING:
     from .helper import AudioLink
 
 NAME = "puppetroid-"
-VERSION = 14
+VERSION = 15
 MAX_LINE = 262144
 PERIOD = 2
 SILENCE = 6
@@ -486,6 +487,7 @@ class Companion:
         self.keys: dict[str, dict[str, str]] = {}
         self.removed: set[str] = set()
         self.failure = ""
+        self.may_go_on = True
 
     async def run(self, open: Opener) -> None:
         while True:
@@ -637,6 +639,11 @@ class Companion:
                     reason = _field(message, "reason", str)
                     if reason not in SHARE_REASONS:
                         raise LinkError(f"shared: unknown reason {reason!r}")
+                self._answer(up, message)
+            case "withdrawn":
+                streams = _field(message, "streams", list)
+                if not all(isinstance(stream, str) for stream in streams):
+                    raise LinkError("withdrawn: a stream is not a string")
                 self._answer(up, message)
             case "fetched":
                 _settle(up.fetches.get(_field(message, "stream", str)), True)
@@ -1055,7 +1062,10 @@ class Companion:
         link = self._shown(session, key)
         if not isinstance(link, Up):
             return link
-        return await _result(link, {"type": "act", "key": key, "action": action})
+        outcome = await _result(link, {"type": "act", "key": key, "action": action})
+        if outcome == UNKNOWN:
+            self.may_go_on = True
+        return outcome
 
     def _of(self, session: str, key: str) -> Up | Outcome:
         link = self.link
@@ -1332,6 +1342,7 @@ class Companion:
         self, link: Up, start: Callable[[str], Awaitable[Started]]
     ) -> Outcome:
         id = _awaited(link)
+        self.may_go_on = True
         try:
             match await start(id):
                 case Failed(reason, detail=detail):
@@ -1341,6 +1352,20 @@ class Companion:
                     return _reasoned(await _reply(link, id, "shared", SHARE_TIMEOUT))
         finally:
             link.replies.pop(id, None)
+
+    async def withdraw(self) -> list[str] | None:
+        link = self.link
+        if not self.may_go_on:
+            return []
+        if not isinstance(link, Up):
+            return None
+        answer = await _ask(link, {"type": "withdraw"}, "withdrawn", REPLY_TIMEOUT)
+        if answer is None:
+            return None
+        self.may_go_on = False
+        for stream in answer["streams"]:
+            _settle(link.fetches.pop(stream, None), False)
+        return answer["streams"]
 
     def watch(self, adapter: str) -> asyncio.Queue[Message]:
         queue: asyncio.Queue[Message] = asyncio.Queue()
@@ -1437,8 +1462,8 @@ def _ask(
 async def _reply(link: Up, id: str, answer: str, timeout: float) -> Message | None:
     future = link.replies[id]
     try:
-        message = await asyncio.wait_for(future, timeout)
-    except TimeoutError:
+        message = await unless_cut(asyncio.wait_for(future, timeout))
+    except (TimeoutError, NotRun):
         return None
     finally:
         link.replies.pop(id, None)
