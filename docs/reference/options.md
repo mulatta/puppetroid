@@ -3447,10 +3447,13 @@ keeps running after a
 so that the next such op of any party skips the start\. The server
 also stays until
 [the hold of an agent](\.\./design/screen\.md\#the-hold-of-an-agent)
-ends, and with 0 it stops then\. A lease, a reconcile run, and
-` device.shell ` stop it first\. Android unbinds the accessibility
-services of the phone while the server runs\. To have them bound
-again after each op, set this option and ` holdIdle ` to 0\. It
+ends, and with 0 it stops then\. After the hold, a lease, a reconcile
+run, and ` device.shell ` stop it before these seconds are over\. A
+lease does so at its first op, or at its end when it runs none\.
+Android unbinds the accessibility services of the phone while the
+server runs\. To have them bound again after each op, set this option
+and ` holdIdle ` to 0\. Ops of one adapter that overlap still
+share one server\. It
 belongs to the device, because one server serves every party, so an
 adapter that sets it in ` requires ` fails evaluation and parsing\.
 

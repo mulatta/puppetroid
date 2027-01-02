@@ -274,8 +274,10 @@ lease, starts the uiautomator server unless one runs, runs the op and answers. T
 also begins [the hold of its adapter](#the-hold-of-an-agent), which keeps other parties
 out until the next op. The server stays for as long as the hold lasts, so the next op of
 the hold skips the start. The owner stops it when the hold ends, before the next party
-gets the turn. With the device option `serverIdle`, the server stays for at least that
-many seconds after the op, also when the hold ends earlier. The next op outside a lease,
+gets the turn. A lease that ends the hold is the exception. It stops the server at its
+first op, or at its end when it runs none. With the device option `serverIdle`, the
+server stays for that many seconds after the op, also when the hold ends earlier, unless
+a lease, a reconcile run or a `device.shell` stops it first. The next op outside a lease,
 of any party, then uses it. See [the uiautomator server](#the-uiautomator-server).
 
 Each device counts the writes that ran on it. The count moves by one for each
@@ -786,8 +788,8 @@ link](audio-link.md#pairing) starts one and stops it. A
 runs. A server whose last call was answered then stays, warm, until [the
 hold](#the-hold-of-an-agent) has ended and `serverIdle` seconds have passed
 since the op. `serverIdle` is 0 by default, so the end of the hold stops the
-server. With `holdIdle` at 0 too, a hold ends with its op, and so does the
-server.
+server. With `holdIdle` at 0 too, the server stops after each op, except that
+ops of one adapter that overlap share a hold and its server.
 
 With `serverIdle` above 0 the owner starts a timer of that many seconds after
 the op. Any party that takes the turn cancels the timer. The next op outside a
@@ -799,7 +801,10 @@ first, as they stop any server that may run. A server whose last call got no
 answer, or half of one, may still run that call, so the owner stops it before
 it gives the turn back, also during a hold. To stop a warm server, the owner
 takes the turn and writes a `server` record. Whoever waited for the end of the
-hold gets the turn after that. An owner that stops stops a warm server too.
+hold gets the turn after that. An owner that stops waits for the op that runs and
+then stops the server too, also the one of a lease. It gives up after 10
+seconds, so a phone that does not answer may keep its server until the first
+run of the next owner.
 
 A start goes this way:
 

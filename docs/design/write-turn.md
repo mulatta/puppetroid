@@ -78,7 +78,8 @@ the next writer tries the stop again.
 These failures have fixed exits:
 
 - **The owner restarts.** An owner that stops starts no new run, op, or
-  return home, and leaves the phone to the first run of the next owner. A run
+  return home, and leaves the phone to the first run of the next owner. It waits
+  up to 10 seconds to [stop the server](screen.md#the-uiautomator-server). A run
   that already writes may finish. systemd starts the next owner only after it
   ended every process of the last one. Leases and holds end with their
   connections.

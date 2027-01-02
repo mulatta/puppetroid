@@ -34,8 +34,9 @@ These rules have consequences that the rest of the design follows.
   may ask again, because an end names one call and can end no other.
 - Screen control uses the uiautomator server. It runs from the first screen op
   of a lease to the end of the lease, from a screen op outside a lease to the
-  end of [the hold](screen.md#the-hold-of-an-agent) and for at least
-  `serverIdle` seconds after the op, and while the owner pairs the phone. An
+  end of [the hold](screen.md#the-hold-of-an-agent), and while the owner pairs
+  the phone. With `serverIdle` it stays for that many seconds after an op
+  outside a lease, unless another party stops it first. An
   accessibility service in an app would outlive the host's control and is
   visible to other apps by name, so the design does not use one.
 
