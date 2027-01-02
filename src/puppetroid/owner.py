@@ -131,9 +131,11 @@ FOLDED = 3600
 FOLD_CHECK = 60
 LIST_WAIT = 10
 RETRY = 1
-STOP_WAIT = 10
 TAKE_IDLE = 300
 TAKE_WAIT = 10
+SEND_WAIT = 10
+STOP_WAIT = 10
+SENDS = frozenset({"notifications.act", "share.send"})
 SELECTORS = ("model:", "product:", "device:", "usb:")
 COMMANDS = Path("/run/puppetroid-commands")
 ADB_KEY = "adb-key"
@@ -568,25 +570,38 @@ class Owner:
         for turn in self.turns.values():
             for single in turn.singles():
                 single.answer.set_exception(Stopping("the owner is stopping"))
-        left = [
-            name
-            for name, turn in self.turns.items()
-            if turn.unconfirmed and turn.phone is not None
-        ]
-        await asyncio.gather(*map(self._leave, left))
+            for lease in turn.leases():
+                if lease is not turn.user:
+                    turn.end(lease, "the owner is stopping")
+        self._touch()
+        await asyncio.gather(*map(self._leave, self.turns))
         self.audit.stop()
 
     async def _leave(self, name: str) -> None:
         turn = self.turns[name]
-        with contextlib.suppress(TimeoutError):
-            async with asyncio.timeout(STOP_WAIT) as wait, turn.running:
+        if turn.action is not None and turn.action.op in SENDS:
+            await self._rests(turn, SEND_WAIT)
+        if turn.action is not None:
+            turn.action.stop(Stopping("the owner is stopping"))
+        if not await self._rests(turn, STOP_WAIT) or turn.phone is None:
+            return
+        if turn.started or (name in self.connected and turn.unconfirmed):
+            await self._stop_warm(name, "stopping")
+
+    async def _rests(self, turn: DeviceTurn, seconds: float) -> bool:
+        try:
+            async with asyncio.timeout(seconds), turn.running:
                 lease = turn.user
-                free = contextlib.nullcontext()
-                async with lease.ops if isinstance(lease, Lease) else free:
-                    wait.reschedule(None)
-                    declared = name in self.connected
-                    if turn.serving or (declared and turn.unconfirmed):
-                        await self._stop_warm(name, "stopping")
+                if isinstance(lease, Lease):
+                    async with lease.ops:
+                        return True
+                return True
+        except TimeoutError:
+            return False
+
+    def _starts(self) -> None:
+        if self.stopping:
+            raise Stopping("the owner is stopping")
 
     def longest_leases(self, holder: Peer) -> dict[str, int]:
         return (
@@ -663,6 +678,7 @@ class Owner:
                 self._end_hold(name, why)
 
     async def take(self, name: str, holder: Holder) -> tuple[Hold, str | None]:
+        self._starts()
         turn = self.turns[name]
         hold, cut = turn.hold, None
         if hold is None or not hold.taken or hold.holder != holder:
@@ -757,6 +773,8 @@ class Owner:
 
     async def open_lease(self, lease: Lease, wait: int | None) -> None:
         self.turns[lease.device].ask(lease)
+        if self.stopping:
+            self.end_lease(lease, "the owner is stopping")
         self._advance(lease.device)
         try:
             if wait != 0:
@@ -877,6 +895,7 @@ class Owner:
         while not turn.serving:
             await self._confirm_stop(name)
             check()
+            self._starts()
             turn.server_may_run()
             connection = turn.connection
             await self._write(server.start)
@@ -1030,8 +1049,7 @@ class Owner:
             if after is not None:
                 await after()
 
-        if self.stopping:
-            raise Stopping("the owner is stopping")
+        self._starts()
         scope = SCOPE.get()
         answer = asyncio.get_running_loop().create_future()
         op = None if scope is None else scope.op
@@ -1043,8 +1061,7 @@ class Owner:
     async def _write[**P, T](
         self, work: Callable[P, T], *args: P.args, **kwargs: P.kwargs
     ) -> T:
-        if self.stopping:
-            raise Stopping("the owner is stopping")
+        self._starts()
         return await asyncio.to_thread(work, *args, **kwargs)
 
     async def run_shell(
@@ -1092,6 +1109,7 @@ class Owner:
         async def run() -> T:
             if not turn.serving:
                 await self._confirm_stop(name)
+            self._starts()
             turn.version += 1
             return await send()
 
@@ -1120,8 +1138,7 @@ class Owner:
         return await self._write(plan_device, name, self.devices[name], ends)
 
     async def reconcile_now(self, name: str) -> Asked:
-        if self.stopping:
-            raise Stopping("the owner is stopping")
+        self._starts()
         asked = asyncio.get_running_loop().create_future()
         self.asked.setdefault(name, []).append(asked)
         self.request(name, "cli")
@@ -1134,6 +1151,7 @@ class Owner:
     async def _confirm_stop(self, name: str) -> None:
         turn = self.turns[name]
         while turn.unconfirmed:
+            self._starts()
             turn.server_may_run()
             connection = turn.connection
             await self._write(self.servers[name].stop)

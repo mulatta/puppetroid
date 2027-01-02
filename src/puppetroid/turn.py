@@ -41,6 +41,7 @@ class State(StrEnum):
 
 class Server(StrEnum):
     STOPPED = "stopped"
+    STARTED = "started"
     SERVING = "serving"
     UNKNOWN = "unknown"
 
@@ -284,6 +285,10 @@ class DeviceTurn:
         return self.server is Server.SERVING
 
     @property
+    def started(self) -> bool:
+        return self.server in (Server.STARTED, Server.SERVING)
+
+    @property
     def unconfirmed(self) -> bool:
         return self.server is not Server.STOPPED
 
@@ -300,7 +305,7 @@ class DeviceTurn:
         return True
 
     def server_may_run(self) -> None:
-        self.server = Server.UNKNOWN
+        self.server = Server.STARTED
 
     def server_started(self, connection: int) -> None:
         if connection == self.connection:

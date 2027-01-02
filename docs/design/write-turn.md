@@ -160,9 +160,12 @@ These failures have fixed exits:
 
 - **The owner restarts.** An owner that stops starts no new run, op, or
   return home, and leaves the phone to the first run of the next owner. It waits
-  up to 10 seconds for the op that runs, and then
-  [stops the server](screen.md#the-uiautomator-server). A run
-  that already writes may finish. systemd starts the next owner only after it
+  up to 10 seconds for a `notifications.act` or a `share.send` that runs, because
+  a message that is cut off stays `unknown`. It [cuts off](#what-a-take-stops) any
+  other op and the run that runs, and then
+  [stops the server](screen.md#the-uiautomator-server). It waits no longer than 10
+  seconds for what does not end when it is cut off. So a write that had reached the
+  phone answers `unknown`. systemd starts the next owner only after it
   ended every process of the last one. Leases and holds end with their
   connections.
   The planned handoff stores a handoff, a drain toward one, and `returning`
