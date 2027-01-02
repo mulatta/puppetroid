@@ -4,6 +4,7 @@ import unittest
 from typing import Any
 
 from fakescreen import DUMP
+from test_lease import PLUGGED
 from test_seen import DECLARED, TAP, Seen
 
 
@@ -160,6 +161,16 @@ class ServerIdle(Seen):
                 self.phone.release()
                 await stopping
                 self.assertEqual(self.phone.log[-1], "stop")
+
+    async def test_it_leaves_a_phone_alone_that_came_back_without_a_declaration(self):
+        await self.warmed()
+        self.owner.on_devices({})
+        self.config.write_text(json.dumps({"version": 1, "devices": {}}))
+        self.assertTrue(self.owner.load(), self.owner.config_error)
+        self.owner.on_devices(PLUGGED)
+        self.phone.log.clear()
+        await self.owner.stop()
+        self.assertEqual(self.phone.log, [])
 
 
 if __name__ == "__main__":

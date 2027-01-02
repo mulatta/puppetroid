@@ -513,7 +513,8 @@ class Owner:
                 free = contextlib.nullcontext()
                 async with lease.ops if isinstance(lease, Lease) else free:
                     wait.reschedule(None)
-                    if turn.unconfirmed:
+                    declared = name in self.connected
+                    if turn.serving or (declared and turn.unconfirmed):
                         await self._stop_warm(name, "stopping")
 
     def longest_leases(self, holder: Peer) -> dict[str, int]:
