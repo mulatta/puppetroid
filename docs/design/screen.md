@@ -802,9 +802,10 @@ answer, or half of one, may still run that call, so the owner stops it before
 it gives the turn back, also during a hold. To stop a warm server, the owner
 takes the turn and writes a `server` record. Whoever waited for the end of the
 hold gets the turn after that. An owner that stops waits for the op that runs and
-then stops the server too, also the one of a lease. It gives up after 10
-seconds, so a phone that does not answer may keep its server until the first
-run of the next owner.
+then stops the server too, also the one of a lease. An op that still runs after
+10 seconds keeps its server until the first run of the next owner. Once the owner
+began to stop a server, it waits until the phone answered or an adb command
+reached its time limit.
 
 A start goes this way:
 

@@ -986,18 +986,26 @@ class OwnerStopping(OnePhone):
                 self.assertTrue((await tap)["ok"])
                 self.assertEqual(self.phone.log[2:], ["tap ended", "stop"])
 
-    async def test_a_phone_that_does_not_answer_holds_it_up_no_longer_than_that(self):
+    async def test_an_op_that_gets_no_answer_holds_it_up_no_longer_than_that(self):
         self.enterContext(mock.patch.object(owner_module, "STOP_WAIT", 0.2))
-        for step in ("tap", "stop"):
-            with self.subTest(step=step):
-                await self.asyncSetUp()
-                adapter = await self.leased()
-                self.phone.hold(step)
-                self.start(adapter, "test.call", method="tap", timeout=5)
-                await self.logged("start", "tap")
-                await asyncio.wait_for(self.owner.stop(), 2)
-                self.assertNotIn(f"{step} ended", self.phone.log)
-                self.phone.release()
+        adapter = await self.leased()
+        self.phone.hold("tap")
+        self.start(adapter, "test.call", method="tap", timeout=5)
+        await self.logged("start", "tap")
+        await asyncio.wait_for(self.owner.stop(), 2)
+        self.assertEqual(self.phone.log, ["start", "tap"])
+
+    async def test_it_waits_for_a_stop_of_the_server_that_began(self):
+        self.enterContext(mock.patch.object(owner_module, "STOP_WAIT", 0.1))
+        adapter = await self.leased()
+        await adapter.call("test.call", method="tap", timeout=5)
+        self.phone.hold("stop")
+        stopping = asyncio.create_task(self.owner.stop())
+        await asyncio.sleep(0.4)
+        self.assertFalse(stopping.done())
+        self.phone.release()
+        await stopping
+        self.assertEqual(self.phone.log, ["start", "tap", "stop", "stop ended"])
 
     async def test_a_phone_that_is_away_does_not_hold_it_up(self):
         adapter = await self.leased()
@@ -1005,6 +1013,8 @@ class OwnerStopping(OnePhone):
         self.phone.plugged = False
         self.owner.on_devices({})
         await adapter.call("lease.close")
+        await self.until(lambda: self.status()["findings"] != [])
+        await asyncio.sleep(0.05)
         await asyncio.wait_for(self.owner.stop(), 2)
 
     async def test_a_run_that_waits_for_the_stop_does_not_start(self):

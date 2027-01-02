@@ -496,20 +496,25 @@ class Owner:
         for turn in self.turns.values():
             for single in turn.singles():
                 single.answer.set_exception(Stopping("the owner is stopping"))
-        left = [n for n in self.connected if self.turns[n].unconfirmed]
-        with contextlib.suppress(TimeoutError):
-            async with asyncio.timeout(STOP_WAIT):
-                await asyncio.gather(*map(self._leave, left))
+        ready = self.ready or ()
+        left = [
+            name
+            for name, turn in self.turns.items()
+            if turn.unconfirmed and credential.serial(name) in ready
+        ]
+        await asyncio.gather(*map(self._leave, left))
         self.audit.stop()
 
     async def _leave(self, name: str) -> None:
         turn = self.turns[name]
-        async with turn.running:
-            lease = turn.user
-            ops = lease.ops if isinstance(lease, Lease) else contextlib.nullcontext()
-            async with ops:
-                if turn.unconfirmed:
-                    await self._stop_warm(name, "stopping")
+        with contextlib.suppress(TimeoutError):
+            async with asyncio.timeout(STOP_WAIT) as wait, turn.running:
+                lease = turn.user
+                free = contextlib.nullcontext()
+                async with lease.ops if isinstance(lease, Lease) else free:
+                    wait.reschedule(None)
+                    if turn.unconfirmed:
+                        await self._stop_warm(name, "stopping")
 
     def longest_leases(self, holder: Peer) -> dict[str, int]:
         return (

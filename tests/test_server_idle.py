@@ -3,6 +3,7 @@ import json
 import unittest
 from typing import Any
 
+from fakescreen import DUMP
 from test_seen import DECLARED, TAP, Seen
 
 
@@ -140,6 +141,25 @@ class ServerIdle(Seen):
         self.assertEqual(self.phone.log[-1], "stop")
         [record] = self.recorded.records("server")
         self.assertEqual(record["why"], "stopping")
+
+    async def test_it_stops_the_server_of_a_phone_that_left_the_config(self):
+        for runs in (False, True):
+            with self.subTest(runs=runs):
+                await self.asyncSetUp()
+                await self.warmed()
+                agent = await self.agent()
+                await self.version(agent)
+                if runs:
+                    self.phone.hold(DUMP)
+                    self.start(agent, "screen.read")
+                    await self.until(lambda: self.phone.log.count(DUMP) == 2)
+                self.config.write_text(json.dumps({"version": 1, "devices": {}}))
+                self.assertTrue(self.owner.load(), self.owner.config_error)
+                stopping = asyncio.create_task(self.owner.stop())
+                await asyncio.sleep(0.05)
+                self.phone.release()
+                await stopping
+                self.assertEqual(self.phone.log[-1], "stop")
 
 
 if __name__ == "__main__":
