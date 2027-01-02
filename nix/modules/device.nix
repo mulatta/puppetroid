@@ -488,17 +488,16 @@ let
       type = types.ints.between 0 86400;
       default = 30;
       description = ''
-        The seconds that an adapter with the screen or with a list of apps,
-        such as {option}`puppetroid.adapters.<name>.screenMcp`, keeps the
-        screen after its last
+        The seconds that a client of {option}`puppetroid.clients`, or an
+        adapter with the screen, keeps the screen after its last
         [phone op outside a lease](../design/screen.md#a-phone-op-outside-a-lease),
         so that no other party writes to the phone between two of its ops.
         [The hold of an agent](../design/screen.md#the-hold-of-an-agent)
         says who waits meanwhile. A file that a chat adapter would share then
         fails with `screen_in_use`. With 0 the hold ends with an
-        op when no other op of the adapter waits, so ops that overlap still
-        keep it, up to {option}`holdTimeout`. It belongs to the device, because it holds off reconcile and every other adapter,
-        so an adapter that sets it in `requires` fails evaluation and
+        op when no other op of the same client waits, so ops that overlap still
+        keep it, up to {option}`holdTimeout`. It belongs to the device, because
+        it holds off reconcile and every other party, so an adapter that sets it in `requires` fails evaluation and
         parsing.
       '';
     };

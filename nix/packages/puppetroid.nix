@@ -56,6 +56,7 @@ python3Packages.buildPythonApplication {
       runtime
       forAdapters
       ../../contract/internal
+      ../../contract/public/gateway-api.json
       ../../contract/public/mcp.json
       ../../docs/guide/write-an-adapter.md
       ../../nix/modules/commands.json

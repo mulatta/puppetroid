@@ -1,12 +1,13 @@
-# The MCP adapter
+# MCP through the gateway
 
-`puppetroid adapter-mcp` lets an agent read and drive the screen of one device over MCP.
-It is an adapter like any other: it runs as its own user, says `hello` with its name,
-and its host says in `screenMcp.apps` which apps it may use, or `"all"`, see [The apps
-of an agent](#the-apps-of-an-agent). It opens no lease. Each tool call is one op, run
+[The gateway](gateway.md) lets an agent read and drive the screen of one device over MCP, at
+`/mcp`. The agent is [a client with a token](owner.md#the-client-socket), and its host
+says in `puppetroid.clients.<name>.apps` which apps it may use, or `"all"`, see [The apps
+of an agent](#the-apps-of-an-agent). Each tool call is one op, run
 [outside a lease](screen.md#a-phone-op-outside-a-lease), and one audit record of
-`adapter:<name>` whose `ref` is `<client>:<JSON-RPC id>`. Between two calls the owner
-[keeps the screen for the adapter](#the-screen-between-two-calls).
+`client:<name>` whose `ref` is `mcp:<JSON-RPC id>`. Between two calls the owner
+[keeps the screen for the client](#the-screen-between-two-calls). The gateway makes each
+text below from the answer of the owner and keeps nothing of it.
 
 The tools carry the names of the functions of [`puppetroid run`](cli.md#run), and
 the selectors their keys: `text`, `description`, `resourceId`,
@@ -39,8 +40,8 @@ lands on what lies under it. A selector that no longer matches fails with
 `no_match` and touches nothing. A point of a picture has no such name, so the owner
 [checks the windows of the phone](screen.md#a-tap-at-a-point-of-a-picture) right before
 the touch.
-No tool reaches `device.shell`, and the owner refuses that op to every
-adapter. No tool reads a toast, see [Phone ops](screen.md#phone-ops).
+No tool reaches `device.shell`, whatever the rights of the client. No tool reads a
+toast, see [Phone ops](screen.md#phone-ops).
 
 Each write tool, `click`, `long_click`, `set_text`, `scroll`, `swipe`, `press`
 and `app_start`, sends `then` `read`, and its answer is `done`, or `in view` or
@@ -61,11 +62,9 @@ a `click` took 1.4 s.
 Every answer that shows a screen names it with five letters: `nodes` opens
 with `Screen gvkqt:`, and a write answers `done. Screen mzhwp after it, at
 rest:`. Each write tool requires the argument `screen`, the name of the
-screen that the agent acts on. The adapter keeps, for each client, the last
-64 screens it showed by their names: the owner's `version`, the `package`,
-and the lines when the agent saw them all. A write sends the version of the
-screen it names as [`seen`](screen.md#a-phone-op-outside-a-lease), and the owner
-decides whether it still holds. An agent works so:
+screen that the agent acts on. The owner keeps
+[the last 64 screens of each client](owner.md#the-screens-of-a-client) by these names and
+decides whether the named one still holds. An agent works so:
 
 ```text
 nodes {}
@@ -80,8 +79,8 @@ click {"screen": "mzhwp", "ref": 2}
 ```
 
 The name goes through the agent because only the agent knows which answers
-reached its conversation. The adapter kept the version of each client's last
-read before, and passed it by itself. It moved that version when the owner
+reached its conversation. An earlier MCP adapter kept the version of each client's last
+read, and passed it by itself. It moved that version when the owner
 answered, not when the agent had the answer. An agent that gave up on a slow
 tap and sent it again tapped twice, the second time on a screen it had never
 seen, and a second conversation on the same token could write without a read.
@@ -92,12 +91,13 @@ requests of several conversations.
 - A tap whose answer was lost leaves the agent with the old name. The same
   tap with that name is `stale` once the first one ran, so it is safe to
   repeat: two writes never run on one screen. The retry waits for the turn
-  while the first one still runs.
+  while the first one still runs. A first one that still waited is dropped when the
+  agent closes its connection, and then the retry runs.
 - Conversations that share a client share its table, and none learns a name
   of another. A write of one makes the screens of the others `stale`.
 - A name that is missing, mistyped, dropped from the table, of another
-  client or from before a restart of the adapter fails in the adapter with a
-  text that says to read with `nodes`. No op runs. The letters are random,
+  client or from before a restart of the owner is refused by the owner, and the
+  text says to read with `nodes`. Nothing runs on the phone. The letters are random,
   from 19 consonants, about 2.5 million names. A counter would give an old
   name to a new screen after a restart, and an agent could guess the name in
   an answer it did not get.
@@ -108,8 +108,9 @@ requests of several conversations.
   A write that failed shows the screen and its new name.
 
 A write that succeeded shows only the lines that changed since the screen it
-names, as Playwright's MCP server and agent-browser do for a page. The
-adapter compares the lines of the two screens by their text. The text of a
+names, as Playwright's MCP server and agent-browser do for a page. The owner
+returns the named screen as `before` beside the new one, and the gateway compares the
+lines of the two by their text. The text of a
 line holds its ref, and a node keeps its ref from read to read, so a line
 that did not change reads the same. The answer is one of these:
 
@@ -141,7 +142,7 @@ says that another write ran, maybe the agent's own whose answer it did not
 get. A `stale` with `popup` says instead that the owner closed that known
 popup and the write did not run, and shows the screen after the popup closed
 under a new name. A failed op is a tool result with `isError`, so the model
-reads it. The version stays inside the adapter.
+reads it. The version stays inside the owner.
 
 `nodes` shows the screen the way browser agents show a page: Playwright's
 AI snapshot, agent-browser and browser-use. Each line is a role, a name in
@@ -162,7 +163,7 @@ button "결제" [11] disabled
 image "오늘의 할인"
 ```
 
-The adapter builds the lines from the nodes of `screen.read`, in document
+The gateway builds the lines from the nodes of `screen.read`, in document
 order, and from their `parent`:
 
 - A node of zero size has no line.
@@ -207,8 +208,9 @@ window shows with the screen around it, and a popup that takes no focus, such
 as a tooltip, does not show at all.
 
 `click`, `long_click`, `set_text` and `swipe` take `ref` in place of a
-selector, and a ref with any key of a selector fails. The adapter keeps a
-table of node identities and refs for each client. A node's identity is a
+selector, and a ref with any key of a selector fails. A ref is the `element` that
+[the owner](owner.md#the-screens-of-a-client) gives a node for this client. The owner keeps
+the identity of each such node. A node's identity is a
 selector with the screen's `package` and whichever of the node's `text`,
 `desc`, `res_id` and `class` are set. It includes a `within` for each node
 above it that has a text, a description or a resource ID, the nearest first.
@@ -217,7 +219,7 @@ between them. A ref to the close button in one app matches only that app.
 A screen without a package shows no refs.
 
 A read gives each node that acts the ref of its identity, or the next number
-when the table lacks it, so a node keeps its ref while later reads show the
+when none of the client's 64 screens has it, so a node keeps its ref while later reads show the
 same identity, and a number never goes to another identity. Numbers start at
 1 for each client and only grow. A write by ref sends the identity as its
 selector. The owner finds the node as it finds any selector and acts only on
@@ -250,7 +252,7 @@ screen at the write, the owner answers `no_match`, and when another node now
 has the same identity, `ambiguous`, so a row's ref taps nothing then, like
 any other ref.
 
-The adapter never sends `index` for a ref. It would count on the
+The identity of a ref never holds an `index`. It would count on the
 screen the agent read, while the owner counts on the screen at the write; a
 node that an app adds between them moves no version, shifts the count onto
 another node, and leaves no second match for the owner to refuse. For the
@@ -270,14 +272,13 @@ becomes a dot, so a selector by such a text matches in the dump but not on
 the server.
 
 A read within a node puts its `within` under each identity, so the identity
-names the node on the whole screen too. The adapter does not see the nodes
-above such a read, so the same node may have another ref in a read of the
+names the node on the whole screen too. The owner numbers such a read without the nodes
+above it, so the same node may have another ref in a read of the
 whole screen.
 
-The table holds 4096 identities. Each read moves the identities it shows to
-the end, and the oldest leave first. A ref that the table lacks, one never
-shown or one that left it, fails with a text that says to read again, and its
-number is not given again. A node whose line the budget leaves out still
+A ref that no screen in the client's table has, one never shown or one whose last screen
+left the table, fails with a text that says to read again, and its number is not given
+again. A node whose line the budget leaves out still
 has its ref in the table, and the next read within a node shows it.
 
 A selector that names several nodes fails with `ambiguous`, and the text
@@ -308,33 +309,30 @@ handshake, is of 2026-07-28. Its headers `MCP-Protocol-Version`,
 `Mcp-Method` and, for `tools/call`, `Mcp-Name` must repeat its body, or it
 is refused with 400 and runs nothing. `server/discover` gives such a client
 the versions, the capabilities and the instructions that `initialize`
-gives the others, and an `Mcp-Session-Id` header is ignored. The refs and
-the screens of a client are kept under its token and not under a session, so
-both kinds of client keep them across requests. Each client sends
-a bearer token, and the adapter keeps only its SHA-256, as the chat API does.
-A request with an `Origin` header is refused, so a web page cannot reach the
-endpoint. It runs on Python's standard library.
+gives the others, and an `Mcp-Session-Id` header is ignored. The owner keeps the refs and
+the screens of a client under its token and not under a session, so
+both kinds of client keep them across requests. [The gateway](gateway.md#what-it-checks) says
+what holds for the request itself.
 
 The protocol is `puppetroid.adapter.mcp`, apart from the screen's tools, so
 any adapter can serve MCP. A tool there is a name, a description, the schema of
 its arguments, and a function that returns the result of a call. `answer`
 takes the client, the headers and the body of one request, the instructions
 and the tools, and returns the status and the JSON to send. It knows no HTTP
-server, so an adapter with a server of its own calls it from a route, and it
-may pass each client other tools. `Server` is the HTTP server for an adapter
-that has none. The screen's tools are in the puppetroid package and use
-`Server`.
+server, so the gateway and the chat core each call it from a route of their own, and an
+adapter may pass each client other tools. The screen's tools are in the puppetroid
+package, in `mcp.py`.
 
 These were not chosen:
 
 - The official MCP Python SDK, `mcp` 2.3.0 in nixpkgs. It would bring
   starlette, uvicorn, pydantic, httpx2, pyjwt, cryptography and
   opentelemetry to a package that has no dependency, and its auth is shaped
-  for OAuth, so the clients' token hashes would still be code of our own.
+  for OAuth, so the clients' tokens would still be code of our own.
   The VM check `mcp` uses its client, which shows that the two agree.
 - stdio over SSH, a process per session that the agent's host starts. It
-  needs an SSH login for each agent, starts an owner connection per session,
-  and has no service that the module declares, unlike the chat adapters.
+  needs an SSH login for each agent and has no service that the module declares,
+  unlike the chat adapters.
 
 ## A picture for what no node names
 
@@ -344,54 +342,53 @@ finds its node wherever it moved, a picture costs the model more, and the owner 
 notice a change inside the window. So the text of `click_at` asks for a new picture when
 the screen may have changed.
 
-The picture is a screen like the others: its name goes into the client's table with the
-owner's `version` and the ID of the capture. `click_at` takes that name, and the owner
-does the rest, since it holds the window of the picture. So a tap whose answer was lost
-taps once, and a name of a screen that is no picture fails in the adapter. After the tap
+The picture is a screen like the others, with a name in the client's table.
+`click_at` takes that name, and the owner does the rest, since it holds the window of the
+picture. So a tap whose answer was lost taps once, and the owner refuses the name of a
+screen that is no picture. After the tap
 the answer shows the lines of the screen, not a picture.
 
 A `stale` answer to `click_at` says to take a new picture, where another write says to
 read the nodes. When no picture comes, the text says why and what to do: the host does
 not name the app, the app forbids it, or the window changed meanwhile.
 
-The host lists the apps in `screenMcp.capture`, which is empty by default, or writes
-`"all"` there for every app that the agent may use. An app of the list has to be in
-`screenMcp.apps` too, unless that is `"all"`. Both tools are listed to an agent whose
-host names no app, since the adapter does not read the host's config, and `capture` then
-answers that the host allows none.
+The host lists the apps in `puppetroid.clients.<name>.capture`, which is empty by default,
+or writes `"all"` there for every app that the agent may use. An app of the list has to be
+in `apps` too, unless that is `"all"`. Both tools are listed to an agent whose
+host names no app, since the gateway does not know the rights, and `capture` then
+answers that the client has no right to it.
 
 ## The screen between two calls
 
 The first tool call of an agent begins [a hold](screen.md#the-hold-of-an-agent) of the
-screen, a read too. Reconcile and other adapters then wait between two calls, so that a
-write does not find another screen than the agent read. The owner keeps the hold, and
-the adapter only passes `done` on.
+screen, a read too. Reconcile, adapters and other clients then wait between two calls, so
+that a write does not find another screen than the agent read. The owner keeps the hold,
+and the gateway only passes `done` on.
 
 The instructions ask the agent to call `done` when its task ends, and the tool's
 description also names the pause for a person's answer. An agent that forgets it blocks
 others for `holdIdle` seconds after its last call. The texts name no number, because the
-host sets the times and the adapter does not read the host's config. They say that a
+host sets the times and the gateway does not read the host's config. They say that a
 file for a chat fails meanwhile, since that is what the agent's delay costs a person.
 
-A hold belongs to the adapter and not to a client or a conversation, because the owner
-[knows neither](screen.md#decisions). Two clients of one adapter do not wait for each
-other, and `done` of one ends the hold for both. The next call of the other begins a new
-one. Each write still names the screen that it acts on, so none runs on a screen that a
-conversation has not seen. Clients that have to wait for each other need an adapter
-each.
+A hold belongs to a client and not to a conversation, because the owner
+[does not know those](screen.md#decisions). Two conversations under one token do not wait
+for each other, and `done` of one ends the hold for both. The next call of the other
+begins a new one. Each write still names the screen that it acts on, so none runs on a
+screen that a conversation has not seen. Two clients wait for each other, also when they
+share the gateway.
 
 ## The apps of an agent
 
-A host sets `screenMcp.apps` to a list of packages or to `"all"`. There is no default,
+A host sets `puppetroid.clients.<name>.apps` to a list of packages or to `"all"`. There is no default,
 and evaluation fails without it. An agent with the whole screen can open a messenger
 and read or write in a chat that [a chat adapter](chat.md) keeps from every
-agent, so the host has to choose that. The list belongs to the adapter and holds for
-each of its clients. A host with two lists declares two adapters. Each app of the
-list becomes `apps.<package>.state = "installed"` in `requires`, as the app of
-[the adapter's file](adapters.md#the-adapters-file) does.
+agent, so the host has to choose that. Each app of the
+list becomes `apps.<package>.state = "installed"` in the declaration of the phone, as the
+app of [an adapter's file](adapters.md#the-adapters-file) does.
 
-The owner holds the adapter to [its list of apps](screen.md#the-apps-of-an-adapter),
-and the adapter checks nothing itself. While an app is in front that the list
+The owner holds the client to [its list of apps](screen.md#the-apps-of-an-adapter),
+and the gateway checks nothing itself. While an app is in front that the list
 lacks, `nodes`, `wait`, `wait_idle` and `info` fail with this text:
 
 ```text
@@ -400,14 +397,13 @@ Screen gvkqt: an app is in front that you may not use, so nothing of it is shown
 
 A write that led to such an app worked, so its answer is `done. Screen gvkqt after
 it: ` and the same text. A write that the owner refused there says
-`outside_grant` first. The name stands for the owner's `version`, which the owner
-gives with the refusal. Without a name the agent could press no key and start no
+`outside_grant` first. Without a name the agent could press no key and start no
 app, because each write takes one, and the launcher is such an app on most hosts. The
 text does not name the app.
 
 The refusal of `app_start` for an app that the list lacks, or for a `url` without
 `package_name`, names the packages of the list. The instructions tell the agent that a
-list may exist, and not what is on it, because the adapter does not read the
+list may exist, and not what is on it, because the gateway does not read the
 host's config.
 
 After such a screen the next answer shows the whole screen, because there are no

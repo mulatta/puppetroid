@@ -1,29 +1,21 @@
-import asyncio
 import json
 import math
-import secrets
-import threading
-from collections import OrderedDict, defaultdict
-from collections.abc import Callable, Coroutine, Mapping
-from dataclasses import dataclass, field, replace
+from collections import defaultdict
+from collections.abc import Callable
+from dataclasses import dataclass, field
 from difflib import SequenceMatcher
-from pathlib import Path
 from typing import Any
 
-from .adapter import SOCKET, Connection, Refused, connect, mcp
+from .adapter import Refused, mcp
 from .adapter.nodes import acts, sized
 from .adapter.request import MAX_REF
 from .adapter.screen import WAIT, Device, Element, Failed, Selector, Unsupported, ask
 from .adapter.screen import selector as step
 from .adapter.screen import write as _write
-from .screens import identities
 
 NAME = 80
 BUDGET = 3000
-REFS = 4096
-SCREENS = 64
 READS = frozenset({"screen.read", "screen.wait", "screen.info", "screen.capture"})
-LETTERS = "bcdfghjkmnpqrstvwxz"
 INSTRUCTIONS = (
     "Drive one Android phone. Read the screen with nodes first. An answer that"
     " shows a screen names it with five letters after the word Screen. Each"
@@ -83,6 +75,11 @@ NO_REF = (
     "No screen you read lately has a ref {}. Read the screen with nodes, and"
     " name a node by a ref that it shows."
 )
+REFUSED = {
+    "unknown_screen": NO_SCREEN,
+    "unknown_element": NO_REF,
+    "no_picture": NO_PICTURE,
+}
 HIDDEN = (
     "an app is in front that you may not use, so nothing of it is shown. Go on"
     " from this screen with press and home, or with app_start and an app that you"
@@ -104,209 +101,65 @@ TOO_LARGE = (
 
 type Message = dict[str, Any]
 type Call = Callable[..., Any]
+type Ask = Callable[[str, str, Message], Message]
 
 
 class Invalid(Exception):
     pass
 
 
-class Link:
-    def __init__(self, adapter: str, path: Path):
-        self.adapter = adapter
-        self.path = path
-        self.loop = asyncio.new_event_loop()
-        self.thread = threading.Thread(target=self.loop.run_forever, daemon=True)
-        self.thread.start()
-        self.lock = threading.Lock()
-        self.connection: Connection | None = None
-
-    def run[T](self, work: Coroutine[Any, Any, T]) -> T:
-        return asyncio.run_coroutine_threadsafe(work, self.loop).result()
-
-    def connected(self) -> Connection:
-        with self.lock:
-            if self.connection is None:
-                self.connection = self.run(connect(self.adapter, self.path))
-            return self.connection
-
-    def call(self, op: str, ref: str, **args: Any) -> Any:
-        connection = self.connected()
-        try:
-            return self.run(connection.call(op, ref=ref, **args))
-        except ConnectionError:
-            with self.lock:
-                if self.connection is connection:
-                    self.connection = None
-            raise
-
-    def close(self) -> None:
-        with self.lock:
-            if self.connection is not None:
-                self.run(self.connection.close())
-                self.connection = None
-        self.loop.call_soon_threadsafe(self.loop.stop)
-        self.thread.join()
-        self.loop.close()
-
-
-class Refs:
-    def __init__(self) -> None:
-        self.lock = threading.Lock()
-        self.numbers: OrderedDict[str, int] = OrderedDict()
-        self.selectors: dict[int, Selector] = {}
-        self.last = 0
-
-    def number(self, read: Message, scope: Selector | None) -> list[Message]:
-        nodes = read["nodes"]
-        package = read["package"]
-        if not package:
-            return nodes
-        found = identities(nodes, scope)
-        with self.lock:
-            numbered = []
-            for node, identity in zip(nodes, found, strict=True):
-                if identity is None:
-                    numbered.append(node)
-                    continue
-                identity["package"] = package
-                key = json.dumps(identity, ensure_ascii=False, sort_keys=True)
-                if key in self.numbers:
-                    self.numbers.move_to_end(key)
-                else:
-                    self.last += 1
-                    self.numbers[key] = self.last
-                    self.selectors[self.last] = identity
-                numbered.append(node | {"ref": self.numbers[key]})
-            while len(self.numbers) > REFS:
-                _, dropped = self.numbers.popitem(last=False)
-                del self.selectors[dropped]
-            return numbered
-
-    def selector(self, ref: int) -> Selector:
-        with self.lock:
-            if ref not in self.selectors:
-                raise Invalid(NO_REF.format(ref))
-            return self.selectors[ref]
-
-
 @dataclass(frozen=True)
-class Screen:
-    name: str
-    version: int
-    package: str
-    record: int | None
-    whole: list[str] | None = None
-    capture: str | None = None
-
-
-class Screens:
-    def __init__(self) -> None:
-        self.lock = threading.Lock()
-        self.shown: OrderedDict[str, Screen] = OrderedDict()
-
-    def add(
-        self,
-        version: int,
-        package: str,
-        record: int | None,
-        whole: list[str] | None = None,
-        capture: str | None = None,
-    ) -> str:
-        with self.lock:
-            name = _letters()
-            while name in self.shown:
-                name = _letters()
-            self.shown[name] = Screen(name, version, package, record, whole, capture)
-            while len(self.shown) > SCREENS:
-                self.shown.popitem(last=False)
-        return name
-
-    def named(self, name: object) -> Screen:
-        with self.lock:
-            found = self.shown.get(name) if isinstance(name, str) else None
-        if found is None:
-            raise Invalid(NO_SCREEN)
-        return found
-
-
-def _letters() -> str:
-    return "".join(secrets.choice(LETTERS) for _ in range(5))
-
-
-@dataclass(frozen=True)
-class Agent:
-    refs: Refs = field(default_factory=Refs)
-    screens: Screens = field(default_factory=Screens)
+class Before:
+    screen: str
+    lines: list[str]
 
 
 @dataclass(frozen=True)
 class Caller:
-    link: Link
-    agent: Agent
-    record: str
-    acts_on: Screen | None = None
+    ask: Ask
+    ref: str
+    on: Message = field(default_factory=dict)
     full: bool = False
 
     def __call__(self, op: str, **args: Any) -> Any:
-        given = self.acts_on
-        if given is not None:
-            args |= {"seen": given.version, "saw": given.record, "then": "read"}
-        result = self.link.call(op, self.record, **args)
-        record = result.get("record")
-        if _hidden(result):
-            result["name"] = self.agent.screens.add(result["version"], "", None)
-        elif op == "screen.read":
-            self._show(result, record, args.get("within"))
-        elif "picture" in result:
-            version, package, id = (
-                result[k] for k in ("version", "package", "capture")
-            )
-            result["name"] = self.agent.screens.add(
-                version, package, record, capture=id
-            )
-        if "screen" in result:
-            screen = result["screen"]
-            self._show(screen, record, None)
+        result = self.ask(op, self.ref, args | self.on)
+        screen = result.get("screen")
+        if screen is not None:
+            named = screen.pop("before", None)
             if (
                 not self.full
                 and result["outcome"] == "done"
-                and given is not None
-                and given.whole is not None
-                and given.package == screen["package"]
+                and named is not None
+                and named["package"] == screen["package"]
+                and _fits(lines := _lines(named["nodes"]))
             ):
-                screen["before"] = given
+                screen["before"] = Before(self.on["screen"], lines)
         return result
 
-    def _show(self, read: Message, record: int | None, within: Selector | None) -> None:
-        read["nodes"] = self.agent.refs.number(read, within)
-        lines = _lines(read["nodes"])
-        whole = lines if within is None and _fits(lines) else None
-        read["name"] = self.agent.screens.add(
-            read["version"], read["package"], record, whole
-        )
 
-    def node(self, arguments: Message, own: frozenset[str]) -> Selector:
-        if "ref" not in arguments:
-            return selector(arguments, own)
-        if arguments.keys() - own - {"ref"}:
-            raise Invalid("give a ref or a selector, not both")
-        ref = arguments["ref"]
-        if not isinstance(ref, int) or isinstance(ref, bool):
-            raise Invalid("ref is not a whole number")
-        return self.agent.refs.selector(ref)
+def _node(arguments: Message, own: frozenset[str]) -> Message:
+    if "ref" not in arguments:
+        return {"selector": selector(arguments, own)}
+    if arguments.keys() - own - {"ref"}:
+        raise Invalid("give a ref or a selector, not both")
+    ref = arguments["ref"]
+    if not isinstance(ref, int) or isinstance(ref, bool):
+        raise Invalid("ref is not a whole number")
+    return {"element": ref}
 
 
 def _hidden(result: Message) -> bool:
-    if "screen" in result or "version" not in result:
-        return False
-    return "outside_grant" in (result.get("unread"), result.get("reason"))
+    return "name" in result and "outside_grant" in (
+        result.get("unread"),
+        result.get("reason"),
+    )
 
 
 def _name(node: Message) -> str:
     return " ".join(dict.fromkeys(v for v in (node["text"], node["desc"]) if v))
 
 
-def _role(node: Message, acts: bool) -> str:
+def _role(node: Message, acting: bool) -> str:
     kind = node["class"].rsplit(".", 1)[-1]
     if kind.endswith("EditText"):
         return "textbox"
@@ -314,13 +167,13 @@ def _role(node: Message, acts: bool) -> str:
         return "switch"
     if node["checkable"]:
         return "checkbox"
-    if acts:
+    if acting:
         return "button"
     return "image" if kind.endswith("ImageView") else "text"
 
 
-def _line(node: Message, acts: bool, name: str, ref: int | None) -> str:
-    parts = [_role(node, acts)]
+def _line(node: Message, acting: bool, name: str, ref: int | None) -> str:
+    parts = [_role(node, acting)]
     if name:
         cut = name if len(name) <= NAME else f"{name[: NAME - 1]}…"
         parts.append(json.dumps(cut, ensure_ascii=False))
@@ -377,7 +230,7 @@ def _lines(nodes: list[Message]) -> list[str]:
         name, holder = names[place], holders[place]
         if acting[place]:
             label = name or " ".join(inner[place])
-            lines.append(_line(node, True, label, node.get("ref")))
+            lines.append(_line(node, True, label, node.get("element")))
         elif name and (holder is None or (names[holder] and name not in names[holder])):
             lines.append(_line(node, False, name, None))
     return lines
@@ -436,11 +289,11 @@ def after(result: Message, event: str = "it") -> str:
     whole = SHOWN.format(name, event, state)
     before = screen.get("before")
     if before is not None:
-        changed = _changes(before.whole, now)
+        changed = _changes(before.lines, now)
         if not changed:
-            return SAME.format(name, event, state, before.name)
+            return SAME.format(name, event, state, before.screen)
         added = sum(line.startswith("+") for line in changed)
-        head = CHANGED.format(name, event, state, before.name, len(now) - added)
+        head = CHANGED.format(name, event, state, before.screen, len(now) - added)
         if 2 * len("\n".join((head, *changed))) <= len("\n".join((whole, *now))):
             return "\n".join((head, *changed))
     return f"{whole}\n{show(screen['nodes'])}"
@@ -455,14 +308,14 @@ def nodes(call: Call, arguments: Message) -> str:
     return f"Screen {read['name']}:\n{show(read['nodes'])}"
 
 
-def click(call: Caller, arguments: Message) -> str:
-    found = call.node(arguments, frozenset())
-    return f"done. {after(_write(call, 'input.tap', selector=found))}"
+def click(call: Call, arguments: Message) -> str:
+    found = _node(arguments, frozenset())
+    return f"done. {after(_write(call, 'input.tap', **found))}"
 
 
-def long_click(call: Caller, arguments: Message) -> str:
-    found = call.node(arguments, frozenset())
-    tapped = _write(call, "input.tap", selector=found, long=True)
+def long_click(call: Call, arguments: Message) -> str:
+    found = _node(arguments, frozenset())
+    tapped = _write(call, "input.tap", **found, long=True)
     return f"done. {after(tapped)}"
 
 
@@ -485,14 +338,8 @@ def capture(call: Call, arguments: Message) -> Picture:
     return Picture(said, taken["picture"])
 
 
-def click_at(call: Caller, arguments: Message) -> str:
-    if call.acts_on is None or call.acts_on.capture is None:
-        raise Invalid(NO_PICTURE)
-    at = {
-        "capture": call.acts_on.capture,
-        "x": _pixels(arguments, "x"),
-        "y": _pixels(arguments, "y"),
-    }
+def click_at(call: Call, arguments: Message) -> str:
+    at = {axis: _pixels(arguments, axis) for axis in ("x", "y")}
     try:
         return f"done. {after(_write(call, 'input.tap', at=at))}"
     except Failed as e:
@@ -501,10 +348,10 @@ def click_at(call: Caller, arguments: Message) -> str:
         raise
 
 
-def set_text(call: Caller, arguments: Message) -> str:
+def set_text(call: Call, arguments: Message) -> str:
     text = _string(arguments, "text")
-    found = call.node(arguments, frozenset({"text"}))
-    return f"done. {after(_write(call, 'input.text', selector=found, text=text))}"
+    found = _node(arguments, frozenset({"text"}))
+    return f"done. {after(_write(call, 'input.text', **found, text=text))}"
 
 
 def _timeout(arguments: Message) -> float:
@@ -541,11 +388,10 @@ def scroll(call: Call, arguments: Message) -> str:
     return f"{'in view' if scrolled['found'] else 'not in view'}. {after(scrolled)}"
 
 
-def swipe(call: Caller, arguments: Message) -> str:
-    found = call.node(arguments, frozenset({"direction"}))
-    swiped = _write(
-        call, "input.swipe", selector=found, direction=arguments.get("direction")
-    )
+def swipe(call: Call, arguments: Message) -> str:
+    found = _node(arguments, frozenset({"direction"}))
+    direction = arguments.get("direction")
+    swiped = _write(call, "input.swipe", **found, direction=direction)
     return f"done. {after(swiped)}"
 
 
@@ -630,7 +476,7 @@ class Tool:
     description: str
     properties: Message
     required: tuple[str, ...]
-    run: Callable[[Caller, Message], str | Picture]
+    run: Callable[[Call, Message], str | Picture]
     writes: bool = False
 
 
@@ -877,12 +723,14 @@ def _failure(e: Failed) -> str:
     return f"{said}\n{after(e.result)}"
 
 
-def _run(tool: Tool, call: Caller, arguments: Message) -> Message:
+def _run(tool: Tool, ask: Ask, ref: str, arguments: Message) -> Message:
     try:
+        call = Caller(ask, ref)
         if tool.writes:
-            given = call.agent.screens.named(arguments.get("screen"))
-            full = _flag(arguments, "full", False)
-            call = replace(call, acts_on=given, full=full)
+            if not isinstance(screen := arguments.get("screen"), str):
+                raise Invalid(NO_SCREEN)
+            on = {"screen": screen, "then": "read"}
+            call = Caller(ask, ref, on, _flag(arguments, "full", False))
             arguments = {
                 key: value
                 for key, value in arguments.items()
@@ -894,50 +742,28 @@ def _run(tool: Tool, call: Caller, arguments: Message) -> Message:
         return mcp.text(said)
     except Failed as e:
         return mcp.text(_failure(e), error=True)
-    except (Invalid, Refused, ValueError) as e:
+    except Refused as e:
+        known = REFUSED.get(e.reason or "")
+        why = str(e) if known is None else known.format(arguments.get("ref"))
+        return mcp.text(why, error=True)
+    except (Invalid, ValueError) as e:
         return mcp.text(str(e), error=True)
     except ConnectionError as e:
         return mcp.text(f"the owner is not reachable: {e}", error=True)
 
 
-def _served(tool: Tool, link: Link, agents: Mapping[str, Agent]) -> mcp.Tool:
+def _served(tool: Tool, ask: Ask) -> mcp.Tool:
     properties, required = tool.properties, tool.required
     if tool.writes:
         properties = {"screen": SCREEN, **properties, "full": FULL}
         required = ("screen", *required)
 
     def run(call: mcp.Call) -> Message:
-        ref = f"{call.client}:{json.dumps(call.id)}"[:MAX_REF]
-        return _run(tool, Caller(link, agents[call.client], ref), call.arguments)
+        ref = f"mcp:{json.dumps(call.id)}"[:MAX_REF]
+        return _run(tool, ask, ref, call.arguments)
 
     return mcp.Tool(tool.name, tool.description, properties, required, run)
 
 
-class Server(mcp.Server):
-    def __init__(
-        self, address: tuple[str, int], clients: Mapping[str, bytes], link: Link
-    ) -> None:
-        agents = {name: Agent() for name in clients}
-        tools = [_served(tool, link, agents) for tool in TOOLS.values()]
-        super().__init__(address, clients, INSTRUCTIONS, tools)
-        self.link = link
-
-    def close(self) -> None:
-        self.link.close()
-
-
-def serve(
-    adapter: str,
-    address: tuple[str, int],
-    clients: Mapping[str, bytes],
-    path: Path = SOCKET,
-) -> Server:
-    link = Link(adapter, path)
-    try:
-        link.connected()
-        server = Server(address, clients, link)
-    except BaseException:
-        link.close()
-        raise
-    threading.Thread(target=server.serve_forever, daemon=True).start()
-    return server
+def tools(ask: Ask) -> list[mcp.Tool]:
+    return [_served(tool, ask) for tool in TOOLS.values()]

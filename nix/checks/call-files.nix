@@ -13,6 +13,7 @@ lib.fileset.unions [
       ../../src/puppetroid/adapter/testing.py
       ../../src/puppetroid/audio_helper
       ../../src/puppetroid/cli.py
+      ../../src/puppetroid/gateway.py
       ../../src/puppetroid/hosts.py
       ../../src/puppetroid/mcp.py
       ../../src/puppetroid/script.py

@@ -36,7 +36,8 @@ Start with [the overview](design/overview.md) and
 | [The audit](design/audit.md) | What the owner records, and how to check the record |
 | [Adapters](design/adapters.md) | The duties of an adapter, its registration, and its tests |
 | [The rights of an adapter](design/adapter-rights.md) | Why a macro's rights work as they do |
-| [The MCP adapter](design/mcp.md) | How an agent reads and drives the screen |
+| [The gateway](design/gateway.md) | The network port of the persons and agents with a token |
+| [MCP through the gateway](design/mcp.md) | How an agent reads and drives the screen |
 | [The chat core](design/chat.md) | The store, the API and the MCP tools of a chat adapter |
 | [How the call service works](design/call-service.md) | Who ends a call, and how the service is built |
 | [What each step of the calls proved](design/call-trials.md) | The finished steps of the calls, with their checks |
@@ -49,6 +50,7 @@ The reference is generated from the contract files and from the NixOS module.
 
 - [The NixOS options](reference/options.md)
 - [The owner's ops](reference/owner.md)
+- [The API of the gateway](reference/gateway-api.md)
 - [The call API](reference/calls-api.md)
 - [The API of the voice program](reference/voice-api.md)
 - [The chat API](reference/chat-api.md)

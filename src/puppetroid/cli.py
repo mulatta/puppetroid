@@ -9,7 +9,6 @@ import re
 import socket
 import subprocess
 import sys
-import threading
 import traceback
 from collections.abc import Callable
 from dataclasses import asdict
@@ -18,7 +17,7 @@ from typing import IO, Any
 
 from . import adapter
 from .adapter import COMMAND_FD
-from .adapter.clients import listen_address, read_token_hash
+from .adapter.clients import listen_address
 from .adb import Adb, connect
 from .config import (
     ConfigError,
@@ -28,8 +27,9 @@ from .config import (
     parse_rights,
 )
 from .drawing import drawing
+from .gateway import CLIENT_SOCKET
+from .gateway import Server as Gateway
 from .hosts import Host, hosts_path, load_hosts, over_ssh
-from .mcp import serve as serve_mcp
 from .model import Desired, Finding, Package
 from .owner import serve
 from .reconcile import CommandFailed, plan, reconcile, snapshot
@@ -460,20 +460,9 @@ def relay(
     answers.flush()
 
 
-def _client(value: str) -> tuple[str, bytes]:
-    name, _, digest = value.partition("=")
-    try:
-        if not name:
-            raise ValueError("a client has a name")
-        return name, read_token_hash(digest)
-    except ValueError as e:
-        raise argparse.ArgumentTypeError(f"{value}: {e}") from None
-
-
-def _mcp(args: argparse.Namespace) -> int:
-    serve_mcp(args.adapter, args.listen, dict(args.clients), args.socket)
-    threading.Event().wait()
-    return 0
+def _gateway(args: argparse.Namespace) -> int:
+    Gateway(args.listen, args.socket).serve_forever()
+    return NO_DIFF
 
 
 def _relay(args: argparse.Namespace) -> int:
@@ -678,6 +667,25 @@ def _parser() -> tuple[argparse.ArgumentParser, frozenset[str], list[str]]:
         "--adapters-group", help="the group whose members may open owner.sock"
     )
     serve_parser.set_defaults(run=_serve, here=True)
+    gateway = command(
+        "gateway",
+        "pass the requests of clients with a token on to the owner; its systemd"
+        " unit starts it",
+    )
+    gateway.add_argument(
+        "--listen",
+        type=listen_address,
+        required=True,
+        metavar="HOST:PORT",
+        help="the address of the port, which has no TLS",
+    )
+    gateway.add_argument(
+        "--socket",
+        type=Path,
+        default=CLIENT_SOCKET,
+        help=f"the owner's socket for clients (default: {CLIENT_SOCKET})",
+    )
+    gateway.set_defaults(run=_gateway, here=True)
     shell = command(
         "shell",
         "run a command or a script in the phone's shell",
@@ -760,29 +768,6 @@ def _parser() -> tuple[argparse.ArgumentParser, frozenset[str], list[str]]:
     call.add_argument("socket", type=Path)
     call.add_argument("argv", nargs="+", help="the arguments, after --")
     call.set_defaults(run=_call, here=True)
-    served = commands.add_parser(
-        "adapter-mcp",
-        description="serve the screen of a device as MCP tools, as an adapter",
-    )
-    served.add_argument("adapter", help="the adapter's name in the owner's config")
-    served.add_argument(
-        "--listen",
-        type=listen_address,
-        required=True,
-        metavar="HOST:PORT",
-        help="the address of the MCP endpoint, which has no TLS",
-    )
-    served.add_argument(
-        "--client",
-        action="append",
-        type=_client,
-        required=True,
-        dest="clients",
-        metavar="NAME=sha256:HEX",
-        help="a client and the SHA-256 hash of its bearer token; repeat it",
-    )
-    served.add_argument("--socket", type=Path, default=OWNER_SOCKET, help=socket_help)
-    served.set_defaults(run=_mcp, here=True)
     builtins = frozenset(commands.choices)
     parser.builtins = builtins
     return parser, builtins, shown

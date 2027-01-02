@@ -29,8 +29,8 @@ in
               that `puppetroid-${name} allow <number>` allowed on this
               machine, and {option}`calls.others` says what happens to the
               rest. It needs the claim `calls` in {option}`claims`, and an
-              adapter sets one of {option}`chat`, {option}`screenMcp` and
-              {option}`calls`, or evaluation fails
+              adapter sets one of {option}`chat` and {option}`calls`, or
+              evaluation fails
             '';
             listen = mkOption {
               type = types.strMatching ".+:[0-9]+";
@@ -258,8 +258,8 @@ in
             message = "${at}.calls: the service answers and ends calls, so the adapter needs claims = [ \"calls\" ].";
           }
           {
-            assertion = !a.chat.enable && !a.screenMcp.enable;
-            message = "${at}: calls runs the service puppetroid-${name}, as chat and screenMcp do, so enable one of them.";
+            assertion = !a.chat.enable;
+            message = "${at}: calls runs the service puppetroid-${name}, as chat does, so enable one of them.";
           }
           {
             assertion = a.calls.others == "decline" -> a.calls.country != null;

@@ -88,17 +88,15 @@ testers.runNixOSTest {
             }) tokens;
           };
         };
-        adapters.agent = {
+        gateway.enable = true;
+        clients.agent = {
           device = "phone1";
-          screenMcp = {
-            enable = true;
-            apps = [ testPackage ];
-            clients.first.tokenHash = "sha256:${builtins.hashString "sha256" agentToken}";
-          };
+          apps = [ testPackage ];
+          tokenHash = "sha256:${builtins.hashString "sha256" agentToken}";
         };
       };
 
-      systemd.services.puppetroid-agent.wantedBy = lib.mkForce [ ];
+      systemd.services.puppetroid-gateway.wantedBy = lib.mkForce [ ];
       systemd.services.puppetroid-invented.wantedBy = lib.mkForce [ ];
     };
 
@@ -262,7 +260,7 @@ testers.runNixOSTest {
             return found["state"], found["reason"]
 
         converse(9, "friend-8")
-        machine.succeed("systemctl start puppetroid-agent.service")
+        machine.succeed("systemctl start puppetroid-gateway.service")
         machine.wait_for_open_port(7442)
         steps = [
             ["nodes", {}],
@@ -303,6 +301,33 @@ testers.runNixOSTest {
             "share: left friend-8",
         ], said_by_the_app("friend-8")
         nothing_stays_behind()
+
+    with subtest("the gateway is killed during an op, the chat service still sends, and the next request works"):
+        def op(name, **args):
+            body = shlex.quote(json.dumps({"op": name, "args": args}))
+            return f"curl -sSiN -H 'Authorization: Bearer ${agentToken}' -d {body} http://127.0.0.1:7442/v1/ops"
+
+        def answer(name, **args):
+            said = json.loads(machine.succeed(op(name, **args)).splitlines()[-1])
+            assert said["ok"], said
+            return said["result"]
+
+        begun = answer("app.start", package="${testPackage}", screen=answer("screen.read")["name"])
+        assert begun["outcome"] == "done", begun
+        never = {"text": "invented and never there"}
+        waits = op("screen.wait", selector=never, until="present", timeout=20) + " -D /tmp/cut-off-head"
+        machine.succeed(f"systemd-run --unit=cut-off --property StandardOutput=file:/tmp/cut-off {waits}")
+        machine.wait_until_succeeds("grep -q '^HTTP/1.1 200 ' /tmp/cut-off-head", timeout=30)
+        machine.succeed("systemctl kill -s KILL puppetroid-gateway.service")
+        machine.wait_until_succeeds("systemctl is-failed cut-off", timeout=10)
+        machine.fail("grep -q '\"ok\"' /tmp/cut-off")
+        body = json.dumps({"chat_id": "2003", "text": "invented without a gateway", "client_key": "without-a-gateway"})
+        status, queued = call(first, "outbox", f"-d '{body}'")
+        assert (status, queued["state"]) == (202, "queued"), (status, queued)
+        becomes(queued, "executed")
+        machine.wait_for_open_port(7442)
+        assert answer("screen.read")["nodes"]
+        answer("screen.done")
 
     with subtest("a file whose service was killed after the share is unknown and never goes again"):
         converse(10, "opens-after-10")

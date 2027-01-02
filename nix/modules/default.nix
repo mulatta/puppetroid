@@ -30,8 +30,6 @@ let
 
   sorted = apps: if lib.isList apps then lib.sort lib.lessThan (lib.unique apps) else apps;
 
-  listed = a: lib.optionals (a.screenMcp.enable && lib.isList a.screenMcp.apps) a.screenMcp.apps;
-
   resourceNames =
     what:
     mkOption {
@@ -175,12 +173,6 @@ let
         claims = lib.sort lib.lessThan (lib.unique a.claims);
         requires = deviceJson (requires a);
       }
-      // lib.optionalAttrs (listed a != [ ]) {
-        apps = lib.sort lib.lessThan (lib.unique (listed a));
-      }
-      // lib.optionalAttrs (a.screenMcp.enable && a.screenMcp.capture != [ ]) {
-        capture = sorted a.screenMcp.capture;
-      }
       // lib.optionalAttrs (a.grants != { }) {
         grants = lib.mapAttrs (_: grant: {
           inherit (grant) app;
@@ -209,9 +201,9 @@ in
     ./audio-link.nix
     ./adapters/calls.nix
     ./adapters/chat.nix
-    ./adapters/screen-mcp.nix
     ./adapters/sms.nix
     ./clients.nix
+    ./gateway.nix
     ./voice.nix
   ];
 
@@ -398,9 +390,8 @@ in
                 description = ''
                   The unix user that the adapter's service runs as. It is a
                   fixed user, because the owner looks it up by name. With
-                  {option}`chat.enable`, {option}`screenMcp.enable` or
-                  {option}`calls.enable` the module declares it, and otherwise
-                  the host does. The module adds it to the group
+                  {option}`chat.enable` or {option}`calls.enable` the module
+                  declares it, and otherwise the host does. The module adds it to the group
                   `puppetroid-adapters`, whose members may open the owner's
                   socket. It is not `root`, `puppetroid` or `puppetroid-gateway`, and two adapters do
                   not share one, or evaluation fails.
@@ -456,8 +447,7 @@ in
                   What each macro of the adapter may do on the screen, by the
                   macro's name. {option}`rights` sets them from the adapter's
                   file, and an adapter without a file sets them here. An
-                  adapter has grants, a list of apps or the whole screen, so
-                  grants beside {option}`screenMcp.apps` or beside
+                  adapter has grants or the whole screen, so grants beside
                   `screen = true` in {option}`requires` fail evaluation and
                   parsing. The owner holds each lease of such an adapter to
                   one grant, and refuses a tap or a text on any other ID, see
@@ -480,8 +470,7 @@ in
                   merges it into the declaration of {option}`device`. When the
                   device and an adapter, or two adapters, give one item
                   different values, evaluation fails. An adapter gets the
-                  whole screen only when it sets `screen = true` here, as
-                  {option}`screenMcp.apps` does with `"all"`, see
+                  whole screen only when it sets `screen = true` here, see
                   [The socket](../design/owner.md#the-socket).
                 '';
               };
@@ -537,8 +526,7 @@ in
       default = { };
       description = ''
         Adapters by name. The module runs an adapter whose
-        {option}`chat.enable`, {option}`calls.enable`, or
-        {option}`screenMcp.enable` is set. Any other
+        {option}`chat.enable` or {option}`calls.enable` is set. Any other
         adapter's own module defines its service.
       '';
     };
@@ -637,14 +625,6 @@ in
     ++ lib.mapAttrsToList (name: a: {
       assertion = a.grants == { } || !(requires a).screen;
       message = "puppetroid.adapters.${name}.grants: requires.screen gives the whole screen, so the grants ${lib.concatStringsSep ", " (lib.attrNames a.grants)} would limit nothing. Remove one of the two.";
-    }) cfg.adapters
-    ++ lib.mapAttrsToList (name: a: {
-      assertion = listed a == [ ] || a.grants == { };
-      message = "puppetroid.adapters.${name}.grants: an adapter has a list of apps or grants, not both. Remove screenMcp.apps or the grants ${lib.concatStringsSep ", " (lib.attrNames a.grants)}.";
-    }) cfg.adapters
-    ++ lib.mapAttrsToList (name: a: {
-      assertion = listed a == [ ] || !(requires a).screen;
-      message = "puppetroid.adapters.${name}.screenMcp.apps: requires.screen gives the whole screen, so the list would limit nothing. Remove one of the two.";
     }) cfg.adapters
     ++ lib.concatLists (
       lib.mapAttrsToList (

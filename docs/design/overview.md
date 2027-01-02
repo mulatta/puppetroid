@@ -22,13 +22,14 @@ The bootstrapped state makes a phone a pet, not cattle. It is closer to a
 database server than to a stateless machine: its configuration is declared,
 its data is protected, and its health is checked all the time.
 
-Four roles use a phone:
+Five roles use a phone:
 
 | Role | What it is | Where it runs | Reaches the phone |
 | --- | --- | --- | --- |
 | Owner | `puppetroid serve`, one process per host | The host with the USB cable | Directly, and it is the only one |
 | Adapter | A program that knows one app on the phone, such as a messenger, and exposes that app's functions | The same host | Through the owner's socket only |
 | Consumer | Business logic that uses an adapter, such as a bot | Anywhere | Never |
+| Client | A person or an agent that works on the phone itself, with a token that [its host gave rights to](owner.md#the-client-socket) | Anywhere | Through [the gateway](gateway.md), which passes each request to the owner |
 | Operator | A person who takes the phone over from an adapter, such as to pass an SMS verification | Anywhere | Through the owner's socket, as [the CLI](cli.md#cli): `shell`, `run`, `observe`, `plan`, and `apply`. A [handoff](../plan/handoff.md#handoff), which is planned, will also give the screen to another machine |
 
 The owner and its adapters work the way ModemManager and its clients do on
@@ -75,8 +76,8 @@ puppetroid does not do these things:
   [the call service](../guide/call-service.md) `puppetroid-calls`, and
   [the KakaoTalk adapter](../../src/puppetroid/adapter/kakaotalk/README.md)
   `puppetroid-kakaotalk`. Only the last one has app code.
-- Serve consumers. An adapter opens whatever API its consumers need. The MCP
-  adapter for the screen is one of that kind, and it ships in this repository.
+- Serve consumers. An adapter opens whatever API its consumers need. The ops of the
+  owner themselves go out over [the gateway](gateway.md), to clients with a token.
 - Decide which operations to run in which order, such as exploring a phone
   with an LLM. Adapters and consumers decide. phone-harness covers
   exploration.
@@ -106,14 +107,14 @@ The flake packages the contract:
 | Output | Content |
 | --- | --- |
 | `nixosModules.default` | The owner's service, the device options, the adapter options, and the optional [access point](../guide/host-and-phone.md#access-point) |
-| `packages.puppetroid` | The owner and the CLI |
+| `packages.puppetroid` | The owner, the CLI and the gateway |
 | `packages.puppetroid-sms`, `nixosModules.sms` | The [SMS adapter](chat.md#the-sms-channel) and a module that registers it as the adapter `sms` with the claim `sms` |
 | `packages.puppetroid-kakaotalk`, `nixosModules.kakaotalk` | [The KakaoTalk adapter](../../src/puppetroid/adapter/kakaotalk/README.md) and a module that registers it as the adapter `kakaotalk` with the claim of KakaoTalk's notifications |
 | `packages.puppetroid-calls`, `nixosModules.calls` | [The call service](../guide/call-service.md), which depends on `aiohttp`, and a module that registers it as the adapter `calls` with the claim `calls` |
 | `packages.companion-test` | The test app of this repository's checks, which posts notifications and shows what it receives |
 | `packages.companion`, `packages.uiautomator` | The two APKs. The module passes them to the owner, and an adapter never handles them |
 | `packages.puppetroid-audio`, `packages.bluealsa` | The [helper](calls.md#the-audio-of-a-call) of the audio link, which depends on `dbus-fast`, and BlueALSA with the wideband codec. Both are for Linux |
-| `packages.puppetroid-adapter` | The Python module `puppetroid.adapter`, which speaks the socket protocol, `puppetroid.adapter.notifications`, which subscribes to notifications and acknowledges them, `puppetroid.adapter.sms`, the [SMS ops](messages.md#sms-ops) as typed rows and outcomes, `puppetroid.adapter.calls`, the [call ops](calls.md#call-ops) as typed events and outcomes, `puppetroid.adapter.screen`, the functions of [a macro](adapters.md#a-macro) and their error `Failed`, `puppetroid.adapter.mcp`, which answers [MCP](mcp.md#the-mcp-adapter) requests with a list of tools, `puppetroid.adapter.stderr`, which writes a log line to standard error without waiting for its reader, `puppetroid.adapter.testing`, a [fake owner](../guide/write-an-adapter.md) for an adapter's tests, `puppetroid.adapter.chat`, the [chat core](chat.md), and `puppetroid.adapter.kakaotalk`, the [KakaoTalk adapter](../../src/puppetroid/adapter/kakaotalk/README.md). It has no dependencies. An adapter in Python imports it, and an adapter in another language reads [The socket](owner.md#the-socket) |
+| `packages.puppetroid-adapter` | The Python module `puppetroid.adapter`, which speaks the socket protocol, `puppetroid.adapter.notifications`, which subscribes to notifications and acknowledges them, `puppetroid.adapter.sms`, the [SMS ops](messages.md#sms-ops) as typed rows and outcomes, `puppetroid.adapter.calls`, the [call ops](calls.md#call-ops) as typed events and outcomes, `puppetroid.adapter.screen`, the functions of [a macro](adapters.md#a-macro) and their error `Failed`, `puppetroid.adapter.mcp`, which answers [MCP](mcp.md) requests with a list of tools, `puppetroid.adapter.stderr`, which writes a log line to standard error without waiting for its reader, `puppetroid.adapter.testing`, a [fake owner](../guide/write-an-adapter.md) for an adapter's tests, `puppetroid.adapter.chat`, the [chat core](chat.md), and `puppetroid.adapter.kakaotalk`, the [KakaoTalk adapter](../../src/puppetroid/adapter/kakaotalk/README.md). It has no dependencies. An adapter in Python imports it, and an adapter in another language reads [The socket](owner.md#the-socket) |
 
 ## Assumptions
 

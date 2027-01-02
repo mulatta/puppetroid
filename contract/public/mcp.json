@@ -556,7 +556,7 @@
     },
     "lines": {
       "kind": "lines",
-      "description": "A line for each node that can be tapped, edited or checked, with its role, its name in quotes, its ref in brackets and the states that are not the default, and a line for each text or image outside such a node. It is `no node` when the window shows none. A screen whose lines take more than 3000 characters keeps the lines of its first 2400 characters and of its last 600, and between them a line that says how many lines it left out. [The MCP adapter](../design/mcp.md) says how the adapter builds the lines."
+      "description": "A line for each node that can be tapped, edited or checked, with its role, its name in quotes, its ref in brackets and the states that are not the default, and a line for each text or image outside such a node. It is `no node` when the window shows none. A screen whose lines take more than 3000 characters keeps the lines of its first 2400 characters and of its last 600, and between them a line that says how many lines it left out. [MCP through the gateway](../design/mcp.md) says how the gateway builds the lines."
     },
     "met": {
       "kind": "string",

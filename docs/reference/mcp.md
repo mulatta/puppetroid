@@ -1,4 +1,4 @@
-# The tools of the MCP adapter
+# The screen tools over MCP
 
 This page is generated from [`contract/public/mcp.json`](../../contract/public/mcp.json). Tests check the code against that file, so do not edit the page. Change the file, then run `nix run .#reference` to write the page again.
 
@@ -282,7 +282,7 @@ The result of a call that worked holds one text, and what the tool says it holds
 | Part | Kind | Limits | Description |
 | --- | --- | --- | --- |
 | `screen` | `string` |  | The name of the screen that the answer shows, which is five letters. Each write tool takes it as `screen`. |
-| `lines` | `lines` |  | A line for each node that can be tapped, edited or checked, with its role, its name in quotes, its ref in brackets and the states that are not the default, and a line for each text or image outside such a node. It is `no node` when the window shows none. A screen whose lines take more than 3000 characters keeps the lines of its first 2400 characters and of its last 600, and between them a line that says how many lines it left out. [The MCP adapter](../design/mcp.md) says how the adapter builds the lines. |
+| `lines` | `lines` |  | A line for each node that can be tapped, edited or checked, with its role, its name in quotes, its ref in brackets and the states that are not the default, and a line for each text or image outside such a node. It is `no node` when the window shows none. A screen whose lines take more than 3000 characters keeps the lines of its first 2400 characters and of its last 600, and between them a line that says how many lines it left out. [MCP through the gateway](../design/mcp.md) says how the gateway builds the lines. |
 | `met` | `string` | one of `present`, `absent` | Whether the node that the selector names is there at the end of the wait. |
 | `state` | `string` | one of `at rest`, `still changing` | Whether the screen came to rest, which it does when no window has changed for a second. |
 | `found` | `string` | one of `in view`, `not in view` | Whether the node that the selector names is in view after the scroll. |

@@ -55,7 +55,7 @@ The chats and the screen wait for no other track. The calls go in this order:
 | Narrow root on the phone's host | A change of the host's configuration. Only the operator's hardware-backed key logs in as root, and no key of a host that runs agents does. The operator chose no touch for that key when it deploys, and accepted the risk. The operator's account leaves `wheel` and joins `puppetroid.operators` and `systemd-journal`, which cover the everyday tasks. A mistake locks the operator out, so a login at the console comes first |
 | Revoke the phone's USB debugging authorizations once, and accept only the host's key | By hand on the phone. See [the trust boundary](../design/boundary.md#the-phone-acts-without-the-host) |
 | Handoff, remote view, `device.info` | Designed and [not built](not-built.md#not-built-yet). How an operator attaches to a session is to be [discussed again](screen.md#open) |
-| A limit on dangerous actions for the CLI, and inside the apps of an MCP adapter | Deferred by the operator |
+| A limit on dangerous actions for the CLI, and inside the apps of an agent | Deferred by the operator |
 
 ## Not planned
 

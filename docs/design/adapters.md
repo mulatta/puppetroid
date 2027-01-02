@@ -38,8 +38,8 @@ adapter `puppetroid-sms` lives here too and needs no parser.
 - `puppetroid.adapter.calls` follows the phone's calls, answers one, ends
   one, and carries its audio. See [Call ops](calls.md#call-ops) and
   [The audio of a call](calls.md#the-audio-of-a-call).
-- `puppetroid.adapter.mcp` serves a list of tools over MCP. See
-  [the MCP adapter](mcp.md#the-mcp-adapter).
+- `puppetroid.adapter.mcp` answers a request of MCP with a list of tools. See
+  [MCP through the gateway](mcp.md).
 - `puppetroid.adapter.stderr` writes a log line to standard error without
   waiting for its reader.
 - `puppetroid.adapter.testing` has a fake owner for the adapter's tests. See
@@ -56,9 +56,7 @@ the notifications library, and its SMS channel on the SMS library.
 An adapter registers itself under `puppetroid.adapters.<name>`. For an
 adapter built on the [chat core](chat.md), the registration
 also runs it: with `chat.enable`, puppetroid's module makes the
-adapter's user and its service. With `screenMcp.enable`, the module runs
-[the MCP adapter](mcp.md#the-mcp-adapter) as the adapter, held to the apps of
-`screenMcp.apps`. With `calls.enable`, it runs
+adapter's user and its service. With `calls.enable`, it runs
 [the call service](../guide/call-service.md). Any other adapter's own NixOS module defines
 its systemd service, because such an adapter picks its own language, state
 directory, and the API it opens to consumers.
@@ -92,9 +90,6 @@ that service:
   `MemoryDenyWriteExecute`, the address families `AF_UNIX`, `AF_INET`, and
   `AF_INET6`, and the system calls of `@system-service` without
   `@privileged`, `@resources`, and `io_uring_setup`.
-- For an MCP adapter, `ExecStart=` runs `puppetroid adapter-mcp <name>`
-  with `--listen` and one `--client <client>=<hash>` for each client, with
-  the same sandbox and no state directory.
 - A command `puppetroid-<name>` on the PATH runs the program as the adapter's
   user, so `chats` and `account` read the same state directory as the
   service. Root and the adapter's user run the program directly. An

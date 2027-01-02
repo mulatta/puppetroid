@@ -2,15 +2,10 @@ import base64
 import email.errors
 import email.message
 import json
-import socket
-from collections.abc import Callable, Mapping, Sequence
+from collections.abc import Callable, Sequence
 from dataclasses import dataclass
 from http import HTTPStatus
-from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from typing import Any
-
-from puppetroid.adapter import MAX_REQUEST
-from puppetroid.adapter.clients import known_client
 
 MODERN = ("2026-07-28",)
 HANDSHAKE = ("2024-11-05", "2025-03-26", "2025-06-18", "2025-11-25")
@@ -196,69 +191,3 @@ def body_length(headers: Headers) -> int | None:
     ):
         return None
     return int(length)
-
-
-class Server(ThreadingHTTPServer):
-    daemon_threads = True
-
-    def __init__(
-        self,
-        address: tuple[str, int],
-        clients: Mapping[str, bytes],
-        instructions: str,
-        tools: Sequence[Tool],
-    ) -> None:
-        if ":" in address[0]:
-            self.address_family = socket.AF_INET6
-        super().__init__(address, Handler)
-        self.clients = clients
-        self.instructions = instructions
-        self.tools = tools
-
-
-class Handler(BaseHTTPRequestHandler):
-    protocol_version = "HTTP/1.1"
-    timeout = 60
-
-    def log_message(self, format: str, *args: object) -> None:
-        pass
-
-    def do_GET(self) -> None:
-        self.close_connection = self.close_connection or body_length(self.headers) != 0
-        self._send(HTTPStatus.METHOD_NOT_ALLOWED, None, Allow="POST")
-
-    do_DELETE = do_GET
-
-    def do_POST(self) -> None:
-        server = self.server
-        assert isinstance(server, Server)
-        length = body_length(self.headers)
-        if length is None:
-            self.close_connection = True
-            self._send(HTTPStatus.BAD_REQUEST, None)
-            return
-        if length > MAX_REQUEST:
-            self.close_connection = True
-            self._send(HTTPStatus.REQUEST_ENTITY_TOO_LARGE, None)
-            return
-        body = self.rfile.read(length)
-        if self.path != PATH:
-            self._send(HTTPStatus.NOT_FOUND, None)
-            return
-        client = known_client(server.clients, self.headers.get("Authorization"))
-        self._send(
-            *answer(client, self.headers, body, server.instructions, server.tools)
-        )
-
-    def _send(self, status: HTTPStatus, body: Message | None, **headers: str) -> None:
-        data = b"" if body is None else json.dumps(body, ensure_ascii=False).encode()
-        self.send_response(status)
-        for name, value in headers.items():
-            self.send_header(name, value)
-        if status is HTTPStatus.UNAUTHORIZED:
-            self.send_header("WWW-Authenticate", "Bearer")
-        if body is not None:
-            self.send_header("Content-Type", "application/json")
-        self.send_header("Content-Length", str(len(data)))
-        self.end_headers()
-        self.wfile.write(data)

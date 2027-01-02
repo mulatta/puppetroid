@@ -16,7 +16,7 @@ The files lie in two directories, by who depends on them.
 These files have clients that do not ship with the owner. An adapter may live
 in another repository and be written in another language. The Hermes plugin
 runs inside Hermes and imports nothing of puppetroid. An agent reaches the
-chat adapter and the MCP adapter over MCP. A change here therefore meets
+chat adapter and the gateway over MCP. A change here therefore meets
 clients that were built before it.
 
 | File | What it lists | Checked by |
@@ -24,23 +24,25 @@ clients that were built before it.
 | `owner.json` | the owner's sockets `owner.sock` and `client.sock`: their protocol version, and each op with the peers that may call it, the claim it needs, how it meets the device's write turn, the kind, the audit rule, the meaning and the limits of each argument, the fields of its result, and the refusals of its own | `tests/test_contract_owner.py` for the owner and for the ops that take the turn in `spec/owner.qnt` |
 | `chat-api.json` | the HTTP API of a chat adapter: each route with its method, its path, whether it needs a token, the fields of its request with what each means and its limits, its status, and the shape of its answer with an example, and the status of each error | `tests/adapter/chat/test_contract_chat_api.py` for the adapter, `hermes/chat/tests/test_contract.py` for the Hermes plugin |
 | `calls-api.json` | the API of the call service: what a client does, the rules under which the API grows, how a client orders what it learns, how a program knows its own hold and gives one up, what outlives a restart, the order in which the service judges a request, each route with the shape of its answer and an example, each value of a call and what it means, the messages of the WebSocket with their fields and their order, each close code and what the client does next, the status of each error, and the limits | `tests/adapter/call_service/test_contract_calls_api.py` for the service |
+| `gateway-api.json` | the HTTP API of the gateway for the ops of the owner: what a client does, what each answer says of the op, the rules under which the API grows, the route with its request and its lines, the status of each error, and the limits | `tests/test_contract_gateway.py` for the gateway |
 | `chat-mcp.json` | the chat adapter's instructions and tools over MCP, and each answer of a tool with its shape, what it means and an example | `tests/adapter/chat/test_contract_chat_mcp.py` for the adapter |
 | `voice-api.json` | the API between an agent and the voice program that carries its voice in a call: what an agent does, the rules under which the API grows, how the events are ordered, how an answer is given in pieces, what a second agent, an agent that is gone and a restart mean, each route with its request and an example of its answer, each event, each value and what it means, each error and what the agent does then, and the limits | `tests/voice/session/test_api.py` for the program, and `tests/voice/session/small_agent.py`, an agent that is written from this file alone |
-| `mcp.json` | the MCP adapter's protocol versions, its instructions, and its tools: the answer of `tools/list`, each tool's name, description and input schema, and the text of each tool's answer | `tests/test_contract_mcp.py` for the adapter |
+| `mcp.json` | the gateway's protocol versions of MCP, its instructions, and its tools: the answer of `tools/list`, each tool's name, description and input schema, and the text of each tool's answer | `tests/test_contract_mcp.py` for the gateway |
 
 A public file owes its clients two things. One is a version. The other is a
 rule that says which changes raise the version and which changes an older
-client reads over. `owner.json`, `calls-api.json` and `voice-api.json` have both.
+client reads over. `owner.json`, `gateway-api.json`, `calls-api.json` and `voice-api.json` have both.
 The other three have a version at most, and no rule:
 
 | File | Its version | When the version rises |
 | --- | --- | --- |
 | `owner.json` | `version`, the protocol of the socket | when a peer of the last version would be refused or misread. [owner.json](#ownerjson) lists the changes that raise it and the ones that keep it |
+| `gateway-api.json` | `/v1` in the path, for the form of a request and of its lines. The ops in them have the version of `owner.json` | when a client of the last version would be refused or misread |
 | `calls-api.json` | `/v1` in the path of each route | after the first release, when a client of the last version would be refused or misread. Its `rules` list the changes that raise it and the ones that keep it |
 | `voice-api.json` | `version`, which the agent and the program tell each other when the agent connects | when an agent of the last version would be refused or misread. Its `rules` list the changes that raise it and the ones that keep it |
 | `chat-api.json` | `/v1` in the path of each route but `/healthz` | no rule is written |
 | `chat-mcp.json` | none in the file. [The chat core's MCP](../docs/design/chat.md#mcp) names the MCP versions that the service speaks | no rule is written |
-| `mcp.json` | `versions`, the MCP versions that the adapter speaks. The instructions and the tools have no version | no rule is written |
+| `mcp.json` | `versions`, the MCP versions that the gateway speaks. The instructions and the tools have no version | no rule is written |
 
 ### How a contract says what a value means
 
@@ -387,6 +389,19 @@ field that is not listed, without a `required` field of the body, or with a
 value of another kind or outside its limits, and each such request fails the
 test.
 
+### gateway-api.json
+
+[The gateway](../docs/design/gateway.md) passes the ops of `owner.json` to clients over HTTP.
+The file holds what is the gateway's own: `steps`, `outcomes`, which say what became of an
+op, and `rules`. `routes`, `shapes`, `errors` and `limits` have the form of
+[calls-api.json](#calls-apijson). The `response` of the route has `lines`, each shape that
+a line can have and when, and `example_lines`.
+
+The test of the gateway runs it in front of an owner with a fake phone. It checks that each
+line has a shape listed, that the route takes each field listed and needs the required
+one, that each error comes with its status, and that the limits are the ones in the code.
+It does not check a `description` or a sentence.
+
 ### calls-api.json
 
 [The call service](../docs/guide/call-service.md#api) serves this API to agents
@@ -506,7 +521,7 @@ the argument one above or one below it. The test does not check a
 
 ### mcp.json
 
-`versions` lists the protocol versions the adapter speaks. A client of a
+`versions` lists the protocol versions the gateway speaks. A client of a
 `modern` version sends the version and its capabilities in the `_meta` of
 each request, with no `initialize` and no session, and `server/discover`
 names these versions. A client of a `handshake` version opens with
@@ -516,7 +531,7 @@ names these versions. A client of a `handshake` version opens with
 `initialize` both carry. `tools` is the answer of `tools/list` in either
 form: each tool's name, its description, and its input schema. An agent
 reads the instructions and the descriptions to choose a tool, so they are
-part of the file. The adapter's test asks a running MCP adapter for each
+part of the file. The gateway's test asks a running gateway for each
 and compares it with the file, so a version, a tool, an argument, or a
 text that changes on one side alone fails it.
 
@@ -532,13 +547,13 @@ texts as it reads the descriptions, so they are part of the file too. A call
 that failed sets `isError`, and its text says why. The file does not list
 those texts.
 
-The adapter's test also calls each tool on a fake phone, and checks that:
+The gateway's test also calls each tool on a fake phone, and checks that:
 
 - each tool has an answer, and each part has a `description`;
 - the text of each answer is the `text` of its tool, with a part of the
   listed kind in place of each name;
 - the calls bring each part, each value of an `enum`, and each part that a
-  `one_of` names, so the file lists no text that the adapter never gives;
+  `one_of` names, so the file lists no text that the gateway never gives;
 - the parts hold what the phone shows: the size of the window and the app in
   front, the lines of the screen, and the name of the screen that a write
   named.

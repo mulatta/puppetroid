@@ -118,8 +118,7 @@ The fields of an `op` record:
   For an adapter it is the picture that `at` names, or the
   `record` that the caller gave back as `saw`, or otherwise the last nodes or picture
   that the connection got of the device. A `screen.wait` that found no node showed
-  none. The MCP adapter gives `saw` with each write,
-  because its clients share a connection, and gets the `record` beside each screen for it.
+  none.
   A write without `saw` in its record acted on no screen that the connection got, or on one
   of an app that the client may not use. The argument itself is in `args` as the caller
   sent it.

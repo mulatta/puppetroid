@@ -1,32 +1,20 @@
-import json
 import unittest
 from typing import Any
 
 from fakepicture import BLOCKED, JPEG, front, shot
 from fakescreen import PACKAGE
 from test_mcp import LINES, OTHER, ROW, TOKEN, Served
-from test_seen import DECLARED
 
 ON_PIN = {"x": 51, "y": 102}
 TOUCH = [206, 430, 100]
 SHOP = "org.example.shop"
-WHOLE = {"requires": {"screen": True}, "capture": [PACKAGE]}
-
-
-def declared(**right: Any) -> dict[str, Any]:
-    agent = {"device": "phone", "user": "agent"} | right
-    return DECLARED | {"adapters": DECLARED["adapters"] | {"agent": agent}}
 
 
 class Capturing(Served):
     async def asyncSetUp(self):
         await super().asyncSetUp()
-        self.declare(**WHOLE)
+        self.declare({"capture": [PACKAGE]})
         self.show()
-
-    def declare(self, **right: Any) -> None:
-        self.config.write_text(json.dumps(declared(**right)))
-        self.assertTrue(self.owner.load(), self.owner.config_error)
 
     def show(self, **changed: Any) -> None:
         shown = front(**changed)
@@ -135,20 +123,21 @@ class Tools(Capturing):
         self.assertIn("forbids pictures", await self.refused("capture"))
         self.show(package=SHOP)
         self.assertIn("not take pictures", await self.refused("capture"))
-        self.declare(requires={"screen": True})
-        self.assertIn("may capture no app", await self.refused("capture"))
-        self.declare(apps=[PACKAGE], capture=[PACKAGE])
+        self.declare()
+        self.assertIn("no right to screen.capture", await self.refused("capture"))
+        self.declare({"apps": [PACKAGE], "capture": [PACKAGE]})
         said = await self.refused("capture")
         self.assertIn("an app is in front that you may not use", said)
         self.assertNotIn(SHOP, said)
 
-    async def test_the_picture_of_one_client_ends_that_of_the_other(self):
-        first, second = await self.captured(), await self.captured(OTHER)
-        said = await self.refused("click_at", screen=second, **ON_PIN)
+    async def test_the_picture_of_one_client_is_no_screen_of_another(self):
+        mine, theirs = await self.captured(), await self.captured(OTHER)
+        said = await self.refused("click_at", screen=theirs, **ON_PIN)
         self.assertIn("the argument screen is missing, mistyped or too old", said)
-        said = await self.refused("click_at", screen=first, **ON_PIN)
-        self.assertIn("a newer picture was taken", said)
         self.assertEqual(self.touches(), [])
+        error, text = await self.raw("click_at", screen=mine, **ON_PIN)
+        self.assertFalse(error, text)
+        self.assertEqual(self.touches(), [TOUCH])
 
 
 if __name__ == "__main__":
