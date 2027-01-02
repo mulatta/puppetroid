@@ -453,7 +453,7 @@ let
       default = 600;
       description = ''
         The longest time in seconds that the CLI may ask for with one lease,
-        as [`puppetroid run --lease`](../design/cli.md#run) does. A value
+        as [`puppetroid-owner run --lease`](../design/cli.md#run) does. A value
         below {option}`leaseTimeout` counts as {option}`leaseTimeout`. A
         lease of the CLI that asks for no time still gets
         {option}`leaseTimeout`. An operator is trusted with the turn, as

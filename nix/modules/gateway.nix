@@ -71,7 +71,7 @@ in
       {option}`puppetroid.clients` and passes each request with its token to
       the owner. It serves [the screen tools over MCP](mcp.md) at `/mcp` and
       [the ops of the owner](gateway-api.md) at `/v1/ops`. The module runs
-      `puppetroid gateway` as the service `puppetroid-gateway`, as a user of its own
+      `puppetroid-owner gateway` as the service `puppetroid-gateway`, as a user of its own
       that no other service shares. See [The gateway](../design/gateway.md)
     '';
     listen = mkOption {

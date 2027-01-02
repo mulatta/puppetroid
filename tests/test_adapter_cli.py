@@ -116,7 +116,7 @@ class AdapterCli(unittest.TestCase):
         self.path.unlink()
         status, out, err = self.call("chats", "list")
         self.assertEqual((status, out), (cli.ERROR, ""))
-        self.assertTrue(err.startswith("puppetroid: "), err)
+        self.assertTrue(err.startswith("puppetroid-owner: "), err)
 
 
 if __name__ == "__main__":

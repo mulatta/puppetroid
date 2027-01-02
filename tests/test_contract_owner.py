@@ -1122,7 +1122,7 @@ class Version(Owned):
         refused = f"protocol {newer} is not known, the owner speaks {VERSION}"
         with mock.patch.object(cli, "PROTOCOL", newer):
             status, err = await self.command("plan")
-        self.assertEqual((status, err), (cli.ERROR, f"puppetroid: {refused}\n"))
+        self.assertEqual((status, err), (cli.ERROR, f"puppetroid-owner: {refused}\n"))
 
 
 if __name__ == "__main__":

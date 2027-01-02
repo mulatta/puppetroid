@@ -47,7 +47,7 @@ class Forwarded(unittest.TestCase):
         bin_dir.mkdir()
         for name, source in (
             ("ssh", FAKE_SSH),
-            ("puppetroid", FAKE_REMOTE),
+            ("puppetroid-owner", FAKE_REMOTE),
             ("puppetroid-example", FAKE_REMOTE),
         ):
             program = bin_dir / name
@@ -195,7 +195,9 @@ class BadFile(Forwarded):
                 self.hosts(content)
                 ran = self.run_cli("audit", "verify", "--socket", self.socket)
                 self.assertEqual(ran.returncode, cli.ERROR)
-                self.assertRegex(ran.stderr, r"\Apuppetroid: .*hosts\.json: .+\n\Z")
+                self.assertRegex(
+                    ran.stderr, r"\Apuppetroid-owner: .*hosts\.json: .+\n\Z"
+                )
                 self.assertEqual(self.ssh(), [])
 
 
@@ -224,7 +226,7 @@ class Passthrough(Forwarded):
         self.run_cli(*argv)
         self.assertEqual([r["argv"] for r in self.remote()], [["--local", *argv]])
         [[_, command]] = self.ssh()
-        self.assertTrue(command.startswith("puppetroid --local shell -- sh -c "))
+        self.assertTrue(command.startswith("puppetroid-owner --local shell -- sh -c "))
 
     def test_output_and_exit_status_pass_through(self):
         ran = self.run_cli("shell", "--", "getprop", FAKE_STATUS="3")

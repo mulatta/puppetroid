@@ -379,7 +379,7 @@ def _show(args: argparse.Namespace) -> int:
         missing = None
         if "content" in record and not result["found"]:
             missing = f"the place of this touch is not drawn: {result['why']}"
-            print(f"puppetroid: audit: id {args.id}: {missing}", file=sys.stderr)
+            print(f"puppetroid-owner: audit: id {args.id}: {missing}", file=sys.stderr)
         touch = result.get("content", {})
         print(_drawn(record["saw"], pictured, touch, missing))
         return NO_DIFF
@@ -483,14 +483,14 @@ phone goes to the owner, which runs it and records it in its audit. Only
 reads a file here, and an adapter's CLI works on the adapter's own store."""
 
 SHELL_USAGE = """\
-puppetroid shell [--socket SOCKET] [device] -- argv ...
-       puppetroid shell [--socket SOCKET] [device] < script
-       puppetroid shell [--socket SOCKET] [device] -i -- argv ... < input"""
+puppetroid-owner shell [--socket SOCKET] [device] -- argv ...
+       puppetroid-owner shell [--socket SOCKET] [device] < script
+       puppetroid-owner shell [--socket SOCKET] [device] -i -- argv ... < input"""
 
 RUN_USAGE = """\
-puppetroid run [--socket SOCKET] [--lease SECONDS] [device] -c CODE
-       puppetroid run [--socket SOCKET] [--lease SECONDS] [device] -f FILE
-       puppetroid run [--socket SOCKET] [--lease SECONDS] [device] < script"""
+puppetroid-owner run [--socket SOCKET] [--lease SECONDS] [device] -c CODE
+       puppetroid-owner run [--socket SOCKET] [--lease SECONDS] [device] -f FILE
+       puppetroid-owner run [--socket SOCKET] [--lease SECONDS] [device] < script"""
 
 RUN_FUNCTIONS = """\
 The script is Python, and d is the phone. The run holds one lease of the
@@ -546,7 +546,7 @@ def _wrappers(builtins: frozenset[str]) -> list[str]:
                 and os.access(entry.path, os.X_OK)
             ):
                 found.add(name)
-    return sorted(found - builtins)
+    return sorted(found - builtins - {"owner"})
 
 
 class _Top(argparse.ArgumentParser):
@@ -556,7 +556,7 @@ class _Top(argparse.ArgumentParser):
         wrappers = _wrappers(self.builtins)
         listed = "".join(f"\n  {name}" for name in wrappers) or " none"
         self.epilog = (
-            "puppetroid NAME ARGS ... runs the adapter's CLI puppetroid-NAME."
+            "puppetroid-owner NAME ARGS ... runs the adapter's CLI puppetroid-NAME."
             f"\nAdapter CLIs on PATH:{listed}"
         )
         return super().format_help()
@@ -570,7 +570,7 @@ def _parser() -> tuple[argparse.ArgumentParser, frozenset[str], list[str]]:
         " /etc/puppetroid/config.json)"
     )
     parser = _Top(
-        prog="puppetroid",
+        prog="puppetroid-owner",
         description=DESCRIPTION,
         formatter_class=argparse.RawDescriptionHelpFormatter,
     )
@@ -803,7 +803,7 @@ def _adapter(argv: list[str], shown: list[str]) -> int:
         return subprocess.run([wrapper, *argv[1:]], check=False).returncode
     except FileNotFoundError:
         raise OSError(
-            f"{argv[0]} is no command of puppetroid, and {wrapper} is not on"
+            f"{argv[0]} is no command of puppetroid-owner, and {wrapper} is not on"
             f" PATH; the commands are {', '.join(shown)}"
         ) from None
 
@@ -817,7 +817,7 @@ def main(argv: list[str] | None = None) -> int:
             host = _host(name, local)
             return _forward(host, argv, None) if host else _adapter(argv, shown)
     except (ConfigError, OSError) as e:
-        print(f"puppetroid: {e}", file=sys.stderr)
+        print(f"puppetroid-owner: {e}", file=sys.stderr)
         return ERROR
     head, command = argv, []
     if argv[:1] == ["shell"] and "--" in argv:
@@ -841,7 +841,7 @@ def main(argv: list[str] | None = None) -> int:
             if not command and args.stdin is None:
                 parser.error(
                     "shell: give the command after --, or a script on standard"
-                    " input, as in puppetroid shell < check.sh"
+                    " input, as in puppetroid-owner shell < check.sh"
                 )
             args.argv = command or ["sh"]
             given = (args.stdin or "").encode()
@@ -850,7 +850,7 @@ def main(argv: list[str] | None = None) -> int:
             if args.script is None:
                 parser.error(
                     "run: give the script with -c, in a file with -f, or on"
-                    " standard input, as in puppetroid run < tap.py"
+                    " standard input, as in puppetroid-owner run < tap.py"
                 )
             given = args.script.encode()
             argv = ["run"]
@@ -875,5 +875,5 @@ def main(argv: list[str] | None = None) -> int:
         Refused,
         adapter.Refused,
     ) as e:
-        print(f"puppetroid: {e}", file=sys.stderr)
+        print(f"puppetroid-owner: {e}", file=sys.stderr)
         return ERROR

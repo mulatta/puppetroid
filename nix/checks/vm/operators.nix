@@ -96,7 +96,7 @@ testers.runNixOSTest {
         return [json.loads(line) for line in ledger(machine)]
 
     def content(record):
-        return json.loads(machine.succeed(f"puppetroid audit show {record['id']}"))
+        return json.loads(machine.succeed(f"puppetroid-owner audit show {record['id']}"))
 
     def ran(record):
         return content(record)["content"]["args"]
@@ -115,15 +115,15 @@ testers.runNixOSTest {
     alice = machine.succeed("id -u alice").strip()
 
     with subtest("an operator runs a command on the phone without root"):
-        output = machine.succeed(as_user("alice", "puppetroid shell -- getprop ro.build.version.sdk"))
+        output = machine.succeed(as_user("alice", "puppetroid-owner shell -- getprop ro.build.version.sdk"))
         assert output.strip() == "34", output
-        status, _ = machine.execute(as_user("alice", "puppetroid shell phone -- sh -c 'exit 3'"))
+        status, _ = machine.execute(as_user("alice", "puppetroid-owner shell phone -- sh -c 'exit 3'"))
         assert status == 3, status
 
     with subtest("an operator runs a script from a here-document"):
-        output = machine.succeed(with_script("alice", "puppetroid shell <<'EOF'"))
+        output = machine.succeed(with_script("alice", "puppetroid-owner shell <<'EOF'"))
         assert output == "34\nargs: 0\n", output
-        output = machine.succeed(with_script("alice", "puppetroid shell -i -- sh -s one two <<'EOF'"))
+        output = machine.succeed(with_script("alice", "puppetroid-owner shell -i -- sh -s one two <<'EOF'"))
         assert output == "34\nargs: 2\n", output
 
     with subtest("the command leaves a maintenance record, and its content holds the command"):
@@ -144,9 +144,9 @@ testers.runNixOSTest {
             assert all("parent" not in r and r["id"] < shell["id"] for r in sent), sent
 
     with subtest("what the shell gave of the screen is kept byte for byte, and what was run is in no record"):
-        machine.succeed(as_user("alice", "puppetroid run -c 'd.press(\"home\")'"))
+        machine.succeed(as_user("alice", "puppetroid-owner run -c 'd.press(\"home\")'"))
         dump = "uiautomator dump /data/local/tmp/seen.xml >&2; cat /data/local/tmp/seen.xml; getprop"
-        machine.succeed(as_user("alice", f"puppetroid shell -- sh -c {shlex.quote(dump)} > /tmp/given 2> /tmp/said"))
+        machine.succeed(as_user("alice", f"puppetroid-owner shell -- sh -c {shlex.quote(dump)} > /tmp/given 2> /tmp/said"))
         last = [r for r in kept() if r["kind"] == "maintenance"][-1]
         shown = content(last)["output"]
         given = {"stdout": machine.succeed("cat /tmp/given"), "stderr": machine.succeed("cat /tmp/said")}
@@ -154,9 +154,9 @@ testers.runNixOSTest {
         assert "<hierarchy" in shown["stdout"], shown["stdout"][:200]
         print(f"the audit holds the same {len(shown['stdout'])} characters that the shell gave")
         for canary, command in {
-            "canary-argv-4711": "puppetroid shell -- echo canary-argv-4711",
-            "canary-input-4711": "echo 'echo canary-input-4711' | puppetroid shell",
-            "canary-script-4711": "puppetroid run -c 'print(\"canary-script-4711\")'",
+            "canary-argv-4711": "puppetroid-owner shell -- echo canary-argv-4711",
+            "canary-input-4711": "echo 'echo canary-input-4711' | puppetroid-owner shell",
+            "canary-script-4711": "puppetroid-owner run -c 'print(\"canary-script-4711\")'",
         }.items():
             assert canary in machine.succeed(as_user("alice", f"sh -c {shlex.quote(command)}"))
             last = [r for r in kept() if r["kind"] == "maintenance"][-1]
@@ -166,9 +166,9 @@ testers.runNixOSTest {
         machine.fail(as_user("alice", "sh -c 'cat /var/lib/puppetroid/audit/outputs-*/*'"))
 
     with subtest("a user who is no operator and an adapter's user get no shell"):
-        refused = machine.fail(as_user("mallory", "puppetroid shell -- id 2>&1"))
+        refused = machine.fail(as_user("mallory", "puppetroid-owner shell -- id 2>&1"))
         assert "Permission denied" in refused, refused
-        machine.fail(as_user("puppetroid-invented", "puppetroid shell -- id"))
+        machine.fail(as_user("puppetroid-invented", "puppetroid-owner shell -- id"))
 
     with subtest("a user whose hosts.json names an operator's ssh runs the shell as that operator"):
         machine.wait_for_unit("sshd.service")
@@ -182,13 +182,13 @@ testers.runNixOSTest {
         )
         hosts = {"default": "phone-host", "hosts": {"phone-host": {"ssh": "alice@localhost"}}}
         machine.succeed(f"echo {shlex.quote(json.dumps(hosts))} | runuser -u carol -- tee /home/carol/.config/puppetroid/hosts.json")
-        output = machine.succeed(as_user("carol", "puppetroid shell -- getprop ro.build.version.sdk"))
+        output = machine.succeed(as_user("carol", "puppetroid-owner shell -- getprop ro.build.version.sdk"))
         assert output.strip() == "34", output
-        output = machine.succeed(with_script("carol", "puppetroid shell <<'EOF'"))
+        output = machine.succeed(with_script("carol", "puppetroid-owner shell <<'EOF'"))
         assert output == "34\nargs: 0\n", output
-        status, _ = machine.execute(as_user("carol", "puppetroid shell -- sh -c 'exit 3'"))
+        status, _ = machine.execute(as_user("carol", "puppetroid-owner shell -- sh -c 'exit 3'"))
         assert status == 3, status
-        refused = machine.fail(as_user("carol", "puppetroid --local shell -- id 2>&1"))
+        refused = machine.fail(as_user("carol", "puppetroid-owner --local shell -- id 2>&1"))
         assert "Permission denied" in refused, refused
         records = [json.loads(line) for line in whole_lines(machine, "journalctl -t puppetroid-audit -o cat")]
         shells = [r for r in records if r["kind"] == "maintenance"][-3:]
@@ -212,9 +212,9 @@ testers.runNixOSTest {
             "print(len(d.nodes()))",
             "",
         ])
-        output = machine.succeed(as_user("alice", f"puppetroid run -c {shlex.quote(one_line)}"))
+        output = machine.succeed(as_user("alice", f"puppetroid-owner run -c {shlex.quote(one_line)}"))
         assert output == "True\n보내기\n", output
-        said, count = machine.succeed(with_script("alice", "puppetroid run --lease 300 phone <<'EOF'", typed)).splitlines()
+        said, count = machine.succeed(with_script("alice", "puppetroid-owner run --lease 300 phone <<'EOF'", typed)).splitlines()
         assert said == "True 달걀" and int(count) > 0, (said, count)
 
         records = kept()
@@ -237,9 +237,9 @@ testers.runNixOSTest {
 
     with subtest("a run that fails midway closes its lease, and the next run gets the turn"):
         failing = 'd(text="없는 글").click(); d.press("home")'
-        status, output = machine.execute(as_user("alice", f"puppetroid run -c {shlex.quote(failing)} 2>&1"))
+        status, output = machine.execute(as_user("alice", f"puppetroid-owner run -c {shlex.quote(failing)} 2>&1"))
         assert status == 1 and "input.tap failed: no_match" in output, (status, output)
-        machine.succeed(as_user("alice", "puppetroid run -c 'd.press(\"home\")'"))
+        machine.succeed(as_user("alice", "puppetroid-owner run -c 'd.press(\"home\")'"))
         records = kept()
         failed, home = [r for r in records if r["kind"] == "maintenance" and r["op"] == "lease.open"][-2:]
         assert ran(failed) == {"script": failing}, failed
@@ -252,9 +252,9 @@ testers.runNixOSTest {
         assert leases == [("opened", None), ("ended", "the lease was closed")] * 6, leases
 
     with subtest("a run through hosts.json travels to the host and runs as the operator there"):
-        output = machine.succeed(as_user("carol", "puppetroid run -c 'print(len(d.nodes()) > 0)'"))
+        output = machine.succeed(as_user("carol", "puppetroid-owner run -c 'print(len(d.nodes()) > 0)'"))
         assert output == "True\n", output
-        refused = machine.fail(as_user("carol", "puppetroid --local run -c 'd.press(\"home\")' 2>&1"))
+        refused = machine.fail(as_user("carol", "puppetroid-owner --local run -c 'd.press(\"home\")' 2>&1"))
         assert "Permission denied" in refused, refused
         records = kept()
         last = [r for r in records if r["kind"] == "maintenance"][-1]
@@ -273,7 +273,7 @@ testers.runNixOSTest {
             'print(hidden, found, shown, page.scroll.to(text="줄 999"))',
             "",
         ])
-        output = machine.succeed(with_script("alice", "puppetroid run <<'EOF'", typed))
+        output = machine.succeed(with_script("alice", "puppetroid-owner run <<'EOF'", typed))
         assert output == "False True True False\n", output
         records = kept()
         run = [r for r in records if r["kind"] == "maintenance" and r["op"] == "lease.open"][-1]
@@ -300,7 +300,7 @@ testers.runNixOSTest {
             "print(rested, drawn, busy, round(waited, 3), round(cut, 3))",
             "",
         ])
-        rested, drawn, busy, waited, cut = machine.succeed(with_script("alice", "puppetroid run <<'EOF'", typed)).split()
+        rested, drawn, busy, waited, cut = machine.succeed(with_script("alice", "puppetroid-owner run <<'EOF'", typed)).split()
         assert (rested, drawn, busy) == ("True", "7", "False"), (rested, drawn, busy)
         assert float(waited) < 10 and float(cut) < 2.5, (waited, cut)
         logged = machine.succeed(f"{adb} logcat -d -s PuppetroidTestApp:I -v raw")
@@ -322,7 +322,7 @@ testers.runNixOSTest {
             "print(d.app_current()['package'], d.info['displayRotation'], *d.window_size())",
             "",
         ])
-        output = machine.succeed(with_script("alice", "puppetroid run <<'EOF'", typed))
+        output = machine.succeed(with_script("alice", "puppetroid-owner run <<'EOF'", typed))
         before, toast, window = output.splitlines()
         package, rotation, width, height = window.split()
         assert (before, toast, package, rotation) == ("None", "자리가 찼습니다", "${testPackage}", "0"), output
@@ -335,23 +335,23 @@ testers.runNixOSTest {
         assert "찼습니다" not in json.dumps(records, ensure_ascii=False), reads
 
     with subtest("--direct is refused while the owner runs"):
-        for command in ["puppetroid observe --direct 2>&1", as_user("alice", "puppetroid plan --direct 2>&1")]:
+        for command in ["puppetroid-owner observe --direct 2>&1", as_user("alice", "puppetroid-owner plan --direct 2>&1")]:
             refused = machine.fail(command)
             assert "the owner runs" in refused, refused
-        refused = machine.fail(as_user("mallory", "puppetroid observe --direct 2>&1"))
+        refused = machine.fail(as_user("mallory", "puppetroid-owner observe --direct 2>&1"))
         assert "Permission denied" in refused, refused
 
     with subtest("an operator observes, plans and applies through the running owner"):
         adb = "ADB_SERVER_SOCKET=localfilesystem:/run/puppetroid/adb/adb.sock adb -s emulator-5554"
         notifications = "android.permission.POST_NOTIFICATIONS"
-        observed = json.loads(machine.succeed(as_user("alice", "puppetroid observe --package ${testPackage}")))
+        observed = json.loads(machine.succeed(as_user("alice", "puppetroid-owner observe --package ${testPackage}")))
         assert observed["permissions"]["${testPackage}"][notifications] == "grant", observed
         machine.succeed(f"{adb} shell pm revoke ${testPackage} {notifications}")
-        status, planned = machine.execute(as_user("alice", "puppetroid plan"))
+        status, planned = machine.execute(as_user("alice", "puppetroid-owner plan"))
         assert status == 2 and f"phone: grant permissions.${testPackage}.{notifications}" in planned, (status, planned)
-        status, applied = machine.execute(as_user("alice", "puppetroid apply"))
+        status, applied = machine.execute(as_user("alice", "puppetroid-owner apply"))
         assert (status, applied) == (0, "phone: converged\n"), (status, applied)
-        status, planned = machine.execute(as_user("alice", "puppetroid plan phone"))
+        status, planned = machine.execute(as_user("alice", "puppetroid-owner plan phone"))
         assert (status, planned) == (0, "phone: no changes\n"), (status, planned)
 
         records = [json.loads(line) for line in whole_lines(machine, "journalctl -t puppetroid-audit -o cat")]
@@ -374,9 +374,9 @@ testers.runNixOSTest {
         grants = [r["argv"] for r in records if r["kind"] == "adb" and r.get("parent") == start["id"]]
         assert ["shell", "pm", "grant", "--user", "0", "${testPackage}", notifications] in grants, grants
 
-        refused = machine.fail(as_user("mallory", "puppetroid plan 2>&1"))
+        refused = machine.fail(as_user("mallory", "puppetroid-owner plan 2>&1"))
         assert "Permission denied" in refused, refused
-        refused = machine.fail(as_user("puppetroid-invented", "puppetroid apply 2>&1"))
+        refused = machine.fail(as_user("puppetroid-invented", "puppetroid-owner apply 2>&1"))
         assert "converged" not in refused, refused
 
     with subtest("an operator runs the adapter's CLI, and the store stays the adapter's"):
@@ -444,15 +444,15 @@ testers.runNixOSTest {
         machine.wait_until_succeeds(f"{api}/v1/outbox/{queued['id']} | grep -q '\"state\": *\"executed\"'", timeout=60)
         machine.wait_until_succeeds(f"{adb} logcat -d -s PuppetroidTestApp | grep -q 'reply: {text}'", timeout=30)
 
-        found = machine.succeed(as_user("alice", f"sh -c 'printf %s \"{text}\" | puppetroid audit find'"))
+        found = machine.succeed(as_user("alice", f"sh -c 'printf %s \"{text}\" | puppetroid-owner audit find'"))
         replies = [r for r in map(json.loads, found.splitlines()) if r.get("op") == "notifications.reply"]
         assert [(r["peer"], r["ref"], r["result"]) for r in replies] == [("adapter:invented", f"outbox:{queued['id']}", "executed")], found
-        by_chat = machine.succeed(as_user("alice", f"sh -c 'printf {chat} | puppetroid audit find'"))
+        by_chat = machine.succeed(as_user("alice", f"sh -c 'printf {chat} | puppetroid-owner audit find'"))
         print(f"find by the chat ID: {len(by_chat.splitlines())} record(s)")
 
-        verified = machine.succeed(as_user("alice", "puppetroid audit verify"))
+        verified = machine.succeed(as_user("alice", "puppetroid-owner audit verify"))
         assert "intact" in verified, verified
-        refused = machine.fail(as_user("mallory", "puppetroid audit verify 2>&1"))
+        refused = machine.fail(as_user("mallory", "puppetroid-owner audit verify 2>&1"))
         assert "Permission denied" in refused, refused
 
         item = replies[0]["ref"].removeprefix("outbox:")
@@ -467,7 +467,7 @@ testers.runNixOSTest {
     with subtest("--direct reaches the only device once the owner is stopped"):
         machine.succeed("systemctl stop puppetroid-invented.service puppetroid.service")
         machine.succeed("install -D -m 0400 /etc/puppetroid-test/serial-phone /run/direct/serial-phone")
-        direct = "CREDENTIALS_DIRECTORY=/run/direct ADB_VENDOR_KEYS=/etc/puppetroid-test/adbkey puppetroid observe --direct"
+        direct = "CREDENTIALS_DIRECTORY=/run/direct ADB_VENDOR_KEYS=/etc/puppetroid-test/adbkey puppetroid-owner observe --direct"
         machine.wait_until_succeeds(f"{direct} | grep -q '${testPackage}'", timeout=60)
   '';
 }

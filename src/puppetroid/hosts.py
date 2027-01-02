@@ -71,4 +71,4 @@ def load_hosts(path: Path) -> Hosts:
 
 
 def over_ssh(host: Host, argv: list[str]) -> list[str]:
-    return ["ssh", host.ssh, shlex.join(["puppetroid", "--local", *argv])]
+    return ["ssh", host.ssh, shlex.join(["puppetroid-owner", "--local", *argv])]

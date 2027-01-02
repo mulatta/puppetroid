@@ -38,7 +38,8 @@ true
 
 
 
-The package of the owner and the CLI\. The flake’s module sets it\.
+The package of the owner\. Its program is ` puppetroid-owner `\. The
+flake’s module sets it\.
 
 
 
@@ -2971,7 +2972,7 @@ false
 
 
 The longest time in seconds that the CLI may ask for with one lease,
-as [` puppetroid run --lease `](\.\./design/cli\.md\#run) does\. A value
+as [` puppetroid-owner run --lease `](\.\./design/cli\.md\#run) does\. A value
 below ` leaseTimeout ` counts as ` leaseTimeout `\. A
 lease of the CLI that asks for no time still gets
 ` leaseTimeout `\. An operator is trusted with the turn, as
@@ -3888,7 +3889,7 @@ Whether to enable the gateway, which opens the one network port of
 ` puppetroid.clients ` and passes each request with its token to
 the owner\. It serves [the screen tools over MCP](mcp\.md) at ` /mcp ` and
 [the ops of the owner](gateway-api\.md) at ` /v1/ops `\. The module runs
-` puppetroid gateway ` as the service ` puppetroid-gateway `, as a user of its own
+` puppetroid-owner gateway ` as the service ` puppetroid-gateway `, as a user of its own
 that no other service shares\. See [The gateway](\.\./design/gateway\.md)
 \.
 
@@ -3982,20 +3983,20 @@ positive integer, meaning >0
 
 Users who work on the phones without root\. The module adds them to
 the group ` puppetroid-operators `, writes them to ` config.json `, and
-puts ` puppetroid ` on the PATH\. The group may open the owner’s socket
+puts ` puppetroid-owner ` on the PATH\. The group may open the owner’s socket
 and [the CLI socket](\.\./design/adapters\.md\#adapter-options) of each
 chat adapter and of the call service, and
 may start, stop and restart the services of these\. The owner counts
 them as [the CLI](\.\./design/owner\.md\#the-socket), and its audit
 records each of their requests:
-` puppetroid observe `, ` plan `, and ` apply ` read the phone’s state,
+` puppetroid-owner observe `, ` plan `, and ` apply ` read the phone’s state,
 show what a run would change, and run reconcile now;
-` puppetroid shell [<device>] -- <argv> ` runs a command on the phone;
-` puppetroid run ` reads and drives the screen with a script;
-` puppetroid access ` prints the rights of the adapters;
-` puppetroid audit verify ` and ` audit find ` check and search the
+` puppetroid-owner shell [<device>] -- <argv> ` runs a command on the phone;
+` puppetroid-owner run ` reads and drives the screen with a script;
+` puppetroid-owner access ` prints the rights of the adapters;
+` puppetroid-owner audit verify ` and ` audit find ` check and search the
 audit, and ` audit show ` prints what an adapter with the screen read,
-touched and typed\. ` puppetroid <name> `, or ` puppetroid-<name> `, runs the CLI
+touched and typed\. ` puppetroid-owner <name> `, or ` puppetroid-<name> `, runs the CLI
 of such an adapter as the adapter’s user, and the adapter’s relay logs
 each command\. An adapter’s user is no operator, or evaluation fails\.
 
