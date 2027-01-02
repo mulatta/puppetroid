@@ -1,12 +1,13 @@
 import os
 import re
-from collections.abc import Iterable, Mapping
+from collections.abc import Container, Iterable, Mapping
 from dataclasses import dataclass, field, replace
 from pathlib import Path
-from typing import Any, NewType
+from typing import Any, Literal, NewType
 
 from . import credential
-from .adapter.access import Apps, Grants, Screen, Whole, resource_id
+from .adapter.access import Apps, Client, Grants, Power, Screen, Whole, resource_id
+from .adapter.clients import CLIENT, read_token_hash
 from .adapter.request import DAY, LEASE_TIMEOUT
 from .adapter.rights import PACKAGE, ConfigError
 from .adapter.rights import fields as _fields
@@ -102,6 +103,9 @@ class Config:
     content_days: int = CONTENT_DAYS
     picture_bytes: int = PICTURE_BYTES
     output_bytes: int = OUTPUT_BYTES
+    clients: dict[str, Client] = field(default_factory=dict)
+    tokens: dict[str, bytes] = field(default_factory=dict)
+    door: str | None = None
 
 
 def _choice[T: str](value: Any, choices: tuple[T, ...], where: str) -> T:
@@ -279,6 +283,26 @@ def _listed(value: Any, where: str) -> frozenset[str]:
     return frozenset(_package(app, f"{where}[{i}]") for i, app in enumerate(value))
 
 
+def _capture(value: Any, where: str) -> frozenset[str] | Literal["all"]:
+    return "all" if value == "all" else _listed(value, where)
+
+
+def _apps_of(
+    apps: frozenset[str],
+    capture: frozenset[str] | Literal["all"],
+    where: str,
+    who: str,
+) -> Apps:
+    if capture == "all":
+        capture = apps
+    if beyond := sorted(capture - apps):
+        raise ConfigError(
+            f"{where}.capture: {', '.join(beyond)} is not in apps, so the "
+            f"{who} may not use it"
+        )
+    return Apps(apps, capture)
+
+
 def _screen(given: Mapping[str, Any], where: str, requires: Desired) -> Screen:
     macros = {
         macro: _grant(grant, f"{where}.grants.{macro}")
@@ -289,9 +313,7 @@ def _screen(given: Mapping[str, Any], where: str, requires: Desired) -> Screen:
             f"{where}.grants: requires.screen gives the whole screen, "
             "so the grants would limit nothing"
         )
-    capture = given.get("capture", [])
-    if capture != "all":
-        capture = _listed(capture, f"{where}.capture")
+    capture = _capture(given.get("capture", []), f"{where}.capture")
     if capture and not requires.screen and "apps" not in given:
         raise ConfigError(
             f"{where}.capture: the adapter has neither the whole screen nor a list "
@@ -312,17 +334,57 @@ def _screen(given: Mapping[str, Any], where: str, requires: Desired) -> Screen:
             raise ConfigError(
                 f"{where}.apps: an adapter has a list of apps or grants, not both"
             )
-        if capture == "all":
-            capture = apps
-        if beyond := sorted(capture - apps):
-            raise ConfigError(
-                f"{where}.capture: {', '.join(beyond)} is not in apps, so the "
-                "adapter may not use it"
-            )
-        return Apps(apps, capture)
+        return _apps_of(apps, capture, where, "adapter")
     if requires.screen:
         return Whole(capture)
     return Grants(macros) if macros else None
+
+
+def _client(
+    name: str, value: Any, devices: Container[str], where: str
+) -> tuple[Client, bytes]:
+    if not CLIENT.fullmatch(name):
+        raise ConfigError(f"{where}: name must match {CLIENT.pattern}")
+    fields = _fields(
+        value,
+        where,
+        {"tokenHash", "device", "apps", "capture", "readOnly", *Power},
+    )
+    try:
+        token = read_token_hash(_string(fields.get("tokenHash"), f"{where}.tokenHash"))
+    except ValueError as e:
+        raise ConfigError(f"{where}.tokenHash: {e}") from None
+    device = _string(fields.get("device"), f"{where}.device")
+    if device not in devices:
+        raise ConfigError(f"{where}.device: {device!r} is not declared")
+    capture = _capture(fields.get("capture", []), f"{where}.capture")
+    if fields.get("apps") == "all":
+        screen = Whole(capture)
+    else:
+        apps = _listed(fields.get("apps"), f"{where}.apps")
+        listed = _apps_of(apps, capture, where, "client")
+        screen = listed if apps else None
+    read_only = _boolean(fields.get("readOnly", False), f"{where}.readOnly")
+    powers = frozenset(
+        power
+        for power in Power
+        if _boolean(fields.get(power, False), f"{where}.{power}")
+    )
+    return Client(name, device, screen, read_only, powers), token
+
+
+def _clients(
+    value: Any, devices: Container[str]
+) -> tuple[dict[str, Client], dict[str, bytes]]:
+    clients: dict[str, Client] = {}
+    tokens: dict[str, bytes] = {}
+    for name, given in _object(value, "clients").items():
+        where = f"clients.{name}"
+        client, token = _client(name, given, devices, where)
+        if token in tokens.values():
+            raise ConfigError(f"{where}.tokenHash: another client has the same")
+        clients[name], tokens[name] = client, token
+    return clients, tokens
 
 
 def _boolean(value: Any, where: str) -> bool:
@@ -551,6 +613,8 @@ def parse_config(value: Any, environ: Mapping[str, str] = os.environ) -> Config:
         isinstance(user, str) and user for user in operators
     ):
         raise ConfigError("operators: expected a list of user names")
+    door = top.get("door")
+    clients, tokens = _clients(top.get("clients", {}), devices)
     return Config(
         devices,
         adapters,
@@ -568,6 +632,9 @@ def parse_config(value: Any, environ: Mapping[str, str] = os.environ) -> Config:
         _days(kept.get("contentDays", CONTENT_DAYS), "audit.contentDays"),
         _kept_bytes(kept.get("pictureBytes", PICTURE_BYTES), "audit.pictureBytes"),
         _kept_bytes(kept.get("outputBytes", OUTPUT_BYTES), "audit.outputBytes"),
+        clients,
+        tokens,
+        None if door is None else _string(door, "door"),
     )
 
 
@@ -577,7 +644,7 @@ def _rights_only(adapter: Any, where: str) -> dict[str, Any]:
     return fields | {"requires": {k: v for k, v in requires.items() if k in READS}}
 
 
-def parse_rights(value: Any) -> dict[str, Adapter]:
+def parse_rights(value: Any) -> Config:
     top = _object(value, "config")
     devices = _object(top.get("devices", {}), "devices")
     adapters = _object(top.get("adapters", {}), "adapters")
@@ -588,8 +655,9 @@ def parse_rights(value: Any) -> dict[str, Adapter]:
             name: _rights_only(adapter, f"adapters.{name}")
             for name, adapter in adapters.items()
         },
+        "clients": top.get("clients", {}),
     }
-    return parse_config(stripped).adapters
+    return parse_config(stripped)
 
 
 def _capture_json(screen: Screen) -> list[str] | str:

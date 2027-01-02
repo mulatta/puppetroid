@@ -15,13 +15,18 @@ def read_token_hash(value: str) -> bytes:
     return bytes.fromhex(digest)
 
 
-def known_client(clients: Mapping[str, bytes], header: str | None) -> str | None:
-    scheme, _, token = (header or "").partition(" ")
+def token_client(clients: Mapping[str, bytes], token: str) -> str | None:
     given = hashlib.sha256(token.encode(errors="surrogateescape")).digest()
     found = None
     for name, digest in clients.items():
         if hmac.compare_digest(given, digest):
             found = name
+    return found
+
+
+def known_client(clients: Mapping[str, bytes], header: str | None) -> str | None:
+    scheme, _, token = (header or "").partition(" ")
+    found = token_client(clients, token)
     return found if scheme.lower() == "bearer" else None
 
 

@@ -210,7 +210,7 @@ def _access(args: argparse.Namespace) -> int:
     if args.config is None:
         adapters = _ask(args, "access.list")["adapters"]
     else:
-        declared = parse_rights(json.loads(args.config.read_text()))
+        declared = parse_rights(json.loads(args.config.read_text())).adapters
         adapters = {name: rights_json(adapter) for name, adapter in declared.items()}
     for name, given in sorted(adapters.items()):
         for right in _rights(given):
