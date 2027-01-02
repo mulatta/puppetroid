@@ -143,6 +143,11 @@ class Line:
         async for shown in self._exchange.offers(lambda call: call.free):
             yield Ring(self._exchange, shown)
 
+    async def ringing(self) -> AsyncIterator[list[Ring]]:
+        async for known in self._exchange.changes():
+            calls = known.calls.values()
+            yield [Ring(self._exchange, call) for call in calls if call.free]
+
     async def elsewhere(self) -> AsyncIterator[Elsewhere]:
         async for shown in self._exchange.offers(self._exchange.is_elsewhere):
             yield Elsewhere(self._exchange, shown)

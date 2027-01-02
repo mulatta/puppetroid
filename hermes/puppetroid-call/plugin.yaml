@@ -6,5 +6,6 @@ description: >
 provides_tools:
   - call_place
   - call_end
+  - call_list
 provides_hooks:
   - pre_tool_call

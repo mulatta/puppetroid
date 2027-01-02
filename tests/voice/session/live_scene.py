@@ -107,6 +107,16 @@ class LiveScene(Scene):
             process.send_signal(how)
         return await asyncio.wait_for(process.wait(), 15)
 
+    async def dies(self, *agents: SmallAgent) -> None:
+        await self.stops(self.voice, signal.SIGKILL)
+        for agent in agents:
+            await self.until(lambda agent=agent: not agent.listens)
+        self.socket_path.unlink()
+
+    async def starts_again(self) -> None:
+        self.voice = await self.spawns("program.py")
+        await self.until(self.socket_path.exists)
+
     async def small_agent(self, incoming: Any = BRIEF) -> SmallAgent:
         agent = SmallAgent(self.socket_path, KEYS, incoming)
         self.addAsyncCleanup(agent.closes)

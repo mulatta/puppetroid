@@ -149,7 +149,7 @@ class Api:
         given = await _body(request)
         key = _short(given, "client_key", MAX_KEY)
         number = _short(given, "number", MAX_NUMBER)
-        call = self.desk.dials(key, number, given.get("brief"))
+        call = await self.desk.dials(key, number, given.get("brief"))
         return web.json_response(call.shown, status=HTTPStatus.ACCEPTED)
 
     async def say(self, request: web.Request) -> web.Response:

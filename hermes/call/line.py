@@ -10,6 +10,7 @@ from .voice import BROKEN, Place, Refused, Then, Voice, connected, reason
 
 AGAIN_S = 0.5
 LONGEST_S = 5
+AWAY_S = 60
 CALM_S = 10
 IN_A_CALL = "another call is on, so place this one when it is over"
 
@@ -95,14 +96,19 @@ class Line:
         self._feeds: dict[str, Feed | None] = {}
         self._dialed: dict[str, Feed] = {}
         self._news = asyncio.Event()
+        self._giving_up: asyncio.TimerHandle | None = None
 
     def expects(self, id: str, feed: Feed) -> None:
         self._feeds[id] = feed
+
+    def ignores(self, id: str) -> None:
+        self._feeds[id] = None
 
     async def stay(self) -> NoReturn:
         now = asyncio.get_running_loop().time
         wait, logged = float(AGAIN_S), ""
         while True:
+            self._gives_up_later()
             began = now()
             why = await self._hold()
             if now() - began > CALM_S:
@@ -118,6 +124,7 @@ class Line:
 
     def leaves(self, why: str) -> None:
         self._is(Away(why))
+        self._waits_on()
         self._breaks_off(why)
 
     async def arrives(self) -> None:
@@ -195,6 +202,7 @@ class Line:
         try:
             async with voice.events(self.place) as events:
                 self._is(There(voice))
+                self._waits_on()
                 async for name, told in events:
                     await self._tells(voice, name, told)
                     self.place = Place(begins.run, told["seq"])
@@ -224,6 +232,17 @@ class Line:
         if told["direction"] == "incoming":
             return self._comes_in(told)
         return self._dialed.get(told["client_key"])
+
+    def _gives_up_later(self) -> None:
+        if self._giving_up is None:
+            loop = asyncio.get_running_loop()
+            why = "the voice program stayed away"
+            self._giving_up = loop.call_later(AWAY_S, self._breaks_off, why)
+
+    def _waits_on(self) -> None:
+        if self._giving_up is not None:
+            self._giving_up.cancel()
+            self._giving_up = None
 
     def _breaks_off(self, why: str) -> None:
         for id, feed in self._feeds.items():

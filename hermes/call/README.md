@@ -34,6 +34,12 @@ connection to the voice program or to the gateway breaks, the plugin hangs up an
 result says `lost`. When the gateway itself stops during a call, the voice program hangs
 up and the chat gets no result.
 
+With the vendor `openai`, the voice program checks your speech servers before it dials. It
+has the first words spoken and written down again by the models of `speech`. When that
+fails, the call is refused, nobody's phone rings, and the model reads whether it was
+hearing or speaking. [A call that comes in](#a-call-that-comes-in) is checked in the same
+way while the phone rings.
+
 A second `call_place` during a call is refused, and the model reads why. In a group whose
 members share one session, the yes of any member places the call.
 
@@ -45,7 +51,9 @@ numbers may reach the phone is decided
 [on the phone's host](../../docs/guide/call-service.md), and the plugin has no list of its
 own.
 
-1. The voice program picks up and says `first`.
+1. The voice program checks the speech servers while the phone rings. Then it picks up and
+   says `first`. When a server does not work, the phone rings on, so that a person can take
+   the call, and the chat is told.
 2. The plugin opens a new session in `profile`, with the text `answer` as its instruction
    and `call_end` as its only tool. The talk goes on as in a call that a chat asked for,
    with the same limits.
@@ -72,8 +80,10 @@ Anybody can call, and a number can be forged. So a caller gets no more than a ta
 
 ### What reaches the chat
 
-The chat gets the time, the number, why the call ended, and the account. The message says
-that these are the words of the caller and that nobody checked them.
+The chat gets the time at which the phone rang, the number, why the call ended, and the
+account. The message says that these are the words of the caller and that nobody checked
+them. For a call that the agent did not answer, the message has the time, the number and
+the reason, and no session of Hermes starts.
 
 - It is a text that the plugin sends, and no answer of the chat's model. It starts no turn,
   and the chat's session does not hold it. When you ask the chat about a call, paste the
@@ -83,19 +93,37 @@ that these are the words of the caller and that nobody checked them.
   2 minutes, 10 minutes and 30 minutes. Then it writes one line into the log and tries
   again at the next start of the gateway.
 - When the gateway dies in the moment after the chat took a message, the message can come
-  a second time.
+  a second time. The text is the same then, with the same time.
+
+### Who called
+
+The model of a chat reads the last 50 calls with the tool `call_list`: the number, the time,
+whether the call is still on, and why it ended. Calls that the agent did not answer are in
+it. The words of a caller are not. They stand only in the message about the call.
+
+The tool is in a toolset of its own, `puppetroid-call-list`, and no platform has it until
+you name it. Whoever may write to the agent on that platform can then ask for the numbers:
+
+- Name it in `platform_toolsets` of the profile that has `incoming`, as in
+  [the example](#answering-calls). Another profile has no such tool.
+- A list in `platform_toolsets` replaces what the platform had. `hermes-cli` in the list
+  keeps Hermes' usual tools.
+- The session of a call never gets the tool.
 
 ### When a program stops
 
 The plugin notes each call in `plugin-data` under the home of the profile, readable by the
 user of Hermes alone. The note holds the number and the words of a call until the chat has
-the account.
+the account. After that it holds the number, the time and the end of the last 50 calls. The
+voice program keeps a note of its own, with the number and the time of a call that rings,
+until the plugin heard of the call.
 
 | What stops | What happens to the call |
 | --- | --- |
 | The connection, for less than 3 seconds | It goes on in the same session |
 | The gateway | The voice program says the goodbye after 3 seconds and hangs up. The chat gets the account when the gateway is back |
-| The voice program | It is over. The chat reads that it broke off, and what was said until then |
+| The voice program | It is over. The chat reads that it broke off, and what was said until then, when the program is back or has been away for 60 seconds |
+| The voice program, while the phone rings | When the phone still rings at its next start, the call is answered. Otherwise the chat reads then that the agent missed it. Nobody knows whether a person took the call |
 | The session of Hermes, or none can be opened | The plugin hangs up, and the voice program says the goodbye. The chat gets the words of the caller |
 
 While the voice program is away, the plugin tries again after half a second, and then
@@ -139,6 +167,7 @@ refused like a setting that cannot be used.
 | `purpose` | | About its argument `purpose` |
 | `first` | | About its argument `first`, the first words |
 | `call_end` | | About the tool `call_end` |
+| `call_list` | | About the tool `call_list` |
 | `brief` | `{number}`, `{purpose}`, `{first}` | The instruction of the call's session |
 | `heard` | `{heard}` | After an interruption, with the words that the other person heard |
 | `said` | `{said}` | In a new session that goes on with a call, an earlier answer |
@@ -151,10 +180,11 @@ These texts are for the person in the chat that `incoming` names, and no model r
 | Text | Takes | What the person reads |
 | --- | --- | --- |
 | `report` | `{time}`, `{number}`, `{why}`, `{account}` | The message about a call |
+| `unanswered` | `{time}`, `{number}`, `{why}` | The message about a call that the agent did not answer |
 | `hidden` | | In place of a number that is hidden |
 | `quoted` | `{words}` | In place of an account that the session did not write |
 | `silent` | | In place of an account when the caller said nothing |
-| `ended_hung_up`, `ended_agent`, `ended_time`, `ended_taken`, `ended_quiet`, `ended_agent_silent`, `ended_agent_gone`, `ended_voice_failed`, `ended_stopped`, `ended_phone` | `{detail}` | Why the call ended, for each [reason of the API](../../docs/reference/voice-api.md#values-of-why). `{detail}` is a word more about it |
+| `ended_hung_up`, `ended_agent`, `ended_time`, `ended_taken`, `ended_quiet`, `ended_agent_silent`, `ended_agent_gone`, `ended_voice_failed`, `ended_stopped`, `ended_phone`, `ended_not_answered`, `ended_missed` | `{detail}` | Why the call ended, for each [reason of the API](../../docs/reference/voice-api.md#values-of-why). `{detail}` is a word more about it |
 | `ended_lost` | `{detail}` | The same, when a connection broke |
 
 In a text that takes names, write `{{` for a brace.
@@ -219,11 +249,14 @@ The setting `incoming` holds these fields. Another field is refused.
   It needs no entry under `platforms`, and nobody can write to it.
 
 This is the whole configuration of a gateway that answers calls and tells a KakaoTalk chat.
+Leave out `platform_toolsets` when the chats need not [see who called](#who-called).
 In the `config.yaml` of the profile that holds the chats:
 
 ```yaml
 gateway:
   multiplex_profiles: true
+platform_toolsets:
+  puppetroid-kakaotalk: [hermes-cli, puppetroid-call-list]
 plugins:
   enabled: [puppetroid-kakaotalk, puppetroid-call]
   entries:

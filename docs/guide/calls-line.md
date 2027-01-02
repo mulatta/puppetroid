@@ -68,6 +68,7 @@ catch in `answers` what `talk` may raise.
 | What you want | Write |
 | --- | --- |
 | Wait for calls that ring and that nobody holds | `async for ring in line.rings()` |
+| Know at each change which calls ring and have no holder | `async for rings in line.ringing()` |
 | Answer one | `async with ring.answer() as call` |
 | Turn one away | `await ring.decline()` |
 | Place a call | `async with line.dial(number) as call` |

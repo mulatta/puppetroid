@@ -1,3 +1,4 @@
+import asyncio
 from collections.abc import AsyncGenerator
 
 from fakewire import RATE
@@ -18,6 +19,7 @@ from pipecat.turns.user_turn_strategies import ExternalUserTurnStrategies
 
 from puppetroid_voice.brain import Vendors
 from puppetroid_voice.brief import Cascade
+from puppetroid_voice.sound import Sound
 
 CHARACTER_S = 0.05
 
@@ -83,6 +85,10 @@ class Made:
     def __init__(self) -> None:
         self.stt: list[FakeStt] = []
         self.tts: list[FakeTts] = []
+        self.broken: set[str] = set()
+        self.asked: list[str] = []
+        self.may_answer = asyncio.Event()
+        self.may_answer.set()
 
     def _stt(self, model: Cascade) -> FakeStt:
         self.stt.append(FakeStt(model))
@@ -94,4 +100,19 @@ class Made:
 
     @property
     def vendors(self) -> Vendors:
-        return Vendors({"writer": self._stt}, {"reader": self._tts})
+        return Vendors(
+            {"writer": self._stt},
+            {"reader": self._tts},
+            {"writer": self._hears},
+            {"reader": self._speaks},
+        )
+
+    async def _speaks(self, model: Cascade, text: str) -> Sound[int]:
+        self.asked.append(text)
+        await self.may_answer.wait()
+        return Sound(RATE, b"" if "tts" in self.broken else text.encode("utf-16-le"))
+
+    async def _hears(self, model: Cascade, sound: Sound[int]) -> str:
+        text = sound.pcm.decode("utf-16-le")
+        self.asked.append(f"heard {text}")
+        return "" if "stt" in self.broken else text

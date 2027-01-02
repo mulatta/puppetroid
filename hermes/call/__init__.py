@@ -16,7 +16,7 @@ from .adapter import NAME, CallAdapter, Missing, read_keys, resident_at
 from .call import LINE, Outcome, Talk, carry
 from .line import Feed, line_of_one_call
 from .number import plain, shown
-from .resident import Resident
+from .resident import Resident, listed
 from .settings import Settings, Unset, read
 from .voice import reason
 
@@ -25,6 +25,8 @@ __all__ = ["register"]
 log = logging.getLogger(__name__)
 
 TOOLSET = "puppetroid-call"
+LIST = "puppetroid-call-list"
+NOWHERE = ("nowhere",)
 
 
 @dataclass(frozen=True, slots=True)
@@ -79,6 +81,9 @@ class Desk:
 
     def end(self, args: dict[str, Any], **_: Any) -> str:
         return json.dumps({"status": "hanging up"})
+
+    def calls(self, args: dict[str, Any], **_: Any) -> str:
+        return json.dumps({"calls": listed(self._ctx.state, self._settings.texts)})
 
     async def _work(
         self,
@@ -167,10 +172,17 @@ def register(ctx: Any) -> None:
         toolset=LINE,
         schema=_schema("call_end", texts["call_end"]),
         handler=desk.end,
-        default_platforms=("nowhere",),
+        default_platforms=NOWHERE,
     )
     ctx.register_hook("pre_tool_call", desk.confirm)
     if (incoming := settings.incoming) is not None:
+        ctx.register_tool(
+            name="call_list",
+            toolset=LIST,
+            schema=_schema("call_list", texts["call_list"]),
+            handler=desk.calls,
+            default_platforms=NOWHERE,
+        )
         ctx.register_platform(
             name=NAME,
             label="Phone calls",

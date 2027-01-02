@@ -31,6 +31,7 @@ class Entry:
 class Chats:
     def __init__(self):
         self.sent, self.failures = asyncio.Queue(), []
+        self.takes_in_silence = False
         self.entry = Entry(self._sends)
         self.config = SimpleNamespace(enabled=True)
 
@@ -39,6 +40,8 @@ class Chats:
         if self.failures:
             return {"error": self.failures.pop(0)}
         self.sent.put_nowait((chat_id, message))
+        if self.takes_in_silence:
+            return {"error": "no reply"}
         return {"success": True, "message_id": "1"}
 
 

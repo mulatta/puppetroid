@@ -4,6 +4,7 @@ import signal
 import sys
 import unittest
 from pathlib import Path
+from time import time
 from typing import Any
 
 from bench import NUMBER
@@ -69,11 +70,8 @@ class Live(LiveScene):
         self.shows("c7", "ringing")
         await agent.state("on")
         before = agent.run
-        await self.stops(self.voice, signal.SIGKILL)
-        await self.until(lambda: not agent.listens)
-        self.socket_path.unlink()
-        self.voice = await self.spawns("program.py")
-        await self.until(self.socket_path.exists)
+        await self.dies(agent)
+        await self.starts_again()
         await agent.connects()
         self.assertNotEqual(agent.run, before)
         self.assertEqual(agent.seq, 0)
@@ -83,11 +81,8 @@ class Live(LiveScene):
         agent = await self.small_agent(None)
         await agent.dials(BRIEF, NUMBER)
         await self.until(lambda: self.asked_for == ["dial"])
-        await self.stops(self.voice, signal.SIGKILL)
-        await self.until(lambda: not agent.listens)
-        self.socket_path.unlink()
-        self.voice = await self.spawns("program.py")
-        await self.until(self.socket_path.exists)
+        await self.dies(agent)
+        await self.starts_again()
         await agent.connects()
         status, shown = await agent.dials(BRIEF, NUMBER)
         self.assertEqual((status, shown["state"]), (202, "dialing"))
@@ -103,6 +98,78 @@ class Live(LiveScene):
         self.assertEqual(await self.stops(self.voice), 0)
         stopped = await self.spawns("program.py")
         self.assertEqual(await asyncio.wait_for(stopped.wait(), 15), 1)
+
+
+class Rings(LiveScene):
+    def noted(self) -> list[dict[str, Any]]:
+        path = self.folder / "rings.json"
+        if not path.exists():
+            return []
+        self.assertEqual(path.stat().st_mode & 0o777, 0o600)
+        return json.loads(path.read_text())
+
+    async def rings_unanswered(self) -> float:
+        self.shows("c7", "ringing")
+        await self.until(lambda: len(self.noted()) == 1)
+        [ring] = self.noted()
+        self.assertEqual(ring.keys(), {"id", "number", "time"})
+        self.assertEqual(ring["number"], NUMBER)
+        self.assertAlmostEqual(ring["time"], time(), delta=5)
+        return ring["time"]
+
+    async def test_a_ring_that_a_dead_program_missed_is_told_once(self):
+        began = await self.rings_unanswered()
+        await self.dies()
+        self.shows("c7", "ended", cause="remote", ms=None)
+        await asyncio.sleep(1)
+        await self.starts_again()
+        other = await self.small_agent(None)
+        await asyncio.sleep(1)
+        self.assertEqual(other.events, [])
+        await self.dies(other)
+        await self.starts_again()
+        agent = await self.small_agent(GREETS)
+        told = await agent.state("ended")
+        self.assertEqual((told["why"], told["detail"]), ("missed", None))
+        self.assertEqual((told["number"], told["time"]), (NUMBER, began))
+        self.assertEqual((told["direction"], told["record"]), ("incoming", []))
+        self.assertEqual(self.noted(), [])
+        await self.dies(agent)
+        await self.starts_again()
+        await agent.connects()
+        self.shows("c8", "ringing")
+        await agent.until("call", lambda told: told["state"] == "on")
+        self.assertEqual(len(agent.events), 3)
+        self.assertEqual(agent.wrong, [])
+
+    async def test_a_ring_that_goes_on_is_answered_and_not_missed(self):
+        began = await self.rings_unanswered()
+        await self.dies()
+        await asyncio.sleep(1)
+        await self.starts_again()
+        await asyncio.sleep(1)
+        agent = await self.small_agent(GREETS)
+        self.assertEqual((await agent.state("on"))["time"], began)
+        await self.until(lambda: self.noted() == [])
+        await self.dies(agent)
+        await self.starts_again()
+        await agent.connects()
+        await self.until(lambda: self.asked_for == ["answer", "end"])
+        self.assertNotIn("missed", [told["why"] for told in agent.told("call")])
+
+    async def test_a_ring_that_the_program_saw_end_is_not_noted_any_more(self):
+        await self.rings_unanswered()
+        self.shows("c7", "ended", cause="remote", ms=None)
+        await self.until(lambda: self.noted() == [])
+
+    async def test_a_note_that_cannot_be_read_or_written_stops_no_call(self):
+        await self.dies()
+        (self.folder / "rings.json").write_text("[{}]")
+        (self.folder / "rings.new").mkdir()
+        await self.starts_again()
+        agent = await self.small_agent(GREETS)
+        self.shows("c7", "ringing")
+        await agent.state("on")
 
 
 class Curl(LiveScene):

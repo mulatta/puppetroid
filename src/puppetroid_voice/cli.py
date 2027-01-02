@@ -10,6 +10,7 @@ from puppetroid.call_client.line import Line, NotServed
 from puppetroid_voice.agent import listening
 from puppetroid_voice.brain import Vendors
 from puppetroid_voice.desk import Desk
+from puppetroid_voice.note import Note
 from puppetroid_voice.phone import keeps_no_word, place, tells_no_word
 from puppetroid_voice.trace import Stage
 from puppetroid_voice.vendors import known
@@ -44,6 +45,14 @@ def parser() -> argparse.ArgumentParser:
         " open it can place calls and hear them",
     )
     root.add_argument(
+        "--state-dir",
+        type=Path,
+        metavar="PATH",
+        help="the directory in which the program notes the number and the time of a"
+        " call that rings, until the agent was told of it. Without it, a call that"
+        " rang when the program died is told to nobody",
+    )
+    root.add_argument(
         "--openai-stt",
         metavar="URL",
         help="the address of a server that writes speech down through the API of"
@@ -66,6 +75,7 @@ async def serve(
     socket: Path,
     vendors: Vendors,
     took: Callable[[dict[Stage, float]], None] | None = None,
+    state_dir: Path | None = None,
 ) -> None:
     loop, task = asyncio.get_running_loop(), asyncio.current_task()
     assert task is not None
@@ -73,7 +83,7 @@ async def serve(
     logging.getLogger("asyncio").addFilter(keeps_no_word)
     loop.add_signal_handler(signal.SIGTERM, task.cancel)
     async with Line(url, token) as line:
-        desk = Desk(line, vendors, took)
+        desk = Desk(line, vendors, took, Note(state_dir))
         async with listening(desk, socket):
             log.info("the agent finds the program at %s", socket)
             await desk.run()
@@ -95,7 +105,9 @@ def main(
         return 1
     vendors = vendors or known(asked.openai_stt, asked.openai_tts)
     try:
-        asyncio.run(serve(asked.calls, token, asked.socket, vendors, took))
+        asyncio.run(
+            serve(asked.calls, token, asked.socket, vendors, took, asked.state_dir)
+        )
     except (asyncio.CancelledError, KeyboardInterrupt):
         log.info("stopped")
         return 0
