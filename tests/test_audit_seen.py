@@ -234,6 +234,25 @@ class Withheld(Seen):
         await adapter.call("input.key", key="back", seen=first["version"])
         self.assertEqual(self.last()["saw"], given)
 
+    async def test_a_wait_that_found_nothing_is_no_screen_that_its_caller_saw(self):
+        operator = await self.operator()
+        await operator.call("screen.read")
+        seen = self.last()["id"]
+        for until in ("present", "absent"):
+            waited = await operator.call(
+                "screen.wait", selector={"text": "없음"}, until=until, timeout=0
+            )
+            self.assertEqual(waited.get("nodes", []), [])
+        await operator.call("input.tap", selector=MILK)
+        self.assertEqual(self.last()["saw"], seen)
+
+    async def test_an_empty_wait_gives_an_agent_no_record(self):
+        adapter = await self.named("test")
+        waited = await adapter.call(
+            "screen.wait", selector={"text": "없음"}, until="present", timeout=0
+        )
+        self.assertNotIn("record", waited)
+
 
 class LookedUp(Seen):
     async def show_picture(self, id: int) -> tuple[int, str, str]:
@@ -300,6 +319,38 @@ class LookedUp(Seen):
                 self.assertEqual((status, err), (cli.NO_DIFF, ""))
                 self.assertNotIn("script", drawn)
                 self.assertNotIn("<circle", drawn)
+
+    async def test_a_picture_says_when_the_place_of_the_touch_is_gone(self):
+        adapter = await self.named("test")
+        on_pin = await self.captured(adapter)
+        await adapter.call("input.tap", **on_pin)
+        tapped = self.last()["id"]
+        [path] = self.ledger.directory.glob("content-*")
+        named = f'{{"id":{tapped},'.encode()
+        lines = path.read_bytes().splitlines(keepends=True)
+        path.write_bytes(b"".join(x for x in lines if not x.startswith(named)))
+        status, drawn, err = await self.show_picture(tapped)
+        self.assertEqual(status, cli.NO_DIFF)
+        self.assertIn("the place of this touch is not drawn", err)
+        self.assertIn("the content is missing", err)
+        self.assertIn("the place of this touch is not drawn", drawn)
+        self.assertNotIn("<circle", drawn)
+
+    async def test_a_touch_above_the_picture_is_in_view(self):
+        self.declare(requires={"screen": True}, capture=[PACKAGE])
+        adapter = await self.named("test")
+        await adapter.call("screen.capture")
+        await adapter.call("lease.open")
+        await adapter.call("input.tap", x=10, y=1, **AFTER)
+        status, drawn, err = await self.show_picture(self.last()["id"])
+        self.assertEqual((status, err), (cli.NO_DIFF, ""))
+        _, top, _, height = map(
+            int, drawn.split('viewBox="', 1)[1].split('"', 1)[0].split()
+        )
+        y = int(drawn.split('cy="', 1)[1].split('"', 1)[0])
+        self.assertLess(y, 0)
+        self.assertLessEqual(top, y - 16)
+        self.assertGreater(top + height, 0)
 
 
 class Files(unittest.TestCase):

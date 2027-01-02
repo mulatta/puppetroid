@@ -993,7 +993,8 @@ async def screen_wait(connection: Connection, args: dict[str, Any]) -> Message:
     )
     if waited.nodes is None:
         return {"met": waited.met, "version": version}
-    connection.show(read=kept_json(waited.nodes))
+    if waited.nodes:
+        connection.show(read=kept_json(waited.nodes))
     return {
         "met": waited.met,
         "nodes": [node_json(node) for node in waited.nodes],

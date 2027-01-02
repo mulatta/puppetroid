@@ -112,7 +112,8 @@ The fields of an `op` record:
 - `saw` is there for a write on the screen. It is the `id` of the record whose answer
   gave the caller the screen that it acted on: the picture that `at` names, or the
   `record` that the caller gave back as `saw`, or otherwise the last nodes or picture
-  that the connection got of the device. The MCP adapter gives `saw` with each write,
+  that the connection got of the device. A `screen.wait` that found no node showed
+  none. The MCP adapter gives `saw` with each write,
   because its clients share a connection, and gets the `record` beside each screen for it. A write without `saw` in its record acted on
   no screen that the connection got. The argument itself is in `args` as the caller
   sent it.
@@ -180,6 +181,9 @@ record as the operator typed it, with any place or password that is written in i
   swipe, or a box around the node that a selector named. The file of the picture stays
   as it was. The place is the one that the caller asked for, and `result` says whether
   the phone took it.
+  A place on the status bar, which the picture leaves out, is drawn
+  above it. When the content of the touch is gone, the command says so, and so does the
+  drawing.
 - `puppetroid audit show <id>` prints a record with its content, for root and the
   operators. It asks the owner with `audit.content`, which checks the hash and
   leaves a record of its own. When there is no content, it says whether the record

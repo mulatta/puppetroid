@@ -492,7 +492,7 @@ let
         assert all(not answer["ok"] and "lease.open" in answer["error"] for answer in refused), refused
         _, read, waited = adapter(["screen.read", {}], present(send, timeout=0))
         assert read["ok"] and isinstance(read["result"]["version"], int), read
-        assert waited["result"] == {"met": False, "nodes": [], "version": read["result"]["version"], "record": waited["result"]["record"]}, waited
+        assert waited["result"] == {"met": False, "nodes": [], "version": read["result"]["version"]}, waited
         wait_restored()
 
     with subtest("screen.read of the test app has a median under 2 seconds"):

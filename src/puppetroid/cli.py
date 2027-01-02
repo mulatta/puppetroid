@@ -356,7 +356,12 @@ def _show(args: argparse.Namespace) -> int:
     record, result = _content(args.socket, args.id)
     if args.picture and "saw" in record and "picture" not in result.get("content", {}):
         _, pictured = _found(args.socket, record["saw"])
-        print(_drawn(record["saw"], pictured, result.get("content", {})))
+        missing = None
+        if "content" in record and not result["found"]:
+            missing = f"the place of this touch is not drawn: {result['why']}"
+            print(f"puppetroid: audit: id {args.id}: {missing}", file=sys.stderr)
+        touch = result.get("content", {})
+        print(_drawn(record["saw"], pictured, touch, missing))
         return NO_DIFF
     _held(args.id, result)
     if args.picture:
@@ -387,12 +392,14 @@ def _found(path: Path, id: int) -> tuple[dict[str, Any], dict[str, Any]]:
     return record, result
 
 
-def _drawn(id: int, result: dict[str, Any], touch: dict[str, Any]) -> str:
+def _drawn(
+    id: int, result: dict[str, Any], touch: dict[str, Any], missing: str | None = None
+) -> str:
     if "lost" in result:
         raise Refused(f"audit: id {id}: {result['lost']}")
     if "picture" not in result:
         raise Refused(f"audit: id {id}: the record has no picture, only nodes or text")
-    return drawing(result["content"]["picture"], result["picture"], touch)
+    return drawing(result["content"]["picture"], result["picture"], touch, missing)
 
 
 def relay(
