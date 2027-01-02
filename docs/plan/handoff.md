@@ -8,6 +8,10 @@ verification, a captcha, a dialog that no adapter knows. A handoff moves the
 write turn from an adapter to an operator and back. It is a lease whose
 holder is a person.
 
+A client can already [take the phone](../design/write-turn.md#a-person-takes-the-phone)
+with `device.take`, and that cuts off what runs. What is planned here is the request of an
+adapter, the relay, and the reconcile run after the return.
+
 1. An adapter calls `handoff.request` with a reason, or an operator runs
    `puppetroid-owner handoff take <device>` without one. An operator's take
    revokes the adapter's lease, the same way a timeout does.

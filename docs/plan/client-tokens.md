@@ -252,12 +252,12 @@ or of a service is cut off. A service that cannot know whether its message went 
 `unknown`, and never sends again by itself. The owner answers `take` only after it knows
 that the old action has stopped. When it cannot know, it says so, and the taker decides.
 
-- [ ] Model: `write_turn.qnt` holds with `take`, and nobody else writes after it.
+- [x] Model: `write_turn.qnt` holds with `take`, and nobody else writes after it.
 - [ ] Live: a client takes the phone during a swipe of 10 seconds and during the sharing of a
       file. After the answer, the phone's input record shows nothing of the other party, and the
       test app that receives the file gets nothing. The service says `unknown`, also after it
       starts again.
-- [ ] Perf: the time until the phone is the taker's, 20 times during a swipe. The step
+- [x] Perf: the time until the phone is the taker's, 20 times during a swipe. The step
       measures `main` first, where the taker waits for the action. More than 1 s at the worst
       fails.
 - [ ] The operator looks at it before it lands.

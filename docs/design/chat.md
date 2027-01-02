@@ -781,7 +781,7 @@ the simpler designs that fail in `spec/outbox_file_test.qnt`. The way of one fil
 | The owner refused the share because of its file or the link (`unknown_file`, `incomplete`, `lost`, `not_connected`), or the phone shared nothing for a reason that can pass: `locked`, `asleep` or `lost` | `queued` with the reason. The file goes again from step 2 |
 | The phone shared nothing for another reason, such as `no_handler` or `unknown_shortcut` | `failed` with the reason |
 | The app read the file to its end, and a node of the adapter shows it | `executed`. The app may still upload it, or fail to |
-| Anything else after the claim: a crash, a broken link, a refusal without such a reason, which can come after the share too, an app that asks a person first, a file that the app did not read or show in time | `unknown`, and the service never sends it again |
+| Anything else after the claim: a crash, a broken link, a person who [took the phone](write-turn.md#a-person-takes-the-phone), a refusal without such a reason, which can come after the share too, an app that asks a person first, a file that the app did not read or show in time | `unknown`, and the service never sends it again |
 
 A share that Android runs after a crash finds no file, because the phone deletes the
 file with the connection that put it. A chat that is denied during the upload gets

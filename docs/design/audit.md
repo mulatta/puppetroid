@@ -29,10 +29,10 @@ with `event` `audio`, which is null without a call. The other fields depend on
 | `op` | The owner answers a request on its socket, refuses it, or drops it because its connection closed | `peer`, `device`, `op`, `args`, `ref`, `result`, `ms`, `count`, `adb`, `run`, `claim`, `app`, `capture`, `content` |
 | `maintenance` | The same, for a [maintenance op](owner.md#maintenance-ops), and for a `lease.open` or a `script.open` that brings a `script`, and for a `service.run` | The fields of `op` |
 | `lease` | A lease gets the write turn, and when that lease ends | `peer`, `device`, `event` (`opened` or `ended`), `timeout` when it opened, and `grant`, the name of the macro, when it opened with one, `why` when it ended |
-| `hold` | [The hold of an agent](screen.md#the-hold-of-an-agent) begins, and when it ends | `peer`, `device`, `event` (`began` or `ended`), and `why` when it ended: `idle`, `done`, `timeout`, `lease`, `gone` or `unregistered` |
+| `hold` | [The hold of an agent](screen.md#the-hold-of-an-agent) begins, a client [takes the phone](write-turn.md#a-person-takes-the-phone), and when either ends | `peer`, `device`, `event` (`began`, `took` or `ended`), `taken_from`, the `peer` that had the phone, and `cut`, the op that was cut off, when a client took it, and `why` when it ended: `idle`, `done`, `timeout`, `lease`, `gone`, `unregistered`, `taken` or `returned` |
 | `link` | The companion link comes up, and when a link that was up closes | `device`, `event` (`up` or `closed`), `session` when it came up, `why` when it closed |
 | `call` | A call of the phone rings or is dialed, becomes active, and ends, as the companion reports it. A call of an app has no record | `device`, `event` (`ringing`, `dialed`, `answered`, or `ended`), `call`, `number`, `peer`, `why` and `ms` when it ended, `audio_in` and `audio_out` when an audio link was declared. See below |
-| `run` | A reconcile run starts and ends | `device`, `event` (`start` or `end`), `findings` (their count) and `ms` at the end. An end without `findings` is a run that the owner stopped, or one whose device left the config before its turn |
+| `run` | A reconcile run starts and ends | `device`, `event` (`start` or `end`), `findings` (their count) and `ms` at the end. An end without `findings` is a run that the owner stopped or that a client cut off by taking the phone, or one whose device left the config before its turn |
 | `popup` | The owner tapped a [known popup](screen.md#known-popups) before a write | `device`, `app`, `popup` (the rule's name), `result` (`done`, `failed: <reason>`, or `unknown`), `ms` |
 | `pictures` | The pictures of [the content](#the-content-of-an-op) took more bytes than `puppetroid.audit.pictureBytes`, and the owner deleted the oldest | `event` (`deleted`), `count`, and `bytes` |
 | `outputs` | The same, for the outputs of `device.shell` and `service.run` and for `puppetroid.audit.outputBytes` | The fields of `pictures` |
@@ -260,7 +260,8 @@ The fields of an `adb` record:
   scrcpy server, and the one that waits for the boot, are recorded as one
   line. None of them holds a private word.
 - `status` is the exit status. A command that ran past its timeout gives
-  `timed out`, one that adb could not start gives `error:` and the error, and
+  `timed out`, one that [a take](write-turn.md#a-person-takes-the-phone) cut off gives
+  `cut off`, one that adb could not start gives `error:` and the error, and
   one that keeps running, such as the uiautomator server or the panel's
   scrcpy server, gives `started` when it starts.
 - `ms` is the time the command took, or the time it took to start.

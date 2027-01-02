@@ -185,6 +185,7 @@ joins.
 | `device.shell` | Runs one command in the phone's shell, for the CLI and for a client with `shell`. See [Maintenance ops](#maintenance-ops) |
 | `script.open` | Keeps the text of a script of a client and returns its id. See [A script of a client](#a-script-of-a-client) |
 | `service.run` | Runs one command of a service of the host, for a client with `services`. See [The commands of a service](#the-commands-of-a-service) |
+| `device.take`, `device.give_back` | Takes the phone from whoever has it and cuts off what runs, and gives it back, for a client with `take`. See [A person takes the phone](write-turn.md#a-person-takes-the-phone) |
 | `access.list` | Returns the rights of each registered adapter and of each client, for the CLI and for a client with `audit`. See [The rights of the adapters](#the-rights-of-the-adapters) and [The rights of the clients](#the-rights-of-the-clients) |
 | `audit.verify`, `audit.find`, `audit.content` | Checks the chain of the audit files, finds the records that name a number or a text, and returns what the caller of one op got to see, touched and typed, for the CLI and for a client with `audit`. See [Checking the audit](audit.md#checking-the-audit) |
 | `status` | Returns a device's `status.json`. Deferred, see [Open decisions](../plan/open-decisions.md#open-decisions) |
@@ -346,12 +347,14 @@ These rights open these ops:
 | `configure` | `device.observe`, `device.plan`, `device.reconcile` |
 | `audit` | `audit.verify`, `audit.find`, `audit.content`, `access.list` |
 | `services` | `service.run` |
-| `take` | None yet |
+| `take` | `device.take`, `device.give_back` |
 
 - Every other op is refused to every client. A client opens no lease, because a
   lease belongs to a connection. It runs each phone op
   [outside a lease](screen.md#a-phone-op-outside-a-lease), and each write names
   [the screen](#the-screens-of-a-client) that it acts on.
+- `take` is a right of its own. A client that has it and no `apps` can stop the others and
+  sees nothing of the phone.
 - A list of `apps` holds a client as
   [it holds an adapter](screen.md#the-apps-of-an-adapter). `shell` goes past the
   list, because a command can do anything on the phone.
@@ -375,7 +378,8 @@ A reload that drops the client, or changes its token or its phone, closes its
 connections, and the ops that wait on them never run. A reload that
 changes anything of a client also drops [the screens that it
 got](#the-screens-of-a-client). When the client is gone, on another phone or without
-`apps`, its hold ends too.
+`apps`, its hold ends too. A phone that it took goes back when it has no right to `take`
+any more.
 
 The token itself is in no record, no log line and no error. Before its `hello`
 worked, a connection leaves no record of its own. The owner counts the requests
