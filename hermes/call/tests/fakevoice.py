@@ -6,6 +6,8 @@ from contextlib import suppress
 from aiohttp import web
 from voice_contract import ERRORS, EVENTS, LIMITS, ROUTES, fits, holds, misfit
 
+RANG = 1798765200
+
 
 class Voice:
     def __init__(self):
@@ -121,6 +123,7 @@ class Voice:
             "number": self.dialed["number"] if is_outgoing else self._number,
             "caller": None if is_outgoing else "stranger",
             "client_key": self.dialed["client_key"] if is_outgoing else None,
+            "time": RANG,
             "why": why,
             "detail": detail,
             "record": list(self._record),

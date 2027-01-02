@@ -431,12 +431,25 @@ class Exchange:
                 given.add(ring_of(new[0]))
                 yield new[0]
                 continue
-            self.check()
-            if self._following.done():
-                if not self._following.cancelled():
-                    self._following.result()
+            if not await self._rang(bell):
                 return
-            await bell.wait()
+
+    async def changes(self) -> AsyncIterator[Known]:
+        while True:
+            bell = self._bell
+            if self.known.listed >= 0:
+                yield self.known
+            if not await self._rang(bell):
+                return
+
+    async def _rang(self, bell: asyncio.Event) -> bool:
+        self.check()
+        if self._following.done():
+            if not self._following.cancelled():
+                self._following.result()
+            return False
+        await bell.wait()
+        return True
 
     def begin(self, want: Want, shown: Seen | None) -> Errand:
         if want.key in self._replaced:

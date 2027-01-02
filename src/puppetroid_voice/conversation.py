@@ -1,6 +1,7 @@
 import asyncio
 from collections.abc import Callable
 from dataclasses import dataclass, field
+from time import time
 from typing import Any, Literal
 from uuid import uuid4
 
@@ -31,6 +32,7 @@ type Why = Literal[
     "no_answer",
     "not_placed",
     "taken",
+    "missed",
     "quiet",
     "agent_silent",
     "agent_gone",
@@ -103,6 +105,7 @@ class Conversation:
         direction: Direction,
         number: str | None = None,
         client_key: str | None = None,
+        began: int | None = None,
     ) -> None:
         self.id = uuid4().hex
         self.brief = brief
@@ -115,6 +118,7 @@ class Conversation:
         self._number = number
         self._caller: str | None = None
         self._client_key = client_key
+        self._time = int(time()) if began is None else began
         self._why: tuple[Why, str | None] | None = None
         self._record: list[dict[str, str]] = []
         self._script = Script()
@@ -140,6 +144,7 @@ class Conversation:
             "number": self._number,
             "caller": self._caller,
             "client_key": self._client_key,
+            "time": self._time,
             "why": why if over else None,
             "detail": detail if over else None,
             "record": list(self._record),
@@ -264,6 +269,10 @@ class Conversation:
         self.state = "ended"
         if self.seq:
             self._tells_state()
+
+    def misses(self, why: Why, detail: str | None = None) -> None:
+        self._why, self.state = (why, detail), "ended"
+        self._tells_state()
 
     def _waits(self) -> None:
         if self._silence is not None:

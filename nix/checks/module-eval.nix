@@ -1490,6 +1490,8 @@ assert expect "the voice program's unit on a machine without the owner"
       LoadCredential
       User
       Group
+      StateDirectory
+      StateDirectoryMode
       UMask
       ReadWritePaths
       ProtectSystem
@@ -1515,6 +1517,8 @@ assert expect "the voice program's unit on a machine without the owner"
         "http://phone.example:7443"
         "--socket"
         "/run/puppetroid-voice/agent.sock"
+        "--state-dir"
+        "/var/lib/puppetroid-voice"
         "--openai-stt"
         "http://10.0.0.1:8000"
         "--openai-tts"
@@ -1524,6 +1528,8 @@ assert expect "the voice program's unit on a machine without the owner"
     LoadCredential = "token:/run/secrets/voice-token";
     User = "puppetroid-voice";
     Group = "agents";
+    StateDirectory = "puppetroid-voice";
+    StateDirectoryMode = "0700";
     UMask = "0007";
     ReadWritePaths = "/run/puppetroid-voice";
     ProtectSystem = "strict";

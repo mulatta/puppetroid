@@ -6,13 +6,15 @@ from contextlib import (
     contextmanager,
 )
 from dataclasses import dataclass
+from time import time
 from typing import Literal
 
-from puppetroid.call_client.line import Call, Line, NotHeld, Over
+from puppetroid.call_client.line import Call, Line, NotHeld, Over, Ring
 from puppetroid_voice.brain import Vendors, cascading
 from puppetroid_voice.brief import Brief, Credential, parse
 from puppetroid_voice.conversation import Conversation
 from puppetroid_voice.feed import Feed
+from puppetroid_voice.note import Note, Noted
 from puppetroid_voice.phone import MOST_STUCK, Attendant, Stuck
 from puppetroid_voice.pipeline import conversing
 from puppetroid_voice.trace import Stage
@@ -67,11 +69,15 @@ class Desk:
         line: Line,
         vendors: Vendors,
         took: Callable[[dict[Stage, float]], None] | None = None,
+        note: Note | None = None,
     ) -> None:
         self.feed = Feed()
         self._line = line
         self._vendors = vendors
         self._took = took
+        self._note = note or Note(None)
+        self._rings: dict[str, Noted] = {}
+        self._missed: list[Noted] = []
         self._keys: Mapping[str, Credential] = {}
         self._incoming: Brief | None = None
         self._present = False
@@ -90,16 +96,53 @@ class Desk:
         return current.began_at - 1
 
     async def run(self) -> None:
+        self._rings = {one.id: one for one in self._note.read()}
         async with asyncio.TaskGroup() as self._group:
+            self._group.create_task(self._follows_rings())
             async for ring in self._line.rings():
-                while (
-                    self._current is not None
-                    or not self._present
-                    or not (brief := self._incoming)
-                ):
+                self._sees([ring])
+                while (brief := self._incoming_now()) is None or self._current:
                     await self._news.wait()
-                call = Conversation(brief, self.feed.tell, "incoming")
-                self._begins(call, ring.answer())
+                if (noted := self._rings.get(ring.id)) is not None:
+                    began = noted.time
+                    call = Conversation(brief, self.feed.tell, "incoming", began=began)
+                    self._begins(call, ring.answer())
+
+    async def _follows_rings(self) -> None:
+        is_first = True
+        async for rings in self._line.ringing():
+            self._sees(rings)
+            there = {ring.id for ring in rings}
+            over = [one for id, one in self._rings.items() if id not in there]
+            self._rings = {id: self._rings[id] for id in there}
+            if is_first and over:
+                self._missed = over
+                self._group.create_task(self._tells_missed())
+            is_first = False
+            self._notes()
+
+    def _sees(self, rings: list[Ring]) -> None:
+        for ring in rings:
+            self._rings.setdefault(ring.id, Noted(ring.id, ring.number, int(time())))
+        self._notes()
+
+    def _notes(self) -> None:
+        self._note.write([*self._missed, *self._rings.values()])
+
+    async def _tells_missed(self) -> None:
+        while self._missed:
+            while (brief := self._incoming_now()) is None:
+                await self._news.wait()
+            ring = self._missed.pop(0)
+            call = Conversation(
+                brief, self.feed.tell, "incoming", ring.number, began=ring.time
+            )
+            self._keeps(call)
+            call.misses("missed")
+            self._notes()
+
+    def _incoming_now(self) -> Brief | None:
+        return self._incoming if self._present else None
 
     def welcomes(self, keys: Mapping[str, Credential], incoming: object) -> None:
         self._refuses_a_second()
@@ -182,11 +225,14 @@ class Desk:
         self, call: Conversation, having: AbstractAsyncContextManager[Call]
     ) -> None:
         self._current = call
+        self._keeps(call)
+        call.give_up = self._group.create_task(self._carries(call, having)).cancel
+
+    def _keeps(self, call: Conversation) -> None:
         self._calls[call.id] = call
         for old in list(self._calls)[:-KEPT_CALLS]:
             key = self._calls.pop(old).shown["client_key"]
             self._dials.pop(key, None)
-        call.give_up = self._group.create_task(self._carries(call, having)).cancel
 
     async def _carries(
         self, call: Conversation, having: AbstractAsyncContextManager[Call]

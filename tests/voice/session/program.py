@@ -90,5 +90,5 @@ if __name__ == "__main__":
         {"writer": lambda _: Stt(places)}, {"reader": lambda _: Reader(places)}
     )
     asked = ["--calls", places["call"], "--token-file", str(token)]
-    asked += ["--socket", str(folder / "agent.sock")]
+    asked += ["--socket", str(folder / "agent.sock"), "--state-dir", str(folder)]
     sys.exit(main(asked, vendors, told if "VOICE_TRACE" in os.environ else None))

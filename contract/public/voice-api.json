@@ -22,7 +22,8 @@
     "`run` names one start of the program. The events of a run are counted in `seq` from 1, and the count has no gap.",
     "The stream brings each event after your place once and in order, and then goes on with new ones. A stream that ended loses nothing, as long as you open it again in the same run before [`kept_events`](#limits) more events came.",
     "The `seq` in the answer to `PUT /v1/agent` stands before the first event of the call that is on, or after the last event when no call is on. So an agent that has no place in this run reads the whole of the call that it comes into.",
-    "Events and calls are kept in memory alone. A new `run` says that the program started again. The calls of the run before are over, and no event tells of their end. Drop them."
+    "Events and calls are kept in memory alone. A new `run` says that the program started again. The calls of the run before are over, and no event tells of their end. Drop them.",
+    "A call that still rang when the program stopped is the exception. The program notes the number and the time of each ring on its disk until an agent was told of the call. After a start, it compares the note with the calls that the call service offers. One that rings on is answered as any other. One that does not is told once, by an event `call` that is `ended` with `missed`. That event comes when the stream of an agent with a brief for incoming calls is open, also when that agent comes much later."
   ],
   "answers": [
     "An answer is one text. `at` is the number of Unicode characters of this answer before the piece, so the first piece has 0. Count characters, not bytes and not UTF-16 units.",
@@ -123,6 +124,7 @@
             "number": "+821000000001",
             "caller": "listed",
             "client_key": null,
+            "time": 1798765200,
             "why": null,
             "detail": null,
             "record": []
@@ -187,6 +189,7 @@
           "number": "+821000000001",
           "caller": null,
           "client_key": "key",
+          "time": 1798765200,
           "why": null,
           "detail": null,
           "record": []
@@ -258,6 +261,7 @@
           "number": "+821000000001",
           "caller": "listed",
           "client_key": null,
+          "time": 1798765200,
           "why": null,
           "detail": null,
           "record": [
@@ -526,6 +530,11 @@
         "required": true,
         "description": "The key of the dial that placed the call, or null for an incoming call."
       },
+      "time": {
+        "kind": "integer",
+        "required": true,
+        "description": "When the phone rang or you placed the call, in seconds since 1970-01-01 00:00 UTC."
+      },
       "why": {
         "kind": {
           "one_of": [
@@ -745,6 +754,7 @@
       "no_answer": "The other person did not take the call that you placed.",
       "not_placed": "The call was not placed. `detail` says why. Look at it before you dial again.",
       "taken": "Someone else took the call, such as the operator on the phone.",
+      "missed": "The call rang when the program stopped, and no longer when it was back. Nobody knows whether a person took it on the phone. See [Places](#places).",
       "quiet": "Nobody was heard for `quiet_s`.",
       "agent_silent": "You owed an answer and nothing came for `answer_s`.",
       "agent_gone": "Your event stream was closed for `gone_s`.",

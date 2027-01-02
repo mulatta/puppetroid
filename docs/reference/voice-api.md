@@ -30,6 +30,7 @@ This page is version 1 of the API.
 - The stream brings each event after your place once and in order, and then goes on with new ones. A stream that ended loses nothing, as long as you open it again in the same run before [`kept_events`](#limits) more events came.
 - The `seq` in the answer to `PUT /v1/agent` stands before the first event of the call that is on, or after the last event when no call is on. So an agent that has no place in this run reads the whole of the call that it comes into.
 - Events and calls are kept in memory alone. A new `run` says that the program started again. The calls of the run before are over, and no event tells of their end. Drop them.
+- A call that still rang when the program stopped is the exception. The program notes the number and the time of each ring on its disk until an agent was told of the call. After a start, it compares the note with the calls that the call service offers. One that rings on is answered as any other. One that does not is told once, by an event `call` that is `ended` with `missed`. That event comes when the stream of an agent with a brief for incoming calls is open, also when that agent comes much later.
 
 ## Answers
 
@@ -114,6 +115,7 @@ The `data` of the event `call`, for example:
   "number": "+821000000001",
   "caller": "listed",
   "client_key": null,
+  "time": 1798765200,
   "why": null,
   "detail": null,
   "record": []
@@ -186,6 +188,7 @@ For example:
   "number": "+821000000001",
   "caller": null,
   "client_key": "key",
+  "time": 1798765200,
   "why": null,
   "detail": null,
   "record": []
@@ -237,6 +240,7 @@ For example:
   "number": "+821000000001",
   "caller": "listed",
   "client_key": null,
+  "time": 1798765200,
   "why": null,
   "detail": null,
   "record": [
@@ -345,6 +349,7 @@ A linked name is a [shape](#shapes) or a string with one of the listed values.
 | `number` | `string` or `null` | yes |  | The number of the other person as the call API gives it to the program, or null when it gives none. |
 | `caller` | [`caller`](#values-of-caller) or `null` | yes |  | What the operator's list says of the number, as the call API gives it. It is null until the program holds the call. |
 | `client_key` | `string` or `null` | yes |  | The key of the dial that placed the call, or null for an incoming call. |
+| `time` | `integer` | yes |  | When the phone rang or you placed the call, in seconds since 1970-01-01 00:00 UTC. |
 | `why` | [`why`](#values-of-why) or `null` | yes |  | What ended the call, or null until it is over. |
 | `detail` | `string` or `null` | yes |  | A word about `why` for a log or a person: the word of the call API, or `stt` or `tts` for the vendor that failed. |
 | `record` | list of [`line`](#shape-line) | yes |  | What was said so far, in order. The lines of the agent hold only what was heard, with the announcement and the goodbye. The last line of the person can be a guess, when the call ended in the middle of the words. |
@@ -463,6 +468,7 @@ A linked name is a [shape](#shapes) or a string with one of the listed values.
 | `no_answer` | The other person did not take the call that you placed. |
 | `not_placed` | The call was not placed. `detail` says why. Look at it before you dial again. |
 | `taken` | Someone else took the call, such as the operator on the phone. |
+| `missed` | The call rang when the program stopped, and no longer when it was back. Nobody knows whether a person took it on the phone. See [Places](#places). |
 | `quiet` | Nobody was heard for `quiet_s`. |
 | `agent_silent` | You owed an answer and nothing came for `answer_s`. |
 | `agent_gone` | Your event stream was closed for `gone_s`. |

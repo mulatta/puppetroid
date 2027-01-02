@@ -8,6 +8,7 @@ let
   inherit (lib) mkOption types;
   cfg = config.puppetroid.voice;
   directory = "/run/puppetroid-voice";
+  state = "puppetroid-voice";
   sandbox = import ./sandbox.nix;
 
   address = types.strMatching "https?://[^/]+";
@@ -104,6 +105,8 @@ in
               cfg.calls
               "--socket"
               "${directory}/agent.sock"
+              "--state-dir"
+              "/var/lib/${state}"
             ]
             ++ lib.optionals (cfg.openai.stt != null) [
               "--openai-stt"
@@ -118,6 +121,8 @@ in
         LoadCredential = "token:${cfg.tokenFile}";
         User = "puppetroid-voice";
         Group = cfg.group;
+        StateDirectory = state;
+        StateDirectoryMode = "0700";
         UMask = "0007";
         ReadWritePaths = directory;
         # onnxruntime reads /proc/cpuinfo.

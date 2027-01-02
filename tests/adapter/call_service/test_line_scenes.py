@@ -266,6 +266,21 @@ class Offered(Scene):
         self.lose_the_owner()
         self.assertEqual((await asyncio.wait_for(waiting, 5)).id, "c7")
 
+    async def test_the_rings_of_the_moment_are_shown_at_each_change(self):
+        await self.begin()
+        self.shows("c7", "ringing")
+        line = await self.line()
+        shown: list[list[str | None]] = []
+
+        async def follows() -> None:
+            async for rings in line.ringing():
+                shown.append([ring.number for ring in rings])
+
+        self.keep(follows())
+        await self.until(lambda: shown[-1:] == [[NUMBER]])
+        self.shows("c7", "ended", cause="remote", ms=None)
+        await self.until(lambda: shown[-1:] == [[]])
+
     async def test_a_ring_that_came_while_the_program_was_busy_is_offered(self):
         await self.begin()
         line = await self.line()
