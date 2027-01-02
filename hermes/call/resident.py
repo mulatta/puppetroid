@@ -1,5 +1,6 @@
 import asyncio
 import logging
+import threading
 import time
 from collections.abc import Coroutine, Mapping
 from dataclasses import dataclass
@@ -67,6 +68,7 @@ class Resident:
         self._over: dict[str, dict[str, Any]] = {}
         self._noted: dict[str, Any] = {}
         self._news = asyncio.Event()
+        self._writing = threading.Lock()
 
     async def run(self) -> None:
         noted = await self._reads()
@@ -98,6 +100,7 @@ class Resident:
                         self._begins(self._answers(id, kept))
                 await self.line.stay()
         finally:
+            self._saves()
             self.line.leaves("the gateway stopped")
 
     def _comes_in(self, told: dict[str, Any]) -> Feed:
@@ -228,17 +231,20 @@ class Resident:
         while True:
             await self._news.wait()
             self._news.clear()
-            noted = self._note()
-            if all(noted[part] == self._noted[part] for part in ("calls", "over")):
-                continue
             try:
-                await asyncio.to_thread(self._state.set, NOTE, noted)
+                await asyncio.to_thread(self._saves)
             except Exception as failure:  # noqa: BLE001
                 if (why := type(failure).__name__) != logged:
                     log.error("cannot note the calls for a restart: %s", why)
                 logged = why
-            else:
-                self._noted = noted
+
+    def _saves(self) -> None:
+        with self._writing:
+            noted = self._note()
+            if all(noted[part] == self._noted[part] for part in ("calls", "over")):
+                return
+            self._state.set(NOTE, noted)
+            self._noted = noted
 
     def _note(self) -> dict[str, Any]:
         place = self.line.place
