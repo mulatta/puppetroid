@@ -8,6 +8,7 @@
   module,
   companion-test,
   puppetroid-adapter,
+  puppetroid-client,
 }:
 let
   testPackage = "puppetroid.testapp";
@@ -47,6 +48,7 @@ let
     third = "invented-third-token";
   };
   agentToken = "invented-agent-token";
+  deskToken = "invented-desk-token";
 in
 testers.runNixOSTest {
   name = "puppetroid-chat";
@@ -65,6 +67,7 @@ testers.runNixOSTest {
         mcpClient
         pkgs.android-tools
         pkgs.curl
+        pkgs.jq
       ];
 
       puppetroid = {
@@ -89,20 +92,36 @@ testers.runNixOSTest {
           };
         };
         gateway.enable = true;
+        gateway.listen = "0.0.0.0:7442";
         clients.agent = {
           device = "phone1";
           apps = [ testPackage ];
           tokenHash = "sha256:${builtins.hashString "sha256" agentToken}";
         };
+        clients.desk = {
+          device = "phone1";
+          apps = "all";
+          shell = true;
+          audit = true;
+          services = true;
+          tokenHash = "sha256:${builtins.hashString "sha256" deskToken}";
+        };
       };
+      networking.firewall.allowedTCPPorts = [ 7442 ];
 
       systemd.services.puppetroid-gateway.wantedBy = lib.mkForce [ ];
       systemd.services.puppetroid-invented.wantedBy = lib.mkForce [ ];
     };
 
+  nodes.desk = {
+    environment.systemPackages = [ puppetroid-client ];
+  };
+
   testScript = ''
-    import json
+    import re
     import shlex
+
+    ${builtins.readFile ./helpers/audit-check.py}
 
     machine.wait_for_unit("multi-user.target")
     ${emulator.boot}
@@ -329,6 +348,132 @@ testers.runNixOSTest {
         assert answer("screen.read")["nodes"]
         answer("screen.done")
 
+    desk.wait_for_unit("multi-user.target")
+    services = {"phone": {"kind": "screen", "url": "http://machine:7442", "token": {"file": "/root/token"}}}
+    desk.succeed(
+        "printf %s ${deskToken} | install -m 0600 /dev/stdin /root/token",
+        f"printf %s {shlex.quote(json.dumps({'services': services}))} | install -D /dev/stdin /root/.config/puppetroid/services.json",
+    )
+    ids = "${testPackage}:id"
+    field, send, shown = (f"--resource-id {ids}/{name}" for name in ("field", "send", "shown"))
+
+    def line(command, code=0):
+        status, said = desk.execute(f"puppetroid {command} 2>&1", timeout=120)
+        print(said)
+        assert status == code, (command, status, said)
+        return said
+
+    def named(said):
+        found = re.search(r"^Screen ([b-z]{5}),", said, re.MULTILINE)
+        assert found, said
+        return f"--screen {found[1]}"
+
+    def of_desk():
+        return [r for r in map(json.loads, ledger(machine)) if r["kind"] in ("op", "maintenance") and r["peer"] == "client:desk" and r["op"] != "hello"]
+
+    def run_script(name, script):
+        desk.succeed(f"printf %s {shlex.quote(script)} > /root/{name}.py")
+        desk.succeed(f"systemd-run --unit={name} -p StandardOutput=file:/root/{name}.out -p StandardError=file:/root/{name}.err -E HOME=/root puppetroid run -f /root/{name}.py")
+
+    with subtest("a machine without an account on the host reads and taps with a token"):
+        assert desk.succeed("puppetroid services").split("\t")[3] == "ok"
+        opened = line(f"open ${testPackage} {named(line('read'))}")
+        assert line(f"wait {send} --timeout 20") == "present\n"
+        read = line("read")
+        number = re.search(r'^button "[^"]+" \[(\d+)\]$', read, re.MULTILINE)
+        assert number, read
+        typed = line(f"type {field} {named(read)} 'invented at a desk'")
+        tapped = line(f"tap {number[1]} {named(typed)}")
+        assert '+ text "invented at a desk"' in tapped, tapped
+        assert line(f"wait {shown} --text 'invented at a desk'") == "present\n"
+        *_, typed, tapped, _ = of_desk()
+        assert (typed["op"], tapped["op"], tapped["args"]["element"], tapped["result"]) == ("input.text", "input.tap", int(number[1]), "done"), tapped
+
+    with subtest("a terminal taps on the screen that it printed"):
+        pair = f"puppetroid read; puppetroid tap {number[1]}"
+        said = desk.succeed(f"script -qec {shlex.quote(pair)} /dev/null")
+        read, tapped = of_desk()[-2:]
+        assert (read["op"], tapped["op"], tapped["saw"], tapped["result"]) == ("screen.read", "input.tap", read["id"], "done"), (said, tapped)
+
+    with subtest("a tap after somebody else wrote runs nothing"):
+        before = line("read")
+        line("done")
+        name = json.loads(machine.succeed(op("screen.read")).splitlines()[-1])["result"]["name"]
+        pressed = json.loads(machine.succeed(op("input.key", key="back", screen=name)).splitlines()[-1])
+        assert pressed["result"]["outcome"] == "done", pressed
+        machine.succeed(op("screen.done"))
+        refused = line(f"tap {number[1]} {named(before)}", code=1)
+        assert "something else wrote" in refused, refused
+        assert of_desk()[-1]["result"] == "failed: stale", of_desk()[-1]
+
+    with subtest("a script runs in two parts, and another party waits until it ends"):
+        pause = "import time\ntime.sleep(4)\n"
+        first_part = f"d.app_start('${testPackage}')\nassert d(resourceId='{ids}/send').wait(timeout=20)\nd(resourceId='{ids}/field').set_text('invented in two parts')\nprint('half', flush=True)\n"
+        second_part = f"d(resourceId='{ids}/send').click()\nassert d(resourceId='{ids}/shown', text='invented in two parts').wait(timeout=20)\nprint('whole')\n"
+        run_script("parts", first_part + pause + second_part)
+        desk.wait_until_succeeds("grep -q half /root/parts.out", timeout=90)
+        other = json.loads(machine.succeed(op("screen.read")).splitlines()[-1])
+        assert other["ok"], other
+        desk.wait_until_succeeds("grep -q whole /root/parts.out", timeout=60)
+        kept = [json.loads(r) for r in ledger(machine)]
+        [script] = [r for r in kept if r.get("op") == "script.open"]
+        of_script = [r for r in kept if r.get("ref") == f"run:{script['id']}"]
+        assert [r["op"] for r in of_script] == ["screen.read", "app.start", "screen.wait", "input.text", "input.tap", "screen.wait", "screen.done"], of_script
+        [read_by_agent] = [r for r in kept if r.get("peer") == "client:agent" and r.get("op") == "screen.read" and r["id"] > script["id"]]
+        assert read_by_agent["id"] > of_script[-2]["id"], (read_by_agent, of_script)
+        text = json.loads(line(f"audit show {script['id']}"))["content"]["args"]["script"]
+        assert text == first_part + pause + second_part, text
+        machine.succeed(op("screen.done"))
+
+    with subtest("two scripts of one token run at once, and the audit keeps them apart"):
+        start = max(r["id"] for r in of_desk())
+        for name, count in (("one", 4), ("two", 6)):
+            run_script(name, f"import time\nfor _ in range({count}):\n    d.nodes()\n    time.sleep(1)\nprint('whole')\n")
+        for name in ("one", "two"):
+            desk.wait_until_succeeds(f"grep -q whole /root/{name}.out", timeout=90)
+        made = [r for r in of_desk() if r["id"] > start]
+        scripts = [f"run:{r['id']}" for r in made if r["op"] == "script.open"]
+        reads = [r["ref"] for r in made if r["op"] == "screen.read"]
+        assert sorted(reads.count(ref) for ref in scripts) == [4, 6] and len(reads) == 10, made
+        assert max(reads.index(ref) for ref in scripts) < min(len(reads) - 1 - reads[::-1].index(ref) for ref in scripts), reads
+
+    with subtest("the shell of the phone runs for the token"):
+        assert "uid=2000(shell)" in line("shell -- id")
+        line("shell -- sh -c 'exit 7'", code=7)
+
+    with subtest("a command of a service runs for the token on a host without operators"):
+        assert machine.succeed("jq -c .operators /etc/puppetroid/config.json").strip() == "[]"
+        line("admin invented chats allow 2002 --send first --read second --read third")
+        row = machine.succeed("puppetroid-invented chats list").splitlines()
+        assert any(r.startswith("2002\t") for r in row), row
+        assert line("admin invented chats list").splitlines() == row, row
+        line("admin invented chats allow", code=2)
+        assert [(r["args"]["service"], r["result"]) for r in of_desk()[-3:]] == [("invented", "exit 0"), ("invented", "exit 0"), ("invented", "exit 2")], of_desk()[-3:]
+        socket = machine.succeed("stat -c '%U %a' /run/puppetroid-commands/invented.sock").strip()
+        assert socket == "puppetroid 600", socket
+
+    with subtest("the network is cut in the middle of a script, and the phone is free when the hold is over"):
+        run_script("cut", f"d.app_start('${testPackage}')\nassert d(resourceId='{ids}/send').wait(timeout=20)\nprint('half', flush=True)\nwhile True: d(resourceId='{ids}/field').set_text('invented before a cut')\n")
+        desk.wait_until_succeeds("grep -q half /root/cut.out", timeout=90)
+        desk.sleep(3)
+        desk.block()
+        machine.sleep(3)
+        last = of_desk()[-1]
+        assert (last["op"], last["result"]) == ("input.text", "done"), last
+        said = json.loads(machine.succeed(op("screen.read"), timeout=60).splitlines()[-1])
+        assert said["ok"], said
+        kept = [json.loads(r) for r in ledger(machine)]
+        ended = [r for r in kept if r["kind"] == "hold" and r["peer"] == "client:desk"][-1]
+        assert (ended["event"], ended["why"]) == ("ended", "idle"), ended
+        assert of_desk()[-1] == last, (last, of_desk()[-1])
+        name = said["result"]["name"]
+        machine.succeed(op("input.key", key="back", screen=name))
+        machine.succeed(op("screen.done"))
+        desk.unblock()
+        desk.wait_until_succeeds("systemctl is-failed cut", timeout=150)
+        why = desk.succeed("cat /root/cut.err")
+        assert any(known in why for known in ("stale", "Nobody knows", "cannot reach")), why
+
     with subtest("a file whose service was killed after the share is unknown and never goes again"):
         converse(10, "opens-after-10")
         status, queued = post_file("b.png")
@@ -351,7 +496,6 @@ testers.runNixOSTest {
     with subtest("a client reads a photo by the ID that its message lists"):
         socket = "/run/puppetroid/owner.sock"
         api = "curl -sf -H 'Authorization: Bearer ${tokens.first}' http://127.0.0.1:7441/v1"
-        machine.succeed("puppetroid-invented chats allow 2002 --send first --read second --read third")
         machine.succeed(f"mv {socket} {socket}.real")
         machine.succeed(f"systemd-run --unit photo-owner ${python} ${sources}/photo_owner.py {socket} /tmp/photo")
         machine.wait_for_file(socket)
