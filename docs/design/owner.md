@@ -352,7 +352,8 @@ These rights open these ops:
 - `audit.find` and `audit.content` give a client the records of its phone, with
   their pictures and outputs. A record of another phone, or of none, is no record
   to it. `audit.verify` checks the whole chain, which has no part for one phone,
-  and answers ids alone.
+  and answers whether it holds and whether the retention deleted records before it,
+  with ids and no record.
 
 The owner checks the right when the request comes. When the op waited for the
 write turn, the owner compares the client's rights with those at the request.
@@ -363,7 +364,8 @@ every other request for one, and each reload asks for a run too, so the run
 goes on without the client, which gets no findings.
 
 A reload that drops the client, or changes its token or its phone, closes its
-connections, and the ops that wait on them never run. When the client is gone,
+connections, and the ops that wait on them never run. The owner also drops the
+newest picture and the screens that the client got. When the client is gone,
 on another phone or without `apps`, its hold ends too.
 
 The token itself is in no record, no log line and no error. Before its `hello`

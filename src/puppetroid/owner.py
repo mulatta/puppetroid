@@ -286,8 +286,11 @@ class Owner:
         self.tokens: dict[str, bytes] = {}
         self.door: str | None = None
         self.client_connections: set[ClientConnection] = set()
-        self.client_screens: dict[str, dict[str | None, dict[int, None]]] = defaultdict(
-            dict
+        self.client_screens: defaultdict[str, dict[str | None, dict[int, None]]] = (
+            defaultdict(dict)
+        )
+        self.client_captures: defaultdict[str, dict[tuple[Holder, str], Kept]] = (
+            defaultdict(dict)
         )
         self.popups: dict[str, tuple[Popup, ...]] = {}
         self.cli_lease_timeouts: dict[str, int] = {}
@@ -334,6 +337,15 @@ class Owner:
             log(f"keeping the last config: {self.config_error}")
             self._refresh_status()
             return False
+        for name, client in self.clients.items():
+            now = config.clients.get(name)
+            if (
+                now is None
+                or now.device != client.device
+                or config.tokens[name] != self.tokens[name]
+            ):
+                self.client_screens.pop(name, None)
+                self.client_captures.pop(name, None)
         self.devices = config.devices
         self.adapters = config.adapters
         self.peers = peers

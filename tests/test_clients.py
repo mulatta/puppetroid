@@ -662,6 +662,35 @@ class Screen(Doored):
         self.assertEqual(tapped["reason"], "stale")
         self.assertNotIn("click", self.touched())
 
+    async def test_what_a_client_got_goes_with_its_token_and_its_phone(self):
+        alice = CLIENTS["alice"]
+        for change in (
+            None,
+            {"device": "tablet"},
+            {"tokenHash": client("other")["tokenHash"]},
+        ):
+            with self.subTest(change=change):
+                self.declare(alice=alice)
+                on_picture = await self.captured()
+                got = self.ops("screen.capture")[-1]["id"]
+                await self.get("alice", "screen.done")
+                self.declare(**({} if change is None else {"alice": alice | change}))
+                self.declare(alice=alice)
+                self.phone.log.clear()
+                tapped = await self.get("alice", "input.tap", **on_picture)
+                self.assertEqual(tapped["reason"], "stale")
+                self.assertNotIn("click", self.touched())
+                seen = {"seen": tapped["version"], "saw": got}
+                await self.get("alice", "input.key", **BACK, **seen)
+                self.assertNotIn("saw", self.ops("input.key")[-1])
+                await self.get("alice", "screen.done")
+
+    async def test_what_a_client_got_stays_when_a_reload_changes_its_rights(self):
+        on_picture = await self.captured()
+        self.declare(alice=CLIENTS["alice"] | {"shell": False})
+        tapped = await self.get("alice", "input.tap", **on_picture)
+        self.assertEqual(tapped, {"outcome": "done"})
+
     async def test_a_write_names_the_record_of_a_screen_of_another_connection(self):
         first = await self.get("alice", "screen.read")
         await self.get("alice", "screen.read")

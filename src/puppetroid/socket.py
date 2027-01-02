@@ -267,6 +267,7 @@ class Connection:
         self.talk: Talk | None = None
         self.tasks: set[asyncio.Task[None]] = set()
         self.shown: dict[str | None, dict[int, None]] = {}
+        self.captures = owner.captures
 
     def send(self, message: Message) -> None:
         self.writer.write(encode(message))
@@ -374,9 +375,9 @@ class Connection:
         if witness.captured is None or device is None:
             return
         place = self.holder(), device
-        kept = self.owner.captures.get(place)
+        kept = self.captures.get(place)
         if kept is not None and kept.id == witness.captured["id"]:
-            self.owner.captures[place] = replace(kept, record=record)
+            self.captures[place] = replace(kept, record=record)
 
     async def answer(
         self, request: Message, needed: list[str]
@@ -773,6 +774,7 @@ class ClientConnection(Connection):
         self.said = self.named(args)
         self.token = self.owner.tokens[self.said.name]
         self.shown = self.owner.client_screens[self.said.name]
+        self.captures = self.owner.client_captures[self.said.name]
         self.owner.client_connections.add(self)
         return self.said.device
 
@@ -1166,7 +1168,7 @@ async def screen_capture(connection: Connection, args: dict[str, Any]) -> Messag
         return _outcome(found) | {"version": version}
     owner, taken = connection.owner, found.taken
     id = secrets.token_hex(8)
-    owner.captures[kept] = picture.Kept(id, version, taken)
+    connection.captures[kept] = picture.Kept(id, version, taken)
     shown = base64.b64encode(found.jpeg).decode()
     witness = connection.witness()
     if witness is not None:
@@ -1240,7 +1242,7 @@ async def _tap_picture(connection: Connection, args: dict[str, Any]) -> Message:
     at = _arg(args, "at", dict)
     id = _named(at, "capture")
     pixel = picture.Pixel(_arg(at, "x", int), _arg(at, "y", int))
-    kept = connection.owner.captures.get((connection.holder(), connection.screen()))
+    kept = connection.captures.get((connection.holder(), connection.screen()))
     witness = connection.witness()
     if witness is not None:
         witness.saw = kept.record if kept is not None and kept.id == id else None
