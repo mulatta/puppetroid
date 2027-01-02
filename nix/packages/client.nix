@@ -35,7 +35,6 @@ python3Packages.buildPythonApplication {
     fileset = lib.fileset.unions [
       ../../LICENSE
       ../../src/puppetroid/adapter/screen.py
-      ../../src/puppetroid/drawing.py
       ../../src/puppetroid/lines.py
       ../../src/puppetroid/printed.py
       ../../src/puppetroid_client

@@ -65,10 +65,6 @@ PEERS = {
     "sms": "an adapter whose `requires` sets `sms`",
     "calls": "an adapter whose `requires` sets `calls`",
     "screen": "an adapter whose `requires` sets `screen`, or one with `grants`",
-    "cli": (
-        "a connection from root, the owner's user, or an operator,"
-        " which says no `hello`"
-    ),
     "client.apps": "a client with `apps`",
     "client.touch": "a client with `apps` and without `readOnly`",
     "client.capture": "a client with `apps` and `capture`",
@@ -1114,7 +1110,7 @@ def owner(contract: Contract) -> str:
         yield notice("owner.json")
         yield (
             f"The protocol version is {contract['version']}. An adapter names it in"
-            " `hello`, as a client does, and the CLI sends it as `protocol` with each request."
+            " `hello`, as a client does."
         )
         yield "## Peers"
         yield (
@@ -1125,9 +1121,8 @@ def owner(contract: Contract) -> str:
         yield "## Claims"
         yield (
             "An op with a claim acts on a channel. The owner refuses it to an"
-            " adapter whose `claims` in the owner's config lack the key. The owner"
-            " does not check a `cli` peer against claims, and no client may call"
-            " such an op."
+            " adapter whose `claims` in the owner's config lack the key. No"
+            " client may call such an op."
         )
         yield legend(("Claim", "The key"), CLAIMS)
         yield "## The write turn"
