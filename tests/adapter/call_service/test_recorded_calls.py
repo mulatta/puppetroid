@@ -1317,6 +1317,9 @@ class Kept(Recorded):
 
     async def test_the_service_closes_later_what_a_start_had_to_leave(self):
         await self.conversing()
+        async with asyncio.timeout(WAIT):
+            while not self.rows():
+                await asyncio.sleep(0.005)
         with contextlib.closing(sqlite3.connect(self.state / "state.db")) as db:
             db.execute(
                 "INSERT INTO recordings (id, call, client, sides, rate, started, state)"
