@@ -16,6 +16,10 @@ and does these things:
   `serial-<name>` credentials. A phone whose serial matches no declared device
   gets no run and no lease. The owner only logs how many such phones are
   connected.
+  The write turn of a device holds the serial that adb last listed as plugged in, also
+  after a new config left the device out. The owner asks the turn whether a phone is
+  there, and each adb command finds its phone by the credential. A lease or an op that
+  began before such a config may still work on the phone.
 - Runs reconcile when a phone connects, when the config changes, and every
   `interval` seconds, and when the CLI asks with `device.reconcile`. For
   each device with `panel = "off"`, it also reads

@@ -304,7 +304,6 @@ class Owner:
         self.links: dict[str, asyncio.Task[None]] = {}
         self.helpers: dict[str, int] = {}
         self.audio_links: dict[str, helper.AudioLink] = {}
-        self.connected: set[str] = set()
         self.ran: dict[str, Ran] = {}
         self.latest_run: dict[str, int] = {}
         self.health: dict[str, list[Finding]] = {}
@@ -453,10 +452,18 @@ class Owner:
             if serial:
                 known[serial] = name
 
-    def _match_phones(self) -> dict[str, str]:
-        names = {credential.serial(name) or "": name for name in self.devices}
-        self.connected = {names[serial] for serial in (self.ready or ()) & names.keys()}
-        return names
+    @property
+    def connected(self) -> set[str]:
+        return {name for name in self.devices if self.turns[name].phone is not None}
+
+    def _match_phones(self) -> None:
+        ready = self.ready or set()
+        for name, turn in self.turns.items():
+            if turn.phone is not None and turn.phone not in ready:
+                turn.disconnected()
+            serial = credential.serial(name)
+            if turn.phone is None and serial in ready:
+                turn.phone = serial
 
     def _end_unregistered(self) -> None:
         for files in list(self.shelf.kept):
@@ -554,11 +561,10 @@ class Owner:
         for turn in self.turns.values():
             for single in turn.singles():
                 single.answer.set_exception(Stopping("the owner is stopping"))
-        ready = self.ready or ()
         left = [
             name
             for name, turn in self.turns.items()
-            if turn.unconfirmed and credential.serial(name) in ready
+            if turn.unconfirmed and turn.phone is not None
         ]
         await asyncio.gather(*map(self._leave, left))
         self.audit.stop()
@@ -1059,13 +1065,11 @@ class Owner:
         ready = {serial for serial, state in states.items() if state == "device"}
         first = self.ready is None
         last = self.ready or set()
-        new, gone = ready - last, last - ready
+        new = ready - last
         self.ready = ready
         before = self.connected
-        names = self._match_phones()
-        for name, turn in self.turns.items():
-            if credential.serial(name) in gone:
-                turn.disconnected()
+        self._match_phones()
+        names = {self.turns[name].phone: name for name in self.connected}
         for name in before - self.connected:
             if name in self.companions:
                 self.companions[name].disconnected()

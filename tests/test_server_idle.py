@@ -1,11 +1,26 @@
 import asyncio
 import json
+import os
+import random
 import unittest
+from enum import Enum, auto
+from pathlib import Path
 from typing import Any
 
 from fakescreen import DUMP
 from test_lease import PLUGGED
 from test_seen import DECLARED, TAP, Seen
+
+from puppetroid.turn import Lease
+
+ORDERS = 120
+
+
+class Event(Enum):
+    PLUG = auto()
+    DECLARE = auto()
+    READ = auto()
+    LEASE = auto()
 
 
 def warm(seconds: int, **device: Any) -> str:
@@ -200,6 +215,72 @@ class ServerIdle(Seen):
         self.phone.log.clear()
         await self.owner.stop()
         self.assertEqual(self.phone.log, [])
+
+    async def test_it_leaves_a_phone_alone_whose_serial_it_lost_while_it_was_away(self):
+        serial = Path(os.environ["CREDENTIALS_DIRECTORY"], "serial-phone")
+        known = serial.read_text()
+        await self.warmed()
+        await self.version(await self.agent())
+        self.config.write_text(json.dumps({"version": 1, "devices": {}}))
+        self.assertTrue(self.owner.load(), self.owner.config_error)
+        serial.unlink()
+        self.owner.on_devices({})
+        serial.write_text(known)
+        self.owner.on_devices(PLUGGED)
+        self.phone.log.clear()
+        await self.owner.stop()
+        self.assertEqual(self.phone.log, [])
+
+    async def test_no_order_of_events_leaves_a_server_or_touches_an_unmanaged_phone(
+        self,
+    ):
+        for seed in range(ORDERS):
+            await self.asyncSetUp()
+            await self.warmed()
+            self.alice = await self.operator()
+            await self.alice.request("lease.close")
+            on = {Event.PLUG, Event.DECLARE}
+            chosen = random.Random(seed)
+            events, runs = [], False
+            for _ in range(chosen.randint(2, 8)):
+                event = chosen.choice([*Event])
+                works = event in {Event.READ, Event.LEASE} - on
+                if works and not on & {Event.DECLARE, Event.LEASE}:
+                    continue
+                on ^= {event} - {Event.READ}
+                events.append(event.name)
+                await self.happens(event, event in on)
+                for step in self.phone.log:
+                    runs = {"start": True, "stop": False}.get(step, runs)
+                runs = runs and (event, event in on) != (Event.PLUG, False)
+                self.phone.log.clear()
+            await self.owner.stop()
+            with self.subTest(seed=seed, events=events):
+                if runs and Event.PLUG in on:
+                    self.assertIn("stop", self.phone.log)
+                elif not {Event.PLUG, Event.DECLARE} <= on:
+                    self.assertEqual(self.phone.log, [])
+
+    async def happens(self, event: Event, begins: bool) -> None:
+        match event:
+            case Event.PLUG:
+                self.owner.on_devices(PLUGGED if begins else {})
+            case Event.DECLARE:
+                devices = json.loads(warm(10)) if begins else {"devices": {}}
+                self.config.write_text(
+                    json.dumps(DECLARED | {"adapters": {}} | devices)
+                )
+                self.assertTrue(self.owner.load(), self.owner.config_error)
+                self.owner.request_all("reload")
+            case Event.LEASE if begins:
+                await self.alice.call("lease.open")
+                await self.alice.call("screen.read")
+            case Event.LEASE:
+                await self.alice.request("lease.close")
+            case Event.READ:
+                leased = isinstance(self.owner.turns["phone"].user, Lease)
+                await self.version(self.alice if leased else await self.agent())
+        await asyncio.sleep(0.005)
 
 
 if __name__ == "__main__":

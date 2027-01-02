@@ -106,6 +106,7 @@ class DeviceTurn:
     user: Lease | Hold | None = None
     waiting: deque[Party] = field(default_factory=deque)
     server: Server = Server.UNKNOWN
+    phone: str | None = None
     connection: int = 0
     version: int = field(default_factory=lambda: secrets.randbits(52))
     idle: asyncio.TimerHandle | None = None
@@ -266,6 +267,7 @@ class DeviceTurn:
             self.server = Server.STOPPED
 
     def disconnected(self) -> None:
+        self.phone = None
         self.connection += 1
         self.version += 1
         self.server = Server.UNKNOWN
