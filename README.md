@@ -65,7 +65,7 @@ measured. The design pages say for each part what was checked on the phone.
 
 Another phone or another host may work, and a vendor's build may report
 findings that the tested phone does not. To try your own phone, declare it as
-[Quick start](#quick-start) shows. `puppetroid-owner observe` then prints the state
+[Quick start](#quick-start) shows. `puppetroid observe` then prints the state
 of the phone as JSON in the shape of a declaration. When something fails,
 expect to read [the documentation](docs/README.md) and the source.
 
@@ -138,15 +138,13 @@ lists no app and no setting, and `puppetroid.devices.<name>.unlistedApps` is
 7. Unlock the phone. The phone asks whether to allow USB debugging from this
    computer. Allow it, and tick the box that always allows this computer.
    Until then, a run reports the finding `UNAUTHORIZED`.
-8. As root on the host, ask the owner what differs from the declaration:
+8. Make a token for yourself, and work on the phone from your own machine.
+   [A person with a token](docs/guide/host-and-phone.md#a-person-with-a-token) has the steps.
+9. With a token that has the right `configure`, ask the owner what differs from the declaration:
 
    ```sh
-   puppetroid-owner plan
+   puppetroid plan
    ```
-
-   The command prints `phone1: no changes`.
-9. Make a token for yourself, and work on the phone from your own machine.
-   [A person with a token](docs/guide/host-and-phone.md#a-person-with-a-token) has the steps.
 
 Without `puppetroid.adbKeyFile`, adb makes a key of its own in the owner's
 home, and the phone allows that key.
@@ -161,7 +159,6 @@ lists every option.
 consumer --MCP or HTTP--> adapter --+
 client --CLI, MCP, HTTP--> gateway ----+
                                     +--> owner --adb over USB--> phone
-operator --CLI----------------------+
 
 owner <--> audio helper <--> BlueALSA <--Bluetooth, the audio of a call--> phone
 ```
@@ -174,7 +171,7 @@ owner <--> audio helper <--> BlueALSA <--Bluetooth, the audio of a call--> phone
 | Gateway | `puppetroid-owner gateway`, which opens one network port for the clients and passes each request with its token to the owner |
 | Consumer | A bot or an agent that uses the API of an adapter. It never reaches the phone |
 | Client | A person or an agent that works on the phone itself, with a token. The host says which apps and ops the token opens |
-| Operator | A person who works on the phone on its host, with `puppetroid-owner` |
+| Operator | The person who declares the host, and gives the tokens and their rights |
 
 The owner reads the phone at an interval, compares it with the declaration,
 and applies what differs. It reports what it could not apply as a finding
@@ -238,7 +235,7 @@ Each record holds the SHA-256 hash of the record before it, so a line that is
 changed, or removed from the middle, breaks the chain, and
 `puppetroid audit verify` names the break. A record of a message or a call
 holds a keyed hash of the text and of the number, and never the text or the
-number. A command or a script that an operator types is recorded as typed.
+number. A command or a script that a person types is kept as typed on the host for a time, and the record holds its keyed hash.
 
 The audit detects, and it does not prevent. It records what goes through the
 owner. Root on the host can drive the phone without the owner and can rewrite

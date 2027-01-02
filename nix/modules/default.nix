@@ -95,10 +95,7 @@ let
     )
   );
 
-  commands = lib.importJSON ./commands.json;
-
   adaptersGroup = "puppetroid-adapters";
-  operatorsGroup = "puppetroid-operators";
 
   keptBytes = types.addCheck types.ints.positive (bytes: bytes >= 10000000) // {
     description = "integer of at least 10000000";
@@ -144,7 +141,6 @@ let
       // {
         inherit (d)
           leaseTimeout
-          cliLeaseTimeout
           serverIdle
           holdIdle
           holdTimeout
@@ -181,7 +177,6 @@ let
         }) a.grants;
       }
     ) cfg.adapters;
-    inherit (cfg) operators;
     gateway = "puppetroid-gateway";
     clients = lib.mapAttrs (
       _: c:
@@ -196,6 +191,10 @@ let
 in
 {
   imports = [
+    (lib.mkRemovedOptionModule [
+      "puppetroid"
+      "operators"
+    ] "Name each person and each agent in puppetroid.clients, and give them a token.")
     ./access-point.nix
     ./adapters/cli.nix
     ./adapters/commands.nix
@@ -278,8 +277,8 @@ in
         flake's module sets it to the `uiautomator` package of
         `x86_64-linux`. The owner's unit gets its path in
         `PUPPETROID_UIAUTOMATOR_APK`, also on a machine without adapters,
-        because [the CLI](../design/owner.md#a-lease-of-the-cli) opens
-        leases too.
+        because [the clients](../design/owner.md#the-client-socket) use
+        the screen too.
       '';
     };
     adbKeyFile = mkOption {
@@ -337,31 +336,6 @@ in
         together. Over it, the owner deletes the oldest outputs, also before
         `contentDays` have passed, and leaves a record of how many. One output
         takes about 512 KiB at most, and no less than 4 KiB counts for it.
-      '';
-    };
-    operators = mkOption {
-      type = types.listOf types.str;
-      default = [ ];
-      example = [ "alice" ];
-      description = ''
-        Users who work on the phones without root. The module adds them to
-        the group `puppetroid-operators`, writes them to `config.json`, and
-        puts `puppetroid-owner` on the PATH. The group may open the owner's socket
-        and [the CLI socket](../design/adapters.md#adapter-options) of each
-        chat adapter and of the call service, and
-        may start, stop and restart the services of these. The owner counts
-        them as [the CLI](../design/owner.md#the-socket), and its audit
-        records each of their requests:
-        `puppetroid-owner observe`, `plan`, and `apply` read the phone's state,
-        show what a run would change, and run reconcile now;
-        `puppetroid-owner shell [<device>] -- <argv>` runs a command on the phone;
-        `puppetroid-owner run` reads and drives the screen with a script;
-        `puppetroid-owner access` prints the rights of the adapters;
-        `puppetroid-owner audit verify` and `audit find` check and search the
-        audit, and `audit show` prints what an adapter with the screen read,
-        touched and typed. `puppetroid-owner <name>`, or `puppetroid-<name>`, runs the CLI
-        of such an adapter as the adapter's user, and the adapter's relay logs
-        each command. An adapter's user is no operator, or evaluation fails.
       '';
     };
     interval = mkOption {
@@ -562,6 +536,10 @@ in
         message = "puppetroid.companion: keystoreFile and keystorePasswordFile are set together.";
       }
     ]
+    ++ lib.mapAttrsToList (name: d: {
+      assertion = d.cliLeaseTimeout == null;
+      message = "puppetroid.devices.${name}.cliLeaseTimeout is gone with the lease of the command line. Remove it. holdTimeout limits how long a client keeps the phone.";
+    }) cfg.devices
     ++ map (name: {
       assertion = builtins.match "[a-z][a-z0-9_]*" name != null;
       message = "puppetroid.devices.${name}: a device name matches [a-z][a-z0-9_]*.";
@@ -582,10 +560,10 @@ in
       assertion = lib.elem cfg.accessPoint.device declared;
       message = "puppetroid.accessPoint.device: no device ${cfg.accessPoint.device} is declared on this machine.";
     }
-    ++ map (name: {
-      assertion = !lib.elem name ([ "owner" ] ++ commands);
-      message = "puppetroid.adapters.${name}: puppetroid-owner or one of its commands has this name already, so `puppetroid-owner ${name}` would not reach the adapter's CLI. Give the adapter another name.";
-    }) (lib.attrNames cfg.adapters)
+    ++ lib.optional (cfg.adapters ? owner) {
+      assertion = false;
+      message = "puppetroid.adapters.owner: puppetroid-owner is the program of the owner. Give the adapter another name.";
+    }
     ++ lib.mapAttrsToList (name: a: {
       assertion = lib.elem a.device declared;
       message = "puppetroid.adapters.${name}.device: no device ${a.device} is declared on this machine.";
@@ -594,12 +572,6 @@ in
       assertion = lib.elem c.device declared;
       message = "puppetroid.clients.${name}.device: no device ${c.device} is declared on this machine.";
     }) cfg.clients
-    ++ [
-      {
-        assertion = !lib.elem "puppetroid-gateway" cfg.operators;
-        message = "puppetroid.operators: puppetroid-gateway is the user of the gateway, and the gateway is no operator.";
-      }
-    ]
     ++ lib.mapAttrsToList (name: a: {
       assertion =
         !lib.elem a.user [
@@ -608,10 +580,6 @@ in
           "puppetroid-gateway"
         ];
       message = "puppetroid.adapters.${name}.user: an adapter runs as a user of its own, not as ${a.user}.";
-    }) cfg.adapters
-    ++ lib.mapAttrsToList (name: a: {
-      assertion = !lib.elem a.user cfg.operators;
-      message = "puppetroid.operators: ${a.user} is the user of adapter ${name}, and an adapter's user is no operator.";
     }) cfg.adapters
     ++ lib.mapAttrsToList (
       name: a:
@@ -702,7 +670,6 @@ in
     };
     users.groups.puppetroid = { };
     users.groups.${adaptersGroup}.members = lib.mapAttrsToList (_: a: a.user) cfg.adapters;
-    users.groups.${operatorsGroup}.members = cfg.operators;
 
     environment.systemPackages = [ cfg.package ];
 
@@ -723,9 +690,6 @@ in
           "+${config.systemd.package}/bin/udevadm trigger --settle --action=change --subsystem-match=usb --property-match=ID_DEBUG_APPLIANCE=android"
         ]
         ++ lib.optional signsCompanion signCompanion;
-        ExecStartPost = lib.mkIf (cfg.operators != [ ]) [
-          "${lib.getExe' pkgs.acl "setfacl"} -m g:${operatorsGroup}:rw /run/puppetroid/owner.sock"
-        ];
         LoadCredential = credentials;
         ExecStart = utils.escapeSystemdExecArgs [
           (lib.getExe cfg.package)

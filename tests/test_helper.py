@@ -92,7 +92,7 @@ class FakeHelper:
 
 class Helpers(unittest.TestCase):
     def setUp(self):
-        self.peers = Peers(OWN, {2001: "a"}, frozenset({3001}))
+        self.peers = Peers(OWN, {2001: "a"})
 
     def helpers(self, **users: str) -> dict[str, int]:
         return helper.resolve_helpers(users, self.peers, UIDS.__getitem__)
@@ -103,7 +103,7 @@ class Helpers(unittest.TestCase):
         )
 
     def test_a_helper_runs_as_a_user_that_is_nobody_else(self):
-        for user in ("root", "puppetroid", "messenger", "alice", "ghost"):
+        for user in ("root", "puppetroid", "messenger", "ghost"):
             with self.subTest(user=user), self.assertRaises(ConfigError) as refused:
                 self.helpers(phone=user)
             self.assertIn("devices.phone.audioLink", str(refused.exception))

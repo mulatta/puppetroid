@@ -55,11 +55,9 @@ from .files import Files, Shelf
 from .model import Desired, Finding, Package, Reason, paths
 from .peer import (
     AdapterUser,
-    Cli,
     ClientToken,
     Holder,
     Lookup,
-    Peer,
     Peers,
     label,
     resolve,
@@ -302,7 +300,6 @@ class Owner:
         self.client_connections: set[ClientConnection] = set()
         self.screens: dict[str, Screens] = {}
         self.popups: dict[str, tuple[Popup, ...]] = {}
-        self.cli_lease_timeouts: dict[str, int] = {}
         self.server_idle: dict[str, int] = {}
         self.hold_idle: dict[str, int] = {}
         self.hold_timeouts: dict[str, int] = {}
@@ -336,7 +333,6 @@ class Owner:
                 config.adapters,
                 os.getuid(),
                 self.uid_of,
-                config.operators,
                 config.gateway,
             )
             helpers = helper.resolve_helpers(config.audio_links, peers, self.uid_of)
@@ -361,7 +357,6 @@ class Owner:
         self.lease_timeouts = config.lease_timeouts
         self.share_bytes = config.share_bytes
         self.popups = config.popups
-        self.cli_lease_timeouts = config.cli_lease_timeouts
         self.server_idle = config.server_idle
         self.hold_idle = config.hold_idle
         self.hold_timeouts = config.hold_timeouts
@@ -485,9 +480,6 @@ class Owner:
                         if spec is None or spec.device != name:
                             why = f"adapter {adapter!r} is no longer registered"
                             self.end_lease(lease, why)
-                    case Cli(uid):
-                        if self.peers.identify(uid) != lease.holder:
-                            self.end_lease(lease, f"uid {uid} is no longer an operator")
             for single in turn.singles():
                 hold = single.hold
                 if hold is None or self._may_hold(hold, name):
@@ -603,11 +595,6 @@ class Owner:
         if self.stopping:
             raise Stopping("the owner is stopping")
 
-    def longest_leases(self, holder: Peer) -> dict[str, int]:
-        return (
-            self.cli_lease_timeouts if isinstance(holder, Cli) else self.lease_timeouts
-        )
-
     def _advance(self, name: str) -> None:
         if self.stopping:
             return
@@ -622,7 +609,7 @@ class Owner:
         if turn.hold is not None:
             self._watch_hold(name, turn.hold)
         if isinstance(party, Lease):
-            longest = self.longest_leases(party.holder).get(name, party.timeout)
+            longest = self.lease_timeouts.get(name, party.timeout)
             party.timeout = min(party.timeout, longest)
             log(f"{name}: lease opened by {_who(party)} for {party.timeout} s")
             party.opened = self.audit.record(
@@ -1014,7 +1001,7 @@ class Owner:
         name: str,
         work: Callable[[], Coroutine[Any, Any, T]],
         after: Callable[[], Coroutine[Any, Any, None]] | None = None,
-        holder: Peer | None = None,
+        holder: Holder | None = None,
         hold: Hold | None = None,
         acts: bool = True,
     ) -> T:
@@ -1029,7 +1016,7 @@ class Owner:
         name: str,
         work: Callable[[], Coroutine[Any, Any, Any]],
         after: Callable[[], Coroutine[Any, Any, None]] | None = None,
-        holder: Peer | None = None,
+        holder: Holder | None = None,
         hold: Hold | None = None,
         acts: bool = True,
     ) -> Single:
@@ -1069,7 +1056,7 @@ class Owner:
         name: str,
         argv: Sequence[str],
         stdin: str | None,
-        holder: Peer | None,
+        holder: Holder | None,
         still: Callable[[], None],
     ) -> subprocess.CompletedProcess[str]:
         async def run() -> subprocess.CompletedProcess[str]:
@@ -1102,7 +1089,7 @@ class Owner:
         return json.loads(answer)
 
     async def act[T](
-        self, name: str, holder: Peer | None, send: Callable[[], Awaitable[T]]
+        self, name: str, holder: Holder | None, send: Callable[[], Awaitable[T]]
     ) -> T:
         turn = self.turns[name]
 

@@ -52,7 +52,6 @@ DEVICE_NAME = re.compile(r"[a-z][a-z0-9_]*")
 APP_OP = re.compile(r"[A-Z][A-Z0-9_]*")
 APP_PATTERN = re.compile(r"[A-Za-z][A-Za-z0-9_]*(?:\.[A-Za-z][A-Za-z0-9_]*)*(?:\.\*)?")
 CLAIM = re.compile(rf"sms|calls|notifications/({PACKAGE.pattern})")
-CLI_LEASE_TIMEOUT = 600
 HOLD_IDLE = 30
 HOLD_TIMEOUT = 300
 MEBIBYTE = 1 << 20
@@ -91,10 +90,8 @@ class Config:
     devices: dict[str, Desired]
     adapters: dict[str, Adapter]
     lease_timeouts: dict[str, int]
-    cli_lease_timeouts: dict[str, int]
     media: dict[str, MediaLimits]
     share_bytes: dict[str, int]
-    operators: tuple[str, ...] = ()
     popups: dict[str, tuple[Popup, ...]] = field(default_factory=dict)
     server_idle: dict[str, int] = field(default_factory=dict)
     hold_idle: dict[str, int] = field(default_factory=dict)
@@ -507,11 +504,15 @@ def parse_config(value: Any, environ: Mapping[str, str] = os.environ) -> Config:
     top = _object(value, "config")
     if top.get("version") != 1:
         raise ConfigError(f"config: unsupported version {top.get('version')!r}")
+    _fields(
+        top,
+        "config",
+        {"version", "companion", "devices", "adapters", "audit", "gateway", "clients"},
+    )
     companion = top.get("companion")
     apk = None if companion is None else _apk(COMPANION, companion, "companion")
     devices: dict[str, Desired] = {}
     lease_timeouts: dict[str, int] = {}
-    cli_lease_timeouts: dict[str, int] = {}
     media: dict[str, MediaLimits] = {}
     share_bytes: dict[str, int] = {}
     popups: dict[str, tuple[Popup, ...]] = {}
@@ -527,13 +528,6 @@ def parse_config(value: Any, environ: Mapping[str, str] = os.environ) -> Config:
         fields = dict(_object(device, where))
         lease_timeouts[name] = _seconds(
             fields.pop("leaseTimeout", LEASE_TIMEOUT), f"{where}.leaseTimeout"
-        )
-        cli_lease_timeouts[name] = max(
-            lease_timeouts[name],
-            _seconds(
-                fields.pop("cliLeaseTimeout", CLI_LEASE_TIMEOUT),
-                f"{where}.cliLeaseTimeout",
-            ),
         )
         server_idle[name] = _seconds(
             fields.pop("serverIdle", 0), f"{where}.serverIdle", 0
@@ -609,21 +603,14 @@ def parse_config(value: Any, environ: Mapping[str, str] = os.environ) -> Config:
     kept = _fields(
         top.get("audit", {}), "audit", {"contentDays", "pictureBytes", "outputBytes"}
     )
-    operators = top.get("operators", [])
-    if not isinstance(operators, list) or not all(
-        isinstance(user, str) and user for user in operators
-    ):
-        raise ConfigError("operators: expected a list of user names")
     gateway = top.get("gateway")
     clients, tokens = _clients(top.get("clients", {}), devices)
     return Config(
         devices,
         adapters,
         lease_timeouts,
-        cli_lease_timeouts,
         media,
         share_bytes,
-        tuple(operators),
         popups,
         server_idle,
         hold_idle,

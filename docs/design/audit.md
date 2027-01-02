@@ -43,14 +43,10 @@ with `event` `audio`, which is null without a call. The other fields depend on
 
 The fields of an `op` record:
 
-- `peer` is `adapter:<name>` for an adapter's user, `cli:<uid>` for root, the
-  owner's user, or an operator, `client:<name>` for a client, and `uid:<uid>` for a user whose adapter or
-  operator entry left the config while its connection was open.
-- `device` is the device of the peer's adapter, or of the client. For a CLI peer it is the
-  request's `device` argument, as a keyed hash when the owner declares no such
-  device, or the only device of the owner when an op that needs one names none.
-  Any other request without the argument has none. An op inside
-  [a lease of the CLI](owner.md#a-lease-of-the-cli) names the lease's device.
+- `peer` is `adapter:<name>` for an adapter's user, `client:<name>` for a client, and `uid:<uid>` for
+  any other user, such as one whose adapter left the config while its connection was open. Records
+  from before the clients name a person on the host `cli:<uid>`.
+- `device` is the device of the peer's adapter, or of the client.
 - `op` is the requested op. A request for an op that the owner does not know
   has no `op`, and its result is `error: unknown op`, because the name is
   whatever the caller sent.
@@ -132,7 +128,7 @@ phone op gave its caller, in the form that the caller got: nodes as nodes, and a
 picture as the same picture. It keeps what `device.shell` and `service.run` gave as well, whatever the
 command was, because the owner cannot tell a dump of the screen from another output.
 The rule has no exception by caller. It holds for an
-adapter with the screen, for a macro, and for the CLI alike.
+adapter with the screen, for a macro, and for a client alike.
 
 A selector, a link, a typed text, a command and a script are keyed hashes in the
 record, and the place of a touch is not in it at all. The owner keeps them in clear beside what it showed:
@@ -197,8 +193,7 @@ that is written in them. The owner cannot tell a password in them from another w
   the phone took it. A place on the status bar, which the picture leaves out, is drawn
   above it. When the content of the touch is gone, the command says so, and so does the
   drawing.
-- `puppetroid audit show <id>` prints a record with its content, for root, the
-  operators and a client with `audit`. It asks the owner with `audit.content`, which checks the hash and
+- `puppetroid audit show <id>` prints a record with its content, for a client with `audit`. It asks the owner with `audit.content`, which checks the hash and
   leaves a record of its own. When there is no content, it says whether the record
   has none, the days are over, or the line was changed or is missing.
 
@@ -419,12 +414,12 @@ journal holds the missing records when journald took them.
 ## Checking the audit
 
 Only the owner's user reads the files, and the hash key is a credential of
-the owner's unit. Three ops let root and the operators check the files,
+the owner's unit. Three ops let a client with `audit` check the files,
 search them and read [the content of an op](#the-content-of-an-op) through the owner, so the files and the key stay closed to
-everyone else. A group that could read them would let an operator read
+everyone else. A group that could read them would let its members read
 every record and the key itself, and hash numbers without a record of it.
-Through the owner, each check and each search is a record. Only a CLI peer and
-a client with `audit` get an answer, and an adapter gets an error. A client finds
+Through the owner, each check and each search is a record. Only
+a client with `audit` gets an answer, and an adapter gets an error. A client finds
 and reads the records of its own phone alone, see
 [The client socket](owner.md#the-client-socket).
 
@@ -459,7 +454,7 @@ and its result.
   argument of any op, so a later search for the same value lists the searches
   before it. `puppetroid audit find` reads the value on standard input, so it
   stays out of shell history and the process list.
-- `audit.content` takes the `id` of a record. An operator finds the ids in the
+- `audit.content` takes the `id` of a record. A person finds the ids in the
   log stack, by `peer`, `ref`, `app` or time.
 - The three ops read the files in a thread, and the socket goes on serving while
   they run.

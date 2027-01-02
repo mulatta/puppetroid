@@ -303,8 +303,8 @@ puppetroid-sms outbox show 57
   peer. Through an adapter that only reads the channel, the item ends as `failed`
   with `refused`.
 
-An operator who reaches the CLI through
-[the CLI socket](../design/adapters.md#adapter-options) gets a command's output when the
+A client that runs a command through
+[the owner](../design/owner.md#the-commands-of-a-service) gets a command's output when the
 command ends, and the command reads no standard input there. `watch`
 refuses to run through the socket, and `send` takes its text as an argument.
 Root and the adapter's user have neither limit.

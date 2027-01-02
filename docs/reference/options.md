@@ -2028,8 +2028,7 @@ false
 
 
 
-Whether the client may run the commands of a service, such as ` chats allow `\. It reaches each service that the module runs for its phone, and
-no setting of ` puppetroid.operators ` is needed\. See
+Whether the client may run the commands of a service, such as ` chats allow `\. It reaches each service that the module runs for its phone\. See
 [The commands of a service](\.\./design/owner\.md\#the-commands-of-a-service)\.
 
 
@@ -2969,36 +2968,6 @@ false
 
 
 
-## puppetroid\.devices\.\<name>\.cliLeaseTimeout
-
-
-
-The longest time in seconds that the CLI may ask for with one lease,
-as [` puppetroid-owner run --lease `](\.\./design/cli\.md\#a-script-inside-a-lease) does\. A value
-below ` leaseTimeout ` counts as ` leaseTimeout `\. A
-lease of the CLI that asks for no time still gets
-` leaseTimeout `\. An operator is trusted with the turn, as
-with ` device.shell `, so the CLI may hold it longer than an adapter\.
-An adapter that sets it in ` requires ` fails evaluation and parsing\.
-
-
-
-*Type:*
-integer between 1 and 86400 (both inclusive)
-
-
-
-*Default:*
-
-```nix
-600
-```
-
-*Declared by:*
- - [nix/modules/device\.nix](../../nix/modules/device.nix)
-
-
-
 ## puppetroid\.devices\.\<name>\.dial\.enable
 
 
@@ -3156,6 +3125,8 @@ integer between 0 and 86400 (both inclusive)
 
 ## puppetroid\.devices\.\<name>\.holdTimeout
 
+
+
 The longest time in seconds that such a hold lasts from the start of its
 first op, however many ops follow\. Whoever waits then goes first, and
 the next op waits behind them\. It belongs to the device, as
@@ -3181,8 +3152,6 @@ integer between 1 and 86400 (both inclusive)
 
 
 ## puppetroid\.devices\.\<name>\.idleScreen
-
-
 
 The screen that the owner restores after each lease\. ` home ` presses
 the home key\. ` null ` restores nothing\. An adapter may set it in
@@ -3478,8 +3447,7 @@ and write its screen through ` lease.open ` and the
 may require it, and
 [the write turn](\.\./design/write-turn\.md\#the-write-turn) lets one
 of them write at a time\. It changes nothing on the phone and needs
-no companion, and reconcile does not read it\. The CLI leases
-without it\.
+no companion, and reconcile does not read it\.
 
 
 
@@ -3979,57 +3947,6 @@ positive integer, meaning >0
 
 
 
-## puppetroid\.operators
-
-
-
-Users who work on the phones without root\. The module adds them to
-the group ` puppetroid-operators `, writes them to ` config.json `, and
-puts ` puppetroid-owner ` on the PATH\. The group may open the owner’s socket
-and [the CLI socket](\.\./design/adapters\.md\#adapter-options) of each
-chat adapter and of the call service, and
-may start, stop and restart the services of these\. The owner counts
-them as [the CLI](\.\./design/owner\.md\#the-socket), and its audit
-records each of their requests:
-` puppetroid-owner observe `, ` plan `, and ` apply ` read the phone’s state,
-show what a run would change, and run reconcile now;
-` puppetroid-owner shell [<device>] -- <argv> ` runs a command on the phone;
-` puppetroid-owner run ` reads and drives the screen with a script;
-` puppetroid-owner access ` prints the rights of the adapters;
-` puppetroid-owner audit verify ` and ` audit find ` check and search the
-audit, and ` audit show ` prints what an adapter with the screen read,
-touched and typed\. ` puppetroid-owner <name> `, or ` puppetroid-<name> `, runs the CLI
-of such an adapter as the adapter’s user, and the adapter’s relay logs
-each command\. An adapter’s user is no operator, or evaluation fails\.
-
-
-
-*Type:*
-list of string
-
-
-
-*Default:*
-
-```nix
-[ ]
-```
-
-
-
-*Example:*
-
-```nix
-[
-  "alice"
-]
-```
-
-*Declared by:*
- - [nix/modules/default\.nix](../../nix/modules/default.nix)
-
-
-
 ## puppetroid\.uiautomator\.apk
 
 
@@ -4040,8 +3957,8 @@ which the owner runs on a phone to read and change its screen\. The
 flake’s module sets it to the ` uiautomator ` package of
 ` x86_64-linux `\. The owner’s unit gets its path in
 ` PUPPETROID_UIAUTOMATOR_APK `, also on a machine without adapters,
-because [the CLI](\.\./design/owner\.md\#a-lease-of-the-cli) opens
-leases too\.
+because [the clients](\.\./design/owner\.md\#the-client-socket) use
+the screen too\.
 
 
 

@@ -283,8 +283,7 @@ let
           may require it, and
           [the write turn](../design/write-turn.md#the-write-turn) lets one
           of them write at a time. It changes nothing on the phone and needs
-          no companion, and reconcile does not read it. The CLI leases
-          without it.
+          no companion, and reconcile does not read it.
         '';
       };
       panel = mkOption {
@@ -449,17 +448,9 @@ let
       '';
     };
     options.cliLeaseTimeout = mkOption {
-      type = types.ints.between 1 86400;
-      default = 600;
-      description = ''
-        The longest time in seconds that the CLI may ask for with one lease,
-        as [`puppetroid-owner run --lease`](../design/cli.md#a-script-inside-a-lease) does. A value
-        below {option}`leaseTimeout` counts as {option}`leaseTimeout`. A
-        lease of the CLI that asks for no time still gets
-        {option}`leaseTimeout`. An operator is trusted with the turn, as
-        with `device.shell`, so the CLI may hold it longer than an adapter.
-        An adapter that sets it in `requires` fails evaluation and parsing.
-      '';
+      type = types.nullOr types.raw;
+      default = null;
+      visible = false;
     };
     options.serverIdle = mkOption {
       type = types.ints.between 0 86400;

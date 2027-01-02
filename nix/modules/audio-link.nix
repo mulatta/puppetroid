@@ -90,7 +90,6 @@ let
     "root"
     "puppetroid"
   ]
-  ++ cfg.operators
   ++ lib.mapAttrsToList (_: a: a.user) cfg.adapters;
 in
 {
@@ -119,7 +118,7 @@ in
       map
         (user: {
           assertion = !lib.elem user others;
-          message = "puppetroid.devices.${lib.head (lib.attrNames linked)}.audioLink: ${user} runs a part of the audio link, so no operator and no adapter may be this user.";
+          message = "puppetroid.devices.${lib.head (lib.attrNames linked)}.audioLink: ${user} runs a part of the audio link, so no adapter may be this user.";
         })
         [
           helper

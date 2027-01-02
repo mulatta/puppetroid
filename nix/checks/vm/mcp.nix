@@ -5,6 +5,7 @@
   module,
   companion-test,
   puppetroid-adapter,
+  puppetroid-client,
 }:
 let
   testPackage = "puppetroid.testapp";
@@ -13,6 +14,7 @@ let
   canary = "a-canary-token-of-a-client-of-this-test";
 
   emulator = callPackage ./emulator.nix { };
+  desk = callPackage ./desk.nix { inherit puppetroid-client; };
   together = callPackage ./together.nix { };
 
   leaseAdapter = writers.writePython3Bin "lease-adapter" { libraries = [ puppetroid-adapter ]; } (
@@ -22,6 +24,29 @@ let
   clientSocket = writers.writePython3Bin "client-socket" { } (
     builtins.readFile ./helpers/client-socket.py
   );
+
+  asks = writers.writePython3Bin "asks" { } ''
+    import json
+    import socket
+    import sys
+
+    asked = {
+        "id": 1,
+        "protocol": 2,
+        "op": "device.shell",
+        "args": {"argv": ["id"]},
+    }
+    with socket.socket(socket.AF_UNIX) as owner:
+        owner.settimeout(30)
+        try:
+            owner.connect(sys.argv[1])
+            owner.sendall(json.dumps(asked).encode() + b"\n")
+            print(owner.makefile().readline().strip() or "closed")
+        except PermissionError:
+            print("denied")
+        except ConnectionError:
+            print("closed")
+  '';
 
   mcpClient = writers.writePython3Bin "mcp-client" {
     libraries = ps: [
@@ -38,6 +63,7 @@ let
         emulator.phone
         emulator.owner
         module
+        desk.node
       ];
 
       # The phones of one check would share an address on a network between machines.
@@ -87,6 +113,7 @@ let
       environment.systemPackages = [
         pkgs.android-tools
         pkgs.curl
+        asks
         clientSocket
         leaseAdapter
         mcpClient
@@ -186,10 +213,9 @@ let
     with subtest("whoever takes over the gateway reaches no service socket, no adb and no audit, and runs nothing without a token"):
         gateway = "runuser -u puppetroid-gateway -- env"
         assert machine.succeed("systemctl show -P User puppetroid-gateway").strip() == "puppetroid-gateway"
-        for command in (f"{adb} shell id", "puppetroid-owner shell -- id"):
-            assert "uid=" in machine.succeed(command)
-            denied = machine.fail(f"{gateway} {command} 2>&1")
-            assert "Permission denied" in denied and "uid=" not in denied, denied
+        assert "uid=" in machine.succeed(f"{adb} shell id")
+        denied = machine.fail(f"{gateway} {adb} shell id 2>&1")
+        assert "Permission denied" in denied and "uid=" not in denied, denied
         for directory in ("/var/lib/puppetroid/audit", "/run/puppetroid/adb"):
             machine.succeed(f"ls {directory}")
             denied = machine.fail(f"{gateway} ls {directory} 2>&1")
@@ -201,6 +227,16 @@ let
         asked = machine.succeed(f"{gateway} client-socket /etc/puppetroid-test/nobody {shlex.quote(json.dumps([['screen.read', {}]]))}")
         assert json.loads(asked)["reason"] == "unknown_token", asked
         assert not [r for r in records()[before:] if r["kind"] in ("op", "maintenance")], records()[before:]
+
+    with subtest("a user of the host without a token gets nothing from either socket, and neither does root"):
+        before = len(records())
+        for user in ("nobody", "root"):
+            for path in ("owner", "client"):
+                got = machine.succeed(f"runuser -u {user} -- asks /run/puppetroid/{path}.sock").strip()
+                assert got in ("denied", "closed") or not json.loads(got)["ok"], (user, path, got)
+            refused = machine.fail(f"runuser -u {user} -- puppetroid-owner observe --direct 2>&1")
+            assert ("the owner runs" if user == "root" else "puppetroid observe") in refused, refused
+        assert not [r for r in records()[before:] if r["kind"] == "adb" and "shell" in r["argv"] and ["id"] in r["argv"]], records()[before:]
 
     with subtest("an agent reads, starts the test app, types Korean, taps send and waits for the text"):
         before = len(calls("client:agent"))
@@ -341,11 +377,11 @@ let
         assert (scroll["args"]["container"], scroll["result"]) == ({"class": "android.widget.ScrollView"}, "found"), scroll
         assert "screen" in scroll["args"] and "text" in scroll["args"]["target"], scroll
 
-    with subtest("an operator reads what the agent saw and typed, and the journal holds none of it"):
+    with subtest("a client with audit reads what the agent saw and typed, and the journal holds none of it"):
         kept = [json.loads(line) for line in ledger(machine)]
         typed = next(r for r in kept if r.get("op") == "input.text" and r["peer"] == "client:agent" and r["result"] == "done" and r["args"].get("text_len") == len(korean))
         assert typed["app"] == "${testPackage}", typed
-        content = json.loads(machine.succeed(f"puppetroid-owner audit show {typed['id']}"))["content"]
+        content = json.loads(machine.succeed(f"desk audit show {typed['id']}"))["content"]
         assert content["args"]["text"] == korean, content
         assert korean in [node.get("text") for node in content["read"]["nodes"]], content
         assert machine.succeed("stat -c %a:%U /var/lib/puppetroid/audit/content-*").split() == ["600:puppetroid"] * len(machine.succeed("ls /var/lib/puppetroid/audit/content-*").split())
@@ -571,11 +607,11 @@ let
         taken = [r for r in calls("client:agent") if "capture" in r][-1]
         touched = [r for r in calls("client:agent") if r["op"] == "input.tap" and r["result"] == "done"][-1]
         assert touched["saw"] == taken["id"] and "at" not in touched["args"], (touched, taken)
-        kept = json.loads(machine.succeed(f"puppetroid-owner audit show {taken['id']}"))["content"]["picture"]
+        kept = json.loads(machine.succeed(f"desk audit show {taken['id']}"))["content"]["picture"]
         file = machine.succeed("ls /var/lib/puppetroid/audit/pictures-*/*.jpg").split()
         assert [path.rsplit("/", 1)[1] for path in file] == [f"{kept['sha256']}.jpg"], (file, kept)
         machine.succeed(f"echo {kept['sha256']} {file[0]} | sha256sum -c")
-        drawn = machine.succeed(f"puppetroid-owner audit show {touched['id']} --picture")
+        drawn = machine.succeed(f"desk audit show {touched['id']} --picture")
         assert f'viewBox="0 0 {width} {height}"' in drawn and f'cx="{x}" cy="{y}"' in drawn, drawn[-300:]
 
     with subtest("an agent with a list of apps uses the one on it, and gets nothing of another that comes to the front"):

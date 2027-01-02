@@ -336,7 +336,7 @@ they would get. Write the name of your host in place of `phone-host`:
 ```sh
 nix build -o new-config.json \
   '.#nixosConfigurations.phone-host.config.environment.etc."puppetroid/config.json".source'
-diff <(puppetroid-owner access) <(puppetroid-owner access --config new-config.json)
+diff <(puppetroid access) <(puppetroid-owner access --config new-config.json)
 ```
 
 [The options reference](../reference/options.md) lists the other options, and

@@ -54,13 +54,10 @@ STAYING = {
 BEFORE: dict[str, Any] = {
     "version": 1,
     "devices": {"phone": READS | {"screen": True}, "tablet": {}},
-    "adapters": STAYING
-    | {name: adapter(name) for name in ("leaver", "moved", "promoted")},
-    "operators": ["alice"],
+    "adapters": STAYING | {name: adapter(name) for name in ("leaver", "moved")},
 }
 AFTER: dict[str, Any] = BEFORE | {
     "adapters": STAYING | {"successor": adapter("moved")},
-    "operators": ["alice", "promoted"],
 }
 
 GROUPS = {
@@ -99,7 +96,7 @@ GROUPS = {
     "without a lease": ("files.put", "files.fetched", "screen.done"),
     "capture": ("screen.capture",),
     "share": ("share.send",),
-    "cli": (
+    "client": (
         "device.observe",
         "device.plan",
         "device.reconcile",
@@ -108,8 +105,11 @@ GROUPS = {
         "audit.find",
         "audit.content",
         "access.list",
+        "script.open",
+        "service.run",
+        "device.take",
+        "device.give_back",
     ),
-    "client": ("script.open", "service.run", "device.take", "device.give_back"),
 }
 
 
@@ -163,14 +163,11 @@ def registered(name: str) -> Row:
         "without a lease": lacks(name, "screen"),
         "capture": lacks(name, "screen"),
         "share": lacks(name, "screen"),
-        "cli": Answer("{op} is for the CLI only"),
         "client": Answer("{op} is for a client only"),
     }
 
 
 TABLE: dict[str, Row] = {
-    "cli": every(NO_HELLO) | {"hello": NOT_REGISTERED, "cli": OK} | on_screen(OK),
-    "cli that said hello before": every(gone("promoted")) | {"cli": OK} | on_screen(OK),
     "before hello": every(NO_HELLO) | {"hello": OK},
     "gone before hello": every(NO_HELLO) | {"hello": NOT_REGISTERED},
     "gone after hello": every(gone("leaver")),
@@ -223,8 +220,6 @@ NAMED: list[tuple[str, dict[str, Any], Answer]] = [
 
 
 WHO: dict[str, access.Who] = {
-    "cli": access.Cli(),
-    "cli that said hello before": access.Cli("promoted"),
     "before hello": access.Unnamed(),
     "gone before hello": access.Unregistered(),
     "gone after hello": access.Unregistered("leaver"),
@@ -316,7 +311,7 @@ class Gate(unittest.IsolatedAsyncioTestCase):
         root = Path(self.enterContext(tempfile.TemporaryDirectory()))
         config = root / "config.json"
         config.write_text(json.dumps(BEFORE))
-        self.users = Users(*BEFORE["adapters"], "alice")
+        self.users = Users(*BEFORE["adapters"])
         self.enterContext(
             mock.patch.object(socket_module, "peer_uid", self.users.peer_uid)
         )
@@ -344,8 +339,6 @@ class Gate(unittest.IsolatedAsyncioTestCase):
         self.addCleanup(self.owner.on_devices, {})
         self.owner.on_devices({SERIAL: "device"})
         self.peers = {
-            "cli": await self.connect("alice"),
-            "cli that said hello before": await self.connect("promoted", "promoted"),
             "before hello": await self.connect("plain"),
             "gone before hello": await self.connect("leaver"),
             "gone after hello": await self.connect("leaver", "leaver"),

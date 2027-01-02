@@ -476,8 +476,8 @@ INFO: lookup by client first: chat 2002, 20 message(s)
 INFO: lookup by cli: every chat, 50 message(s)
 ```
 
-Through [the CLI socket](adapters.md#adapter-options), the line of `messages`
-returns to the operator with the rest of the command's standard error. The
+Through [the owner](owner.md#the-commands-of-a-service), the line of `messages`
+returns to the client with the rest of the command's standard error. The
 journal then holds the socket's own line, with the caller's `uid` and the
 command `messages`, and neither the chat nor the number of messages.
 

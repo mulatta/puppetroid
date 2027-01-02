@@ -8,8 +8,8 @@ that write.
 
 A phone op reads or changes the screen. Each one runs while its caller holds
 the write turn, so that no other party moves the screen under it. [The
-uiautomator server](#the-uiautomator-server) says when its server runs. The
-CLI needs a lease. An adapter whose `requires` sets `screen` either opens a
+uiautomator server](#the-uiautomator-server) says when its server runs. An
+adapter whose `requires` sets `screen` either opens a
 lease or takes the turn for one op, see [A phone op outside a
 lease](#a-phone-op-outside-a-lease). So does an adapter with a list of apps, and
 the list limits each op, see [The apps of an adapter](#the-apps-of-an-adapter).
@@ -234,7 +234,7 @@ follow were chosen for what their answer says:
   the beginning too. A target with an `index` takes that match among the
   nodes in view, not in the whole list. `found` false comes after the
   container stopped moving at its end, or after the 30th swipe. On the
-  emulator of the `operators` check each swipe took about 1.24 seconds:
+  emulator each swipe took about 1.24 seconds:
   0.9 seconds for the swipe's 55 steps and 0.3 seconds before the next
   one, so the longest search, 60 swipes, takes about 74 seconds. The owner
   waits 120 seconds for this call, where every other call gets 60, which
@@ -306,8 +306,7 @@ a server for the op. When they differ, it runs
 nothing and answers `failed` with the reason `stale` and the current
 `version`. Otherwise it runs the op, which moves the count, so the caller's
 next write needs a new read. Only an adapter with the whole screen or with a list of
-apps may send `seen`, and only outside a lease. The CLI gets
-`seen is for an adapter with the screen`, and a write with `seen` inside a
+apps may send `seen`, and only outside a lease. A write with `seen` inside a
 lease gets `an op inside a lease takes no seen`. An adapter that writes with neither
 a lease nor `seen` gets `this op needs lease.open first`. The record of the op keeps
 `seen` as given.
@@ -334,7 +333,7 @@ adapter belong to the same hold. It ends when the first of these happens:
 | `holdIdle` seconds passed since the end of its last op, 30 unless the host sets another number. While an op runs, this time does not count | `idle` |
 | The adapter sent `screen.done` | `done` |
 | `holdTimeout` seconds passed since it began, 300 unless the host sets another number. An op that runs then goes on to its end | `timeout` |
-| A lease of the CLI or of the same adapter opened | `lease` |
+| A lease of the same adapter opened | `lease` |
 | The last connection of the adapter closed. Not for a client | `gone` |
 | A reload took the adapter or the client from the device, or left it neither the whole screen nor a list of apps | `unregistered` |
 | [A client took the phone](write-turn.md#a-person-takes-the-phone), which also cuts off the op that runs | `taken` |
@@ -346,8 +345,6 @@ During a hold:
 - The ops, the actions and the leases of the holder pass those who wait. So does the
   `device.shell` of a client that holds. Its `device.reconcile` waits for the end of its
   own hold too, so it sends `screen.done` first.
-- A lease of the CLI does not wait for the hold, because a person asked for it. It waits
-  only for the op that runs. When it wrote, the agent's next write is `stale`.
 - What takes no turn waits for nothing, as without a hold: replies, SMS, calls and
   the files that an adapter puts on the phone.
 - The uiautomator server that an op started stays, whatever `serverIdle` says. Android
@@ -378,7 +375,7 @@ refusal has this reason.
 Another party uses the screen while one of these stands:
 
 - a hold of another adapter, also between two of its ops
-- an open lease of the CLI or of another adapter
+- an open lease of another adapter
 - a client that [took the phone](write-turn.md#a-person-takes-the-phone)
 
 The lease waits for these, as one without the argument does:
@@ -503,7 +500,7 @@ The host names each app that a client may capture, in
 may use: each app of its list, or any app when it has the whole screen. The default is
 the empty list, and the right to use an app does not add the app to it. A picture
 shows more than the nodes do, and it goes to the provider of the agent's model. An
-adapter with grants and the CLI capture nothing.
+adapter with grants captures nothing.
 
 A capture goes this way, in one write turn:
 
@@ -567,7 +564,7 @@ These limits remain:
 An adapter with [`grants`](adapters.md#adapter-options) drives the screen in macros, and
 each lease that it opens belongs to one. `lease.open` names the macro in
 `grant`, and the lease keeps that grant until it ends. The owner refuses a
-lease without `grant` to such an adapter, and a `grant` to the CLI and to an
+lease without `grant` to such an adapter, and a `grant` to an
 adapter with the whole screen or with a list of apps. An adapter with grants runs
 no phone op outside a lease and sends no `seen`.
 

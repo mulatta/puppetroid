@@ -2,7 +2,7 @@
 
 This page is generated from [`contract/public/owner.json`](../../contract/public/owner.json). Tests check the code against that file, so do not edit the page. Change the file, then run `nix run .#reference` to write the page again.
 
-The protocol version is 2. An adapter names it in `hello`, as a client does, and the CLI sends it as `protocol` with each request.
+The protocol version is 2. An adapter names it in `hello`, as a client does.
 
 ## Peers
 
@@ -16,7 +16,6 @@ The peers of an op are the callers that the owner answers. An adapter with `noti
 | `sms` | an adapter whose `requires` sets `sms` |
 | `calls` | an adapter whose `requires` sets `calls` |
 | `screen` | an adapter whose `requires` sets `screen`, or one with `grants` |
-| `cli` | a connection from root, the owner's user, or an operator, which says no `hello` |
 | `client.apps` | a client with `apps` |
 | `client.touch` | a client with `apps` and without `readOnly` |
 | `client.capture` | a client with `apps` and `capture` |
@@ -28,7 +27,7 @@ The peers of an op are the callers that the owner answers. An adapter with `noti
 
 ## Claims
 
-An op with a claim acts on a channel. The owner refuses it to an adapter whose `claims` in the owner's config lack the key. The owner does not check a `cli` peer against claims, and no client may call such an op.
+An op with a claim acts on a channel. The owner refuses it to an adapter whose `claims` in the owner's config lack the key. No client may call such an op.
 
 | Claim | The key |
 | --- | --- |
@@ -109,35 +108,35 @@ The audit rule of an argument says what the op's record keeps of it.
 | [`call.end`](#callend) | `calls` | `calls` | `none` |
 | [`call.audio`](#callaudio) | `calls` | `calls` | `none` |
 | [`call.recording`](#callrecording) | `calls` | `calls` | `none` |
-| [`lease.open`](#leaseopen) | `screen`, `cli` |  | `takes` |
-| [`lease.close`](#leaseclose) | `screen`, `cli` |  | `lease` |
+| [`lease.open`](#leaseopen) | `screen` |  | `takes` |
+| [`lease.close`](#leaseclose) | `screen` |  | `lease` |
 | [`script.open`](#scriptopen) | `client.apps` |  | `none` |
 | [`files.put`](#filesput) | `screen` |  | `none` |
 | [`files.fetched`](#filesfetched) | `screen` |  | `none` |
 | [`share.send`](#sharesend) | `screen` | `notifications` | `lease` |
-| [`app.start`](#appstart) | `screen`, `cli`, `client.touch` |  | `lease or seen` |
-| [`screen.read`](#screenread) | `screen`, `cli`, `client.apps` |  | `lease or alone` |
-| [`screen.wait`](#screenwait) | `screen`, `cli`, `client.apps` |  | `lease or alone` |
-| [`screen.info`](#screeninfo) | `screen`, `cli`, `client.apps` |  | `lease or alone` |
+| [`app.start`](#appstart) | `screen`, `client.touch` |  | `lease or seen` |
+| [`screen.read`](#screenread) | `screen`, `client.apps` |  | `lease or alone` |
+| [`screen.wait`](#screenwait) | `screen`, `client.apps` |  | `lease or alone` |
+| [`screen.info`](#screeninfo) | `screen`, `client.apps` |  | `lease or alone` |
 | [`screen.capture`](#screencapture) | `screen`, `client.capture` |  | `lease or alone` |
-| [`screen.toast`](#screentoast) | `screen`, `cli`, `client.apps` |  | `lease or alone` |
+| [`screen.toast`](#screentoast) | `screen`, `client.apps` |  | `lease or alone` |
 | [`screen.done`](#screendone) | `screen`, `client.apps` |  | `none` |
-| [`screen.scroll`](#screenscroll) | `screen`, `cli`, `client.touch` |  | `lease or seen` |
-| [`input.tap`](#inputtap) | `screen`, `cli`, `client.touch` |  | `lease or seen` |
-| [`input.text`](#inputtext) | `screen`, `cli`, `client.touch` |  | `lease or seen` |
-| [`input.key`](#inputkey) | `screen`, `cli`, `client.touch` |  | `lease or seen` |
-| [`input.swipe`](#inputswipe) | `screen`, `cli`, `client.touch` |  | `lease or seen` |
-| [`device.observe`](#deviceobserve) | `cli`, `client.configure` |  | `none` |
-| [`device.plan`](#deviceplan) | `cli`, `client.configure` |  | `none` |
-| [`device.reconcile`](#devicereconcile) | `cli`, `client.configure` |  | `takes` |
+| [`screen.scroll`](#screenscroll) | `screen`, `client.touch` |  | `lease or seen` |
+| [`input.tap`](#inputtap) | `screen`, `client.touch` |  | `lease or seen` |
+| [`input.text`](#inputtext) | `screen`, `client.touch` |  | `lease or seen` |
+| [`input.key`](#inputkey) | `screen`, `client.touch` |  | `lease or seen` |
+| [`input.swipe`](#inputswipe) | `screen`, `client.touch` |  | `lease or seen` |
+| [`device.observe`](#deviceobserve) | `client.configure` |  | `none` |
+| [`device.plan`](#deviceplan) | `client.configure` |  | `none` |
+| [`device.reconcile`](#devicereconcile) | `client.configure` |  | `takes` |
 | [`device.take`](#devicetake) | `client.take` |  | `cuts` |
 | [`device.give_back`](#devicegive_back) | `client.take` |  | `none` |
-| [`device.shell`](#deviceshell) | `cli`, `client.shell` |  | `takes` |
+| [`device.shell`](#deviceshell) | `client.shell` |  | `takes` |
 | [`service.run`](#servicerun) | `client.services` |  | `none` |
-| [`access.list`](#accesslist) | `cli`, `client.audit` |  | `none` |
-| [`audit.verify`](#auditverify) | `cli`, `client.audit` |  | `none` |
-| [`audit.find`](#auditfind) | `cli`, `client.audit` |  | `none` |
-| [`audit.content`](#auditcontent) | `cli`, `client.audit` |  | `none` |
+| [`access.list`](#accesslist) | `client.audit` |  | `none` |
+| [`audit.verify`](#auditverify) | `client.audit` |  | `none` |
+| [`audit.find`](#auditfind) | `client.audit` |  | `none` |
+| [`audit.content`](#auditcontent) | `client.audit` |  | `none` |
 
 ### `hello`
 
@@ -499,18 +498,16 @@ The result is `{}`.
 
 ### `lease.open`
 
-Takes the device's write turn, with a timeout. The request waits for the turn, also while an agent [holds the screen](../design/screen.md#the-hold-of-an-agent). A lease of the CLI does not wait for a hold and ends it.
+Takes the device's write turn, with a timeout. The request waits for the turn, also while an agent [holds the screen](../design/screen.md#the-hold-of-an-agent).
 
-- Peers: `screen`, `cli`
+- Peers: `screen`
 - Claim: none
 - Turn: `takes`
 
 | Argument | Kind | Required | Limits | Audit | Description |
 | --- | --- | --- | --- | --- | --- |
-| `device` | `string` | no |  | `device` | From the CLI only. A declared device, optional when the owner declares one device. See [A lease of the CLI](../design/owner.md#a-lease-of-the-cli). |
-| `script` | `string` | no |  | `code` | From the CLI only. The text of the script that the lease is for, at most 16 KiB in UTF-8. See [A lease of the CLI](../design/owner.md#a-lease-of-the-cli). |
 | `grant` | `string` | no |  | `plain` | From an adapter with grants only, and always. The name of the macro. |
-| `timeout` | `integer` | no | at least 1 | `plain` | The seconds until the lease ends, at least 1 and at most the device's `leaseTimeout`, or `cliLeaseTimeout` from the CLI. The default is `leaseTimeout`. |
+| `timeout` | `integer` | no | at least 1 | `plain` | The seconds until the lease ends, at least 1 and at most the device's `leaseTimeout`, which is the default. |
 | `wait` | `integer` | no | from 0 to 86400 | `plain` | The seconds to wait for the turn. Without it the request waits with no limit. |
 | `unless_in_use` | `boolean` | no | false by default | `plain` | True refuses the lease with `screen_in_use` in place of a wait while another party uses the screen, at the request or before the lease opens. Another party uses it with an open lease or with [a hold](../design/screen.md#the-hold-of-an-agent). A reconcile run, the end of a lease, `device.shell`, `notifications.act` and the stop of a warm server are no use, and the lease waits for them, because no other party keeps the screen for its own work with them. On a phone that is away, the end of a lease waits until the phone is back. |
 
@@ -520,7 +517,6 @@ The result is a JSON object of these fields:
 | --- | --- | --- | --- | --- |
 | `timeout` | `integer` | yes |  | The seconds until the lease ends, counted from this response. |
 | `app` | `string` | no |  | When the request brought a `grant`, the grant's package. |
-| `record` | `integer` | no |  | When the request brought a `script`, the id of its audit record. |
 
 The owner refuses the request with an error in these cases of its own:
 
@@ -533,7 +529,7 @@ The owner refuses the request with an error in these cases of its own:
 
 Gives back the device's write turn. The owner then restores the phone, and the next `lease.open` waits for that.
 
-- Peers: `screen`, `cli`
+- Peers: `screen`
 - Claim: none
 - Turn: `lease`
 
@@ -652,7 +648,7 @@ The owner refuses the request with an error in these cases of its own:
 
 With `package` alone, starts the app's launcher activity in a cleared task and brings it to the front. With `url`, opens the link with a `VIEW` intent of the category `BROWSABLE`, in the app of `package` when it is given, or else in the app that Android picks. An adapter with a list of apps names one of them in `package`, also beside `url`.
 
-- Peers: `screen`, `cli`, `client.touch`
+- Peers: `screen`, `client.touch`
 - Claim: none
 - Turn: `lease or seen`
 
@@ -691,7 +687,7 @@ The owner refuses the request with an error in these cases of its own:
 
 Returns the `nodes` of the screen in document order, the `package` of the window that it read, and `version`. While an app is in front that the caller may not use, the op answers the `outcome` `failed`, the `reason` `outside_grant` and `version`, or for a client `name` in place of `version`, and none of its other fields. See [The apps of an adapter](../design/screen.md#the-apps-of-an-adapter).
 
-- Peers: `screen`, `cli`, `client.apps`
+- Peers: `screen`, `client.apps`
 - Claim: none
 - Turn: `lease or alone`
 
@@ -714,7 +710,7 @@ The result is a JSON object of these fields:
 
 Waits until the node that `selector` names is `present` or `absent`, or until the screen is `idle`. While an app is in front that the caller may not use, the op answers the `outcome` `failed`, the `reason` `outside_grant` and `version`, or for a client `name` in place of `version`, and none of its other fields. See [The apps of an adapter](../design/screen.md#the-apps-of-an-adapter).
 
-- Peers: `screen`, `cli`, `client.apps`
+- Peers: `screen`, `client.apps`
 - Claim: none
 - Turn: `lease or alone`
 
@@ -738,7 +734,7 @@ The result is a JSON object of these fields:
 
 Returns the `width` and `height` of the display in pixels, its `rotation` in quarter turns from the natural orientation, the `package` of the window in front, and `version`. While an app is in front that the caller may not use, the op answers the `outcome` `failed`, the `reason` `outside_grant` and `version`, or for a client `name` in place of `version`, and none of its other fields. See [The apps of an adapter](../design/screen.md#the-apps-of-an-adapter).
 
-- Peers: `screen`, `cli`, `client.apps`
+- Peers: `screen`, `client.apps`
 - Claim: none
 - Turn: `lease or alone`
 
@@ -782,7 +778,7 @@ The result is a JSON object of these fields:
 
 Returns the `text` of the last toast since the server started, or null, and `version`. While an app is in front that the caller may not use, the op answers the `outcome` `failed`, the `reason` `outside_grant` and `version`, or for a client `name` in place of `version`, and none of its other fields. See [The apps of an adapter](../design/screen.md#the-apps-of-an-adapter). The op is refused to an adapter or a client with a list of apps, because the server does not keep which app showed the toast.
 
-- Peers: `screen`, `cli`, `client.apps`
+- Peers: `screen`, `client.apps`
 - Claim: none
 - Turn: `lease or alone`
 
@@ -812,7 +808,7 @@ The result is `{}`.
 
 Searches the container for the target and scrolls it in `direction`. `found` says whether the target is in view at the end. A container that matches no node or several fails the op as a selector of `input.tap` does, and nothing scrolls.
 
-- Peers: `screen`, `cli`, `client.touch`
+- Peers: `screen`, `client.touch`
 - Claim: none
 - Turn: `lease or seen`
 
@@ -853,7 +849,7 @@ The owner refuses the request with an error in these cases of its own:
 
 Taps the centre of the node that `selector` names, the point `x` and `y` of the phone, or the point `at` of a picture. With a selector, the owner waits until the screen is at rest. With `at`, it touches nothing and answers `stale` unless the window in front is still the one of the picture. A long press holds for 1 second.
 
-- Peers: `screen`, `cli`, `client.touch`
+- Peers: `screen`, `client.touch`
 - Claim: none
 - Turn: `lease or seen`
 
@@ -898,7 +894,7 @@ The owner refuses the request with an error in these cases of its own:
 
 Replaces the content of the field. It does not use the keyboard, so it takes any text.
 
-- Peers: `screen`, `cli`, `client.touch`
+- Peers: `screen`, `client.touch`
 - Claim: none
 - Turn: `lease or seen`
 
@@ -939,7 +935,7 @@ The owner refuses the request with an error in these cases of its own:
 
 Presses the key `back`, `home`, or `enter`.
 
-- Peers: `screen`, `cli`, `client.touch`
+- Peers: `screen`, `client.touch`
 - Claim: none
 - Turn: `lease or seen`
 
@@ -977,7 +973,7 @@ The owner refuses the request with an error in these cases of its own:
 
 Swipes from one point to another, or across the node that `selector` names in a `direction`. With a selector, the owner waits until the screen is at rest and resolves the node as `input.tap` does. The finger then moves the way `direction` names through the middle of the node, from a fifth of its width or height inside one edge to a fifth inside the other, in 300 ms.
 
-- Peers: `screen`, `cli`, `client.touch`
+- Peers: `screen`, `client.touch`
 - Claim: none
 - Turn: `lease or seen`
 
@@ -1019,9 +1015,9 @@ The owner refuses the request with an error in these cases of its own:
 
 ### `device.observe`
 
-Reads the phone's state. The result has the shape of a declaration, as [the CLI](../design/cli.md#cli) prints it for `observe`.
+Reads the phone's state. The result has the shape of a declaration, as `puppetroid observe` prints it.
 
-- Peers: `cli`, `client.configure`
+- Peers: `client.configure`
 - Claim: none
 - Turn: `none`
 
@@ -1045,7 +1041,7 @@ The result is a JSON object of these fields:
 
 Reads what a reconcile run would change.
 
-- Peers: `cli`, `client.configure`
+- Peers: `client.configure`
 - Claim: none
 - Turn: `none`
 
@@ -1065,7 +1061,7 @@ The result is a JSON object of these fields:
 
 Runs reconcile now, and answers when that run ends.
 
-- Peers: `cli`, `client.configure`
+- Peers: `client.configure`
 - Claim: none
 - Turn: `takes`
 
@@ -1125,7 +1121,7 @@ The result is `{}`.
 
 Runs one command in the phone's shell.
 
-- Peers: `cli`, `client.shell`
+- Peers: `client.shell`
 - Claim: none
 - Turn: `takes`
 
@@ -1176,7 +1172,7 @@ The owner refuses the request with an error in these cases of its own:
 
 Returns the rights of each registered adapter and of each client. A client gets those of its own phone.
 
-- Peers: `cli`, `client.audit`
+- Peers: `client.audit`
 - Claim: none
 - Turn: `none`
 
@@ -1193,7 +1189,7 @@ The result is a JSON object of these fields:
 
 Checks the chain of the audit files.
 
-- Peers: `cli`, `client.audit`
+- Peers: `client.audit`
 - Claim: none
 - Turn: `none`
 
@@ -1214,7 +1210,7 @@ The result is a JSON object of these fields:
 
 Finds the records that name a number or a text. Before the result, the owner sends an event `{"event": "record", "line": …}` for each record, with its line as the file holds it. A client gets the records of its own phone.
 
-- Peers: `cli`, `client.audit`
+- Peers: `client.audit`
 - Claim: none
 - Turn: `none`
 
@@ -1231,9 +1227,9 @@ The result is a JSON object of these fields:
 
 ### `audit.content`
 
-Returns the content of the record of a screen op, a `device.shell` or a `lease.open` with a `script`: what the caller sent, touched and got. Before the result, the owner sends an event `{"event": "record", "record": …}` with the record, when the files hold one with this `id`, and then, for a `device.shell` whose output it still has unchanged, an event `{"event": "output", "output": {"stdout": …, "stderr": …}}`. An output can fill a line alone. For a client, a record that is not of its own phone is no record. See [The content of an op](../design/audit.md#the-content-of-an-op).
+Returns the content of the record of a screen op, a `device.shell` or a `script.open`: what the caller sent, touched and got. Before the result, the owner sends an event `{"event": "record", "record": …}` with the record, when the files hold one with this `id`, and then, for a `device.shell` whose output it still has unchanged, an event `{"event": "output", "output": {"stdout": …, "stderr": …}}`. An output can fill a line alone. For a client, a record that is not of its own phone is no record. See [The content of an op](../design/audit.md#the-content-of-an-op).
 
-- Peers: `cli`, `client.audit`
+- Peers: `client.audit`
 - Claim: none
 - Turn: `none`
 

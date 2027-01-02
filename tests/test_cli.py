@@ -1,6 +1,7 @@
 import contextlib
 import io
 import json
+import os
 import socket
 import tempfile
 import unittest
@@ -41,6 +42,9 @@ def _desired(declaration: dict[str, Any]) -> Desired:
 
 
 class Observe(unittest.TestCase):
+    def setUp(self):
+        self.enterContext(mock.patch.object(os, "geteuid", return_value=0))
+
     def test_output_is_a_declaration(self):
         phone = FakePhone(
             apps={"org.example.app": FakeApp(3, enabled=False)},
@@ -71,6 +75,9 @@ class Observe(unittest.TestCase):
 
 
 class UnreadableOutput(unittest.TestCase):
+    def setUp(self):
+        self.enterContext(mock.patch.object(os, "geteuid", return_value=0))
+
     def test_ends_in_a_diagnostic_and_exit_1(self):
         for command in ("observe", "plan", "apply"):
             phone = FakePhone(
@@ -96,6 +103,9 @@ class UnreadableOutput(unittest.TestCase):
 
 
 class DefaultDevice(unittest.TestCase):
+    def setUp(self):
+        self.enterContext(mock.patch.object(os, "geteuid", return_value=0))
+
     def run_without_device(
         self, command: str, devices: dict[str, Any]
     ) -> tuple[int, str, mock.MagicMock]:
@@ -142,6 +152,7 @@ class Direct(unittest.TestCase):
     def setUp(self):
         self.socket = Path(self.enterContext(tempfile.TemporaryDirectory())) / "o"
         self.enterContext(mock.patch.object(cli, "OWNER_SOCKET", self.socket))
+        self.uid = self.enterContext(mock.patch.object(os, "geteuid", return_value=0))
 
     def owner(self, listening: bool = True) -> socket.socket:
         server = self.enterContext(socket.socket(socket.AF_UNIX))
@@ -200,6 +211,20 @@ class Direct(unittest.TestCase):
         self.assertEqual(status, cli.ERROR)
         self.assertIn("Permission denied", err)
         connect.assert_not_called()
+
+    def test_only_root_runs_it_and_only_around_the_owner(self):
+        for uid, direct in ((1000, ["--direct"]), (1000, []), (0, [])):
+            for command in ("observe", "plan", "apply"):
+                self.uid.return_value = uid
+                err = io.StringIO()
+                with (
+                    self.subTest(uid=uid, direct=direct, command=command),
+                    mock.patch.object(cli, "connect") as connect,
+                    contextlib.redirect_stderr(err),
+                ):
+                    self.assertEqual(cli.main([command, *direct, "p"]), cli.ERROR)
+                    self.assertIn(f"run puppetroid {command}", err.getvalue())
+                    connect.assert_not_called()
 
     def test_runs_when_no_owner_listens(self):
         for case in ("no socket", "a socket left behind"):

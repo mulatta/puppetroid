@@ -10,6 +10,7 @@
   callsModule,
   companion-test,
   puppetroid-adapter,
+  puppetroid-client,
   part,
 }:
 let
@@ -28,6 +29,7 @@ let
   called = "+15550666";
 
   emulator = callPackage ./emulator.nix { };
+  desk = callPackage ./desk.nix { inherit puppetroid-client; };
   together = callPackage ./together.nix { };
 
   callsAdapter = writers.writePython3Bin "calls-adapter" { libraries = [ puppetroid-adapter ]; } (
@@ -448,7 +450,7 @@ let
 
         check_audit(machine, "adapter:agent", ran, {"op", "call", "link", "run", "adb"}, ["${caller}"])
         assert "${caller}" not in machine.succeed("journalctl -u puppetroid -o cat")
-        found = [json.loads(line) for line in machine.succeed("printf %s ${caller} | puppetroid-owner audit find").splitlines()]
+        found = [json.loads(line) for line in machine.succeed("printf %s ${caller} | desk audit find").splitlines()]
         calls = [record for record in records() if record["kind"] == "call"]
         assert found == calls and len(found) >= 3 * ${toString rounds}, (len(found), len(calls))
   '';
@@ -466,7 +468,7 @@ let
         machine.succeed("/run/current-system/specialisation/dialing/bin/switch-to-configuration test")
         machine.wait_until_succeeds(f"[ $({ups}) -gt {before} ]", timeout=180)
         helper(100000)
-        machine.wait_until_succeeds("puppetroid-owner apply phone", timeout=90)
+        machine.wait_until_succeeds("desk apply", timeout=90)
         granted = machine.succeed(f"{owned} shell dumpsys package puppetroid.companion | grep -m1 'CALL_PHONE: granted'").strip()
         print(f"the role gave the companion: {granted}")
         assert "granted=true" in granted, granted
@@ -503,7 +505,7 @@ let
         machine.sleep(3)
         assert "${placed}" not in machine.succeed("journalctl -u puppetroid -o cat")
         assert "${placed}" not in "".join(ledger(machine))
-        found = [json.loads(line) for line in machine.succeed("printf %s ${placed} | puppetroid-owner audit find").splitlines()]
+        found = [json.loads(line) for line in machine.succeed("printf %s ${placed} | desk audit find").splitlines()]
         dials = [r["result"] for r in found if r.get("op") == "call.dial"]
         assert dials == ["failed: not_declared"] + (${toString rounds} + 1) * ["executed"], dials
         assert len([r for r in found if r["kind"] == "call"]) == 3 * (${toString rounds} + 1), found
@@ -548,9 +550,9 @@ let
   parts.service.audio = ''
     ${served}
     with subtest("a client of the call service answers a call, speaks, is interrupted, and hangs up"):
-        assert machine.succeed("puppetroid-owner calls list").strip() == "${caller}"
+        assert machine.succeed("puppetroid-calls list").strip() == "${caller}"
         helper(50)
-        machine.wait_until_succeeds("puppetroid-owner apply phone", timeout=90)
+        machine.wait_until_succeeds("desk apply", timeout=90)
         client("talks")
         ring()
         machine.wait_until_succeeds("grep -q \"'why': 'client'\" /run/talks.txt", timeout=60)
@@ -585,7 +587,7 @@ let
         assert notes() == [(noted, f"recording:{tape}", "adapter:calls", "ok")], notes()
         assert machine.succeed(f"puppetroid-calls recordings export {tape} | base64 -d | sha256sum").split()[0] == sha
         assert notes()[1:] == [(noted | {"event": "exported"}, f"recording:{tape}", "adapter:calls", "ok")], notes()
-        assert "intact" in machine.succeed("puppetroid-owner audit verify 2>&1")
+        assert "intact" in machine.succeed("desk audit verify 2>&1")
 
     with subtest("a call of the client whose service dies ends"):
         helper(100000)
@@ -676,7 +678,7 @@ let
     ${served}
     with subtest("two clients take one call from each other, and the phone keeps it"):
         helper(100000, "voices")
-        machine.wait_until_succeeds("puppetroid-owner apply phone", timeout=90)
+        machine.wait_until_succeeds("desk apply", timeout=90)
         machine.succeed(
             "systemd-run --collect --unit=takers -p DynamicUser=yes -p StandardOutput=file:/run/takers.txt"
             " -E CALLS_URL=http://127.0.0.1:7443 -E 'FIRST=${token}' -E 'SECOND=${secondToken}' ${takers}"
@@ -728,7 +730,7 @@ let
         print(f"the call was over {now() - placed:.1f} s after the console placed it")
         wait_for_call_state(idle)
         ended = last_call()
-        found = machine.succeed(f"printf %s {number} | puppetroid-owner audit find").splitlines()
+        found = machine.succeed(f"printf %s {number} | desk audit find").splitlines()
         assert json.loads(found[-1]) == ended, (found[-1], ended)
         assert "peer" not in ended and ended["why"] == "adapter", ended
         ends = [r for r in records() if r.get("op") == "call.end"]
@@ -736,7 +738,7 @@ let
 
     with subtest("a call of a blocked number is declined where other calls ring on"):
         machine.succeed("puppetroid-calls block ${blocked}")
-        assert machine.succeed("puppetroid-owner calls list --blocked").strip() == "${blocked}"
+        assert machine.succeed("puppetroid-calls list --blocked").strip() == "${blocked}"
         is_declined("${blocked}")
         assert machine.succeed("cat /run/denied.txt") == ""
 
@@ -779,7 +781,7 @@ let
         machine.succeed("/run/booted-system/specialisation/dialers/bin/switch-to-configuration test")
         machine.wait_for_open_port(7443)
         helper(100000, "voices")
-        machine.wait_until_succeeds("puppetroid-owner apply phone", timeout=90)
+        machine.wait_until_succeeds("desk apply", timeout=90)
         machine.wait_until_succeeds("journalctl -u puppetroid-calls -o cat | tac | grep -m1 'owner' | grep -q 'the owner tells of calls'", timeout=60)
         def stays_up(number):
             machine.succeed(f"{owned} shell am start -a android.intent.action.CALL -d tel:{number}")
@@ -863,6 +865,7 @@ testers.runNixOSTest {
         emulator.owner
         emulator.signing.node
         module
+        desk.node
       ];
 
       # The phones of one check would share an address on a network between machines.

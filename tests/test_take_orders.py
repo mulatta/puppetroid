@@ -28,7 +28,7 @@ from puppetroid.uiautomator import Unanswered
 SEED = 6020
 ORDERS = 60
 PLUGGED = {SERIAL: "device"}
-PARTIES = {"agent": 1, "alice": 2, "carol": 3, "messenger": 4, "operator": 5}
+PARTIES = {"agent": 1, "alice": 2, "carol": 3, "messenger": 4, "driver": 5}
 TAKERS = ("alice", "carol")
 UNPLUGGED = PhoneGone("phone", Finding("", Reason.DEVICE_GONE))
 
@@ -105,7 +105,7 @@ class Server(FakeServer):
 class Order(WithCompanion):
     async def asyncSetUp(self):
         await super().asyncSetUp()
-        self.users.uids["operator"] = self.users.stranger + 1
+        self.users.uids["driver"] = self.users.stranger + 1
         self.configured = True
         self.declared = {name: WHO[name] for name in ("agent", *TAKERS)}
         self.reload()
@@ -165,9 +165,15 @@ class Order(WithCompanion):
 
     def reload(self) -> None:
         phone = CONFIG["devices"]["phone"] | {"holdIdle": 30, "idleScreen": "home"}
-        people = {"gateway": "gateway", "operators": ["operator"]}
+        driver = {"device": "phone", "user": "driver", "requires": {"screen": True}}
+        adapters = CONFIG["adapters"] | {"driver": driver}
+        people = {"gateway": "gateway"}
         gone = {"devices": {}, "adapters": {}, "clients": {}}
-        here = {"devices": {"phone": phone}, "clients": self.declared}
+        here = {
+            "devices": {"phone": phone},
+            "adapters": adapters,
+            "clients": self.declared,
+        }
         self.configure(CONFIG | people | (here if self.configured else gone))
 
     def write(self, party: str) -> None:
@@ -215,7 +221,7 @@ class Order(WithCompanion):
         return Done()
 
     async def opened(self, name: str) -> Adapter:
-        of_client = name not in ("operator", "messenger")
+        of_client = name not in ("driver", "messenger")
         async with self.connecting:
             self.users.connect_as("gateway" if of_client else name)
             connection = await Adapter.connect(
@@ -224,7 +230,7 @@ class Order(WithCompanion):
             self.connections.append(connection)
             if of_client:
                 await connection.request("hello", token=token(name), protocol=2)
-            elif name == "messenger":
+            else:
                 await connection.request("hello", adapter=name, protocol=2)
         return connection
 
@@ -385,7 +391,7 @@ class Order(WithCompanion):
                 self.begin("shell", lambda: self.shelled("agent"))
                 return "shell"
             case "lease":
-                holder = r.choice(("messenger", "operator"))
+                holder = r.choice(("messenger", "driver"))
                 self.begin(f"lease of {holder}", lambda: self.leases(holder))
                 return f"lease of {holder}"
             case "share":
@@ -456,7 +462,7 @@ class Order(WithCompanion):
         for name in self.declared:
             self.begin(f"last swipe of {name}", lambda name=name: self.swipe(name))
             await self.ends()
-        for name in ("messenger", "operator"):
+        for name in ("messenger", "driver"):
             self.begin(f"last lease of {name}", lambda name=name: self.leases(name))
         self.owner.request("phone", "interval")
         await self.ends()

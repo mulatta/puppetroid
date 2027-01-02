@@ -26,7 +26,7 @@ from fakeserver import FakeServer
 from isolation import isolate_user_config
 from recorded import Recorded
 
-from puppetroid import adapter, adb, cli, companion
+from puppetroid import adapter, adb, companion
 from puppetroid import socket as socket_module
 from puppetroid.adapter import frames
 from puppetroid.companion import Up
@@ -114,7 +114,6 @@ CONFIG = {
             "grants": {"watch": {"app": PACKAGE}},
         },
     },
-    "operators": ["alice"],
     "gateway": "gateway",
     "clients": {
         name: {
@@ -136,7 +135,6 @@ CONFIG = {
     },
 }
 PEERS: dict[str, tuple[str, str | None, frozenset[str]]] = {
-    "cli": ("alice", None, frozenset({"cli"})),
     "before hello": ("plain", None, frozenset({"hello"})),
     "adapter": ("plain", "plain", frozenset({"adapter"})),
     "notifications": (
@@ -232,7 +230,6 @@ EXAMPLES: dict[str, list[dict[str, Any]]] = {
     ],
     "lease.open": [
         {"timeout": 5, "wait": 5, "unless_in_use": True},
-        {"device": "phone", "script": "d.press('home')\n"},
         {"grant": "watch"},
     ],
     "lease.close": [{}],
@@ -464,7 +461,6 @@ class Owned(unittest.IsolatedAsyncioTestCase):
             "driver",
             "sharer",
             "macros",
-            "alice",
             "gateway",
         )
         self.enterContext(
@@ -828,13 +824,11 @@ class Contract(Owned):
                 continue
             [example, *_] = [e for e in EXAMPLES[op] if "seen" in e]
             with self.subTest(op=op):
-                alice = await self.connect("cli")
-                await alice.call("lease.open")
-                refused = await alice.request(op, **example)
-                self.assertEqual(
-                    refused["error"], "seen is for an adapter with the screen"
-                )
-                await alice.close()
+                holder = await self.connect("screen")
+                await holder.call("lease.open")
+                refused = await holder.request(op, **example)
+                self.assertEqual(refused["error"], "an op inside a lease takes no seen")
+                await holder.close()
                 await self.owner.settle()
                 response = await self.ask(op, "screen", example)
                 self.assertEqual(response["result"]["reason"], "stale", response)
@@ -1096,21 +1090,12 @@ class Version(Owned):
         writer.write(json.dumps(request).encode() + b"\n")
         return json.loads(await asyncio.wait_for(reader.readline(), 5))
 
-    async def command(self, *argv: str) -> tuple[int, str]:
-        err = io.StringIO()
-        self.users.connect_as("alice")
-        with contextlib.redirect_stdout(io.StringIO()), contextlib.redirect_stderr(err):
-            status = await asyncio.to_thread(
-                cli.main, [*argv, "--socket", str(self.socket)]
-            )
-        return status, err.getvalue()
-
     async def test_a_request_of_another_protocol_is_refused_before_its_op(self):
         for op in ("device.plan", "device.gone"):
             with self.subTest(op=op):
                 request = {"id": 1, "op": op, "args": {}, "protocol": VERSION + 1}
                 self.assertEqual(
-                    await self.raw("alice", request),
+                    await self.raw("plain", request),
                     {
                         "id": 1,
                         "ok": False,
@@ -1118,24 +1103,6 @@ class Version(Owned):
                         f"the owner speaks {VERSION}",
                     },
                 )
-
-    async def test_a_cli_request_without_a_protocol_speaks_the_first(self):
-        request = {"id": 1, "op": "device.plan", "args": {}}
-        response = await self.raw("alice", request)
-        self.assertEqual(
-            response["error"], f"protocol 1 is not known, the owner speaks {VERSION}"
-        )
-        with mock.patch.object(socket_module, "PROTOCOL", 1):
-            self.assertTrue((await self.raw("alice", request))["ok"])
-
-    async def test_the_cli_names_its_protocol_and_shows_the_refusal(self):
-        status, err = await self.command("plan")
-        self.assertNotEqual(status, cli.ERROR, err)
-        newer = VERSION + 5
-        refused = f"protocol {newer} is not known, the owner speaks {VERSION}"
-        with mock.patch.object(cli, "PROTOCOL", newer):
-            status, err = await self.command("plan")
-        self.assertEqual((status, err), (cli.ERROR, f"puppetroid-owner: {refused}\n"))
 
 
 if __name__ == "__main__":

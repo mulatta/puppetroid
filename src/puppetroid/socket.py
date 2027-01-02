@@ -81,7 +81,7 @@ from .config import Adapter, ConfigError, access_json, only_device
 from .contract import OWNER, RULES
 from .files import Files, decoded
 from .model import Finding, Reason
-from .peer import AdapterUser, Cli, ClientToken, Holder, Peer, label
+from .peer import AdapterUser, ClientToken, Holder, label
 from .phone import (
     Call,
     Confined,
@@ -103,7 +103,6 @@ if TYPE_CHECKING:
 
 
 PROTOCOL: int = OWNER["version"]
-FIRST = 1
 MAX_RESPONSE = 2 * MAX_LINE
 RECORD_ROOM = 32
 GIVEN = 1000
@@ -112,7 +111,6 @@ MAX_ROWS = 1000
 MAX_ID = (1 << 63) - 1
 TABLES = ("sms", "mms")
 MAINTENANCE = frozenset({"device.shell", "service.run"})
-SCRIPTED = frozenset({"lease.open", "script.open"})
 RECEIPTS = frozenset({"call.recording"})
 MIME = re.compile(r"[a-z0-9.+-]+/[a-z0-9.+-]+")
 NUMBER = re.compile(r"\+?[0-9]{1,32}")
@@ -124,11 +122,6 @@ LOCAL_SCHEMES = frozenset(
 )
 
 
-LEASED = frozenset(
-    op
-    for op, entry in OWNER["ops"].items()
-    if entry["turn"] in ("lease", "lease or alone", "lease or seen")
-)
 SCREENED = frozenset(
     op
     for op, entry in OWNER["ops"].items()
@@ -208,7 +201,7 @@ def _typed(args: dict[str, Any], name: str) -> str | None:
 def _scripted(request: Message) -> bool:
     args = request.get("args")
     return (
-        request.get("op") in SCRIPTED
+        request.get("op") == "script.open"
         and isinstance(args, dict)
         and args.get("script") is not None
     )
@@ -373,8 +366,6 @@ class Connection:
                 given = {"status": result["status"], "unread": "not_recorded"}
                 line = encode({"id": response["id"], "ok": True, "result": given})
             elif witness or scripted or request.get("op") in RECEIPTS:
-                if scripted and self.lease is not None:
-                    self.owner.end_lease(self.lease, "its script was not kept")
                 error = f"audit unavailable: {lost}"
                 line = encode({"id": response["id"], "ok": False, "error": error})
         self.writer.write(line)
@@ -431,9 +422,7 @@ class Connection:
     ) -> tuple[Message, str | None]:
         id = request.get("id")
         try:
-            greeted = self.adapter is not None or not isinstance(self.peer(), Cli)
-            first = PROTOCOL if greeted else FIRST
-            args = request_args(request, OPS, first, PROTOCOL)
+            args = request_args(request, OPS, PROTOCOL)
             args = self.adapted(request["op"], args)
             macro = None if self.lease is None else self.lease.macro
             state = access.State(self.posted, macro)
@@ -517,17 +506,9 @@ class Connection:
         peer = self.peer()
         if isinstance(peer, AdapterUser) and peer.adapter in self.owner.adapters:
             return self.owner.adapters[peer.adapter].device
-        if isinstance(peer, Cli) and op in LEASED and self.lease is not None:
-            return self.lease.device
-        if isinstance(peer, Cli) and isinstance(args, dict):
-            device = args.get("device")
-            if not isinstance(device, str):
-                return None
-            known = device in self.owner.devices
-            return device if known else self.owner.audit.hash(device)
         return None
 
-    def peer(self) -> Peer | None:
+    def peer(self) -> Holder | None:
         return self.owner.peers.identify(self.uid)
 
     def welcome(self) -> bool:
@@ -563,8 +544,6 @@ class Connection:
 
     def who(self) -> access.Who:
         match self.peer():
-            case Cli():
-                return access.Cli(self.adapter)
             case AdapterUser() if self.adapter is None:
                 return access.Unnamed()
             case AdapterUser(name) if name == self.adapter:
@@ -733,8 +712,6 @@ class Connection:
                 )
             else:
                 seen = _arg(args, "seen", int)
-                if not self.leaseless():
-                    raise RequestError("seen is for an adapter with the screen")
                 if not self.alone():
                     raise RequestError("an op inside a lease takes no seen")
                 (outcome, screen), version = await self.owner.alone(
@@ -795,7 +772,7 @@ class ClientConnection(Connection):
     async def handle(self, request: Message) -> None:
         if self.said is None:
             try:
-                args = request_args(request, OPS, PROTOCOL, PROTOCOL)
+                args = request_args(request, OPS, PROTOCOL)
                 if request["op"] != "hello":
                     raise RequestError("this op needs hello first")
                 self.named(args)
@@ -1131,18 +1108,9 @@ def _macro(connection: Connection, args: dict[str, Any]) -> Macro | None:
 
 async def lease_open(connection: Connection, args: dict[str, Any]) -> Message:
     owner = connection.owner
-    holder = connection.peer()
-    if isinstance(holder, Cli):
-        device = _device(connection, args)
-        _typed(args, "script")
-    else:
-        holder = AdapterUser(connection.bound())
-        for name in ("device", "script"):
-            if args.get(name) is not None:
-                raise RequestError(f"{name} is for the CLI only")
-        device = owner.adapters[holder.adapter].device
-    longest = owner.longest_leases(holder)[device]
-    timeout, wait = lease_times(args, owner.lease_timeouts[device], longest)
+    holder = AdapterUser(connection.bound())
+    device = owner.adapters[holder.adapter].device
+    timeout, wait = lease_times(args, owner.lease_timeouts[device])
     if connection.lease is not None and connection.lease.ended is None:
         raise RequestError(SECOND_LEASE)
     macro = _macro(connection, args)

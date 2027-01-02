@@ -340,7 +340,7 @@ class FakeOwner:
                 self._subscribe(peer)
 
     async def _run(self, peer: _Peer, request: Message) -> Message | None:
-        args = request_args(request, OWNER["ops"], PROTOCOL, PROTOCOL)
+        args = request_args(request, OWNER["ops"], PROTOCOL)
         op = request["op"]
         who = self.rights if peer.greeted else Unnamed()
         state = State(
@@ -431,7 +431,7 @@ class FakeOwner:
         return answer
 
     async def _open(self, peer: _Peer, args: Message) -> Message:
-        timeout, wait = lease_times(args, LEASE_TIMEOUT, LEASE_TIMEOUT)
+        timeout, wait = lease_times(args, LEASE_TIMEOUT)
         if peer.lease is not None and peer.lease.ended is None:
             raise RequestError(SECOND_LEASE)
         assert isinstance(self.rights.screen, Grants)

@@ -14,7 +14,6 @@ class Role(StrEnum):
     SMS = "sms"
     CALLS = "calls"
     SCREEN = "screen"
-    CLI = "cli"
     CLIENT_APPS = "client.apps"
     CLIENT_TOUCH = "client.touch"
     CLIENT_CAPTURE = "client.capture"
@@ -82,11 +81,6 @@ type Screen = Whole | Apps | Grants | None
 
 
 @dataclass(frozen=True)
-class Cli:
-    hello: str | None = None
-
-
-@dataclass(frozen=True)
 class Unnamed:
     pass
 
@@ -113,7 +107,7 @@ class Client:
     powers: frozenset[Power] = frozenset()
 
 
-type Who = Cli | Client | Unnamed | Unregistered | Adapter
+type Who = Client | Unnamed | Unregistered | Adapter
 
 
 @dataclass(frozen=True)
@@ -291,8 +285,6 @@ def decide(
 
 def _roles(who: Who) -> frozenset[Role]:
     match who:
-        case Cli():
-            return frozenset({Role.CLI})
         case Unnamed():
             return frozenset({Role.HELLO})
         case Unregistered():
@@ -319,12 +311,12 @@ def _error(who: Who, op: str, peers: frozenset[Role]) -> str:
             for role in (Role.NOTIFICATIONS, Role.SMS, Role.CALLS, Role.SCREEN):
                 if role in peers:
                     return f"adapter {name!r} requires no {role}"
-            return f"{op} is for {'the CLI' if Role.CLI in peers else 'a client'} only"
+            return f"{op} is for a client only"
         case Client(name):
             if Role.HELLO in peers:
                 return "hello was already said"
             return f"client {name!r} has no right to {op}"
-        case Cli(hello) | Unregistered(hello) if hello is not None:
+        case Unregistered(hello) if hello is not None:
             return f"adapter {hello!r} is no longer registered to this user"
     if Role.HELLO in peers:
         return "hello is for the user of a registered adapter"

@@ -1,10 +1,6 @@
-import asyncio
 import base64
-import contextlib
 import hashlib
-import io
 import json
-import os
 import stat
 import tempfile
 import unittest
@@ -19,7 +15,6 @@ from test_audit import KEY, Clock, at
 from test_capture import ON_PIN, Capturing
 
 from puppetroid import audit as audit_module
-from puppetroid import cli
 from puppetroid.audit import Audit, Held, Ledger, OpRecord, Picture
 from puppetroid.config import ConfigError, parse_config
 
@@ -44,23 +39,11 @@ class Seen(Capturing):
     def journal(self) -> str:
         return "\n".join(self.recorded.lines)
 
-    async def operator(self) -> Adapter:
-        self.users.peer = os.getuid()
-        operator = await Adapter.connect(self.socket)
-        self.addAsyncCleanup(operator.close)
-        await operator.call("lease.open")
-        return operator
-
-    async def show_picture(self, id: int) -> tuple[int, str, str]:
-        out, err = io.StringIO(), io.StringIO()
-        peer, self.users.peer = self.users.peer, os.getuid()
-        with contextlib.redirect_stdout(out), contextlib.redirect_stderr(err):
-            status = await asyncio.to_thread(
-                cli.main,
-                ["audit", "show", str(id), "--picture", "--socket", str(self.socket)],
-            )
-        self.users.peer = peer
-        return status, out.getvalue(), err.getvalue()
+    async def holder(self) -> Adapter:
+        self.declare(requires={"screen": True})
+        holder = await self.named("agent")
+        await holder.call("lease.open")
+        return holder
 
     def break_contents(self) -> None:
         [path] = self.ledger.directory.glob("content-*")
@@ -97,8 +80,8 @@ class Kept(Seen):
         self.assertIn("우유", [node.get("text") for node in read["nodes"]])
         await macro.close()
         await self.owner.settle()
-        operator = await self.operator()
-        await operator.call("screen.read")
+        holder = await self.holder()
+        await holder.call("screen.read")
         self.assertEqual(self.held(self.last()["id"]).content["read"], read)
         self.assertEqual(self.last()["app"], PACKAGE)
 
@@ -116,7 +99,7 @@ class Kept(Seen):
         )
 
     async def test_the_place_of_a_touch_is_in_the_content_alone(self):
-        operator = await self.operator()
+        holder = await self.holder()
         for op, args in (
             ("input.tap", {"x": 7, "y": 9}),
             (
@@ -126,7 +109,7 @@ class Kept(Seen):
         ):
             with self.subTest(op=op):
                 self.phone.answers["swipe"] = True
-                await operator.call(op, **args)
+                await holder.call(op, **args)
                 places = {k: v for k, v in args.items() if k != "ms"}
                 self.assertEqual(self.held(self.last()["id"]).content["args"], places)
                 self.assertFalse(places.keys() & self.last()["args"].keys())
@@ -145,16 +128,16 @@ class Linked(Seen):
         self.assertEqual(self.held(tapped["id"]).content["args"], {"at": on_pin["at"]})
 
     async def test_a_write_names_the_last_screen_that_its_caller_got(self):
-        operator = await self.operator()
-        await operator.call("input.tap", x=1, y=1)
+        holder = await self.holder()
+        await holder.call("input.tap", x=1, y=1)
         self.assertNotIn("saw", self.last())
-        await operator.call("screen.read")
+        await holder.call("screen.read")
         read = self.last()
         self.assertNotIn("saw", read)
-        await operator.call("input.tap", selector=MILK, **AFTER)
+        await holder.call("input.tap", selector=MILK, **AFTER)
         first = self.last()
         self.assertEqual(first["saw"], read["id"])
-        await operator.call("input.key", key="back")
+        await holder.call("input.key", key="back")
         self.assertEqual(self.last()["saw"], first["id"])
 
     async def test_a_screen_of_another_caller_is_not_named(self):
@@ -246,15 +229,15 @@ class Withheld(Seen):
         self.assertEqual(self.last()["saw"], given)
 
     async def test_a_wait_that_found_nothing_is_no_screen_that_its_caller_saw(self):
-        operator = await self.operator()
-        await operator.call("screen.read")
+        holder = await self.holder()
+        await holder.call("screen.read")
         seen = self.last()["id"]
         for until in ("present", "absent"):
-            waited = await operator.call(
+            waited = await holder.call(
                 "screen.wait", selector={"text": "없음"}, until=until, timeout=0
             )
             self.assertEqual(waited.get("nodes", []), [])
-        await operator.call("input.tap", selector=MILK)
+        await holder.call("input.tap", selector=MILK)
         self.assertEqual(self.last()["saw"], seen)
 
     async def test_an_empty_wait_gives_an_agent_no_record(self):
@@ -272,11 +255,11 @@ class LookedUp(Seen):
         pictured = self.last()["id"]
         await adapter.call("input.tap", **on_pin)
         tapped = self.last()["id"]
-        status, drawn, err = await self.show_picture(tapped)
-        self.assertEqual((status, err), (cli.NO_DIFF, ""))
+        status, drawn, err = await self.audit_show(tapped, picture=True)
+        self.assertEqual((status, err), (0, ""))
         self.assertIn(base64.b64encode(JPEG).decode(), drawn)
         self.assertIn(f'cx="{ON_PIN["x"]}" cy="{ON_PIN["y"]}"', drawn)
-        _, plain, _ = await self.show_picture(pictured)
+        _, plain, _ = await self.audit_show(pictured, picture=True)
         self.assertIn(base64.b64encode(JPEG).decode(), plain)
         self.assertNotIn("<circle", plain)
 
@@ -287,24 +270,24 @@ class LookedUp(Seen):
         await adapter.call("input.tap", **on_pin)
         tapped = self.last()["id"]
         await adapter.call("screen.read")
-        status, out, err = await self.show_picture(self.last()["id"])
-        self.assertEqual((status, out), (cli.ERROR, ""))
+        status, out, err = await self.audit_show(self.last()["id"], picture=True)
+        self.assertEqual((status, out), (1, ""))
         self.assertIn("no picture", err)
         [path] = self.ledger.directory.glob("pictures-*/*")
         path.write_bytes(b"another")
         for id in (pictured, tapped):
-            _, _, err = await self.show_picture(id)
+            _, _, err = await self.audit_show(id, picture=True)
             self.assertIn("the picture was changed", err)
         path.unlink()
-        _, _, err = await self.show_picture(tapped)
+        _, _, err = await self.audit_show(tapped, picture=True)
         self.assertIn("the picture is no longer kept", err)
 
     async def test_a_key_shows_the_picture_that_it_acted_on(self):
         adapter = await self.named("test")
         seen = (await adapter.call("screen.capture"))["version"]
         await adapter.call("input.key", key="back", seen=seen)
-        status, drawn, err = await self.show_picture(self.last()["id"])
-        self.assertEqual((status, err), (cli.NO_DIFF, ""))
+        status, drawn, err = await self.audit_show(self.last()["id"], picture=True)
+        self.assertEqual((status, err), (0, ""))
         self.assertIn(base64.b64encode(JPEG).decode(), drawn)
 
     async def test_a_refused_place_that_is_no_number_is_not_drawn(self):
@@ -315,8 +298,10 @@ class LookedUp(Seen):
                 at = {"capture": on_pin["at"]["capture"]} | place
                 answer = await adapter.request("input.tap", **on_pin | {"at": at})
                 self.assertFalse(answer["ok"])
-                status, drawn, err = await self.show_picture(self.last()["id"])
-                self.assertEqual((status, err), (cli.NO_DIFF, ""))
+                status, drawn, err = await self.audit_show(
+                    self.last()["id"], picture=True
+                )
+                self.assertEqual((status, err), (0, ""))
                 self.assertNotIn("script", drawn)
                 self.assertNotIn("<circle", drawn)
 
@@ -329,8 +314,8 @@ class LookedUp(Seen):
         named = f'{{"id":{tapped},'.encode()
         lines = path.read_bytes().splitlines(keepends=True)
         path.write_bytes(b"".join(x for x in lines if not x.startswith(named)))
-        status, drawn, err = await self.show_picture(tapped)
-        self.assertEqual(status, cli.NO_DIFF)
+        status, drawn, err = await self.audit_show(tapped, picture=True)
+        self.assertEqual(status, 0)
         self.assertIn("the place of this touch is not drawn", err)
         self.assertIn("the content is missing", err)
         self.assertIn("the place of this touch is not drawn", drawn)
@@ -342,8 +327,8 @@ class LookedUp(Seen):
         await adapter.call("screen.capture")
         await adapter.call("lease.open")
         await adapter.call("input.tap", x=10, y=1, **AFTER)
-        status, drawn, err = await self.show_picture(self.last()["id"])
-        self.assertEqual((status, err), (cli.NO_DIFF, ""))
+        status, drawn, err = await self.audit_show(self.last()["id"], picture=True)
+        self.assertEqual((status, err), (0, ""))
         _, top, _, height = map(
             int, drawn.split('viewBox="', 1)[1].split('"', 1)[0].split()
         )

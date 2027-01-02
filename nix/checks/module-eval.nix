@@ -242,7 +242,6 @@ let
   calls =
     settings:
     machine {
-      operators = [ "alice" ];
       adapters.calls = {
         device = "phone1";
         package = invented;
@@ -336,23 +335,6 @@ let
       };
     };
   };
-
-  operated = machine {
-    operators = [ "alice" ];
-    adapters.invented = {
-      device = "phone1";
-      package = invented;
-      chat = {
-        enable = true;
-        clients.first = {
-          tokenHash = hash "0";
-          send = "listed";
-        };
-      };
-    };
-  };
-
-  relay = operated.systemd.services."puppetroid-invented-cli@".serviceConfig;
 
   textingWith =
     settings:
@@ -595,7 +577,6 @@ assert expect "the audio link, off by default, whose socket opens to its helper 
       agent
       (sounding { })
       (sounding {
-        operators = [ "alice" ];
         devices.phone1.audioLink.name = "Desk";
       })
     ]
@@ -616,10 +597,7 @@ assert expect "the audio link, off by default, whose socket opens to its helper 
     {
       link = "puppetroid-audio";
       name = "Desk";
-      acl = [
-        "setfacl -m g:puppetroid-operators:rw /run/puppetroid/owner.sock"
-        "setfacl -m u:puppetroid-audio:rw /run/puppetroid/audio.sock"
-      ];
+      acl = [ "setfacl -m u:puppetroid-audio:rw /run/puppetroid/audio.sock" ];
       failed = [ ];
     }
   ];
@@ -671,7 +649,6 @@ assert expect "an audio link without calls"
   ];
 assert expect "a helper that is someone else"
   (map (settings: lib.length (failed (sounding settings))) [
-    { operators = [ "puppetroid-audio" ]; }
     {
       adapters.agent = {
         device = "phone1";
@@ -687,7 +664,6 @@ assert expect "a helper that is someone else"
     { adapters.audio.device = "phone1"; }
   ])
   [
-    1
     1
     1
     1
@@ -1307,9 +1283,8 @@ assert expect "a client that only has a right beside the screen" (failed (client
   apps = [ ];
   audit = true;
 })) [ ];
-assert expect "the user of the gateway as an operator and as an adapter's"
+assert expect "the user of the gateway as an adapter's"
   (map failed [
-    (machine { operators = [ "puppetroid-gateway" ]; })
     (machine {
       adapters.other = {
         device = "phone1";
@@ -1318,9 +1293,6 @@ assert expect "the user of the gateway as an operator and as an adapter's"
     })
   ])
   [
-    [
-      "puppetroid.operators: puppetroid-gateway is the user of the gateway, and the gateway is no operator."
-    ]
     [
       "puppetroid.adapters.other.user: an adapter runs as a user of its own, not as puppetroid-gateway."
     ]
@@ -1486,7 +1458,7 @@ assert expect "the call service's user, its command and its device"
     inherit ((json answering).adapters.calls) claims;
     device = (json answering).devices.phone1.calls;
     command = lib.any (p: p.name == "puppetroid-calls") answering.environment.systemPackages;
-    socket = answering.systemd.sockets.puppetroid-calls-cli.socketConfig.ListenStream;
+    socket = answering.systemd.sockets.puppetroid-calls-command.socketConfig.ListenStream;
     failed = failed answering;
   }
   {
@@ -1496,7 +1468,7 @@ assert expect "the call service's user, its command and its device"
     claims = [ "calls" ];
     device = true;
     command = true;
-    socket = "/run/puppetroid-calls/cli.sock";
+    socket = "/run/puppetroid-commands/calls.sock";
     failed = [ ];
   };
 assert expect "the voice program's unit on a machine without the owner"
@@ -1892,60 +1864,34 @@ assert expect "the days and the bytes of the content of the audit"
       outputBytes = 20000000;
     }
   ];
-assert expect "operators"
+assert expect "operators, which are gone" (map (lib.hasInfix "puppetroid.clients") (
+  failed (machine {
+    operators = [ "alice" ];
+  })
+)) [ true ];
+assert expect "cliLeaseTimeout, which is gone"
+  (failed (machine {
+    devices.phone.cliLeaseTimeout = 900;
+  }))
+  [
+    "puppetroid.devices.phone.cliLeaseTimeout is gone with the lease of the command line. Remove it. holdTimeout limits how long a client keeps the phone."
+  ];
+assert expect "no way in beside the sockets of the owner"
   {
-    config = (json operated).operators;
-    group = operated.users.groups.puppetroid-operators.members;
-    acl = map (lib.hasSuffix "/bin/setfacl -m g:puppetroid-operators:rw /run/puppetroid/owner.sock") operated.systemd.services.puppetroid.serviceConfig.ExecStartPost;
-    socket = operated.systemd.sockets.puppetroid-invented-cli.socketConfig;
-    relay = {
-      inherit (relay)
-        ExecStart
-        User
-        StandardInput
-        StandardOutput
-        StateDirectory
-        SyslogIdentifier
-        ;
-    };
-    polkit = operated.security.polkit.enable;
-  }
-  {
-    config = [ "alice" ];
-    group = [ "alice" ];
-    acl = [ true ];
-    socket = {
-      Accept = true;
-      ListenStream = "/run/puppetroid-invented/cli.sock";
-      SocketGroup = "puppetroid-operators";
-      SocketMode = "0660";
-    };
-    relay = {
-      ExecStart = lib.concatMapStringsSep " " (arg: ''"${arg}"'') [
-        (lib.getExe operated.puppetroid.package)
-        "adapter-cli"
-        "serve"
-        "${invented}/bin/puppetroid-invented"
-      ];
-      User = "puppetroid-invented";
-      StandardInput = "socket";
-      StandardOutput = "socket";
-      StateDirectory = "puppetroid-invented";
-      SyslogIdentifier = "puppetroid-invented-cli";
-    };
-    polkit = true;
-  };
-assert expect "no operators"
-  {
-    config = (json served).operators;
-    units = lib.filter (lib.hasSuffix "-cli@") (lib.attrNames served.systemd.services);
+    fields = lib.filter (lib.flip lib.hasAttr (json served)) [ "operators" ];
+    groups = lib.filter (lib.hasPrefix "puppetroid") (lib.attrNames served.users.groups);
     sockets = lib.filter (lib.hasPrefix "puppetroid") (lib.attrNames served.systemd.sockets);
     acl = served.systemd.services.puppetroid.serviceConfig ? ExecStartPost;
     polkit = served.security.polkit.enable;
   }
   {
-    config = [ ];
-    units = [ ];
+    fields = [ ];
+    groups = [
+      "puppetroid"
+      "puppetroid-adapters"
+      "puppetroid-gateway"
+      "puppetroid-invented"
+    ];
     sockets = [ "puppetroid-invented-command" ];
     acl = false;
     polkit = false;
@@ -1980,17 +1926,6 @@ assert expect "the commands of a service, which only the owner reaches"
     sandboxed = "strict";
     without = [ ];
   };
-assert expect "an operator who is an adapter's user"
-  (failed (machine {
-    operators = [ "puppetroid-texts" ];
-    adapters.texts = {
-      device = "phone1";
-      user = "puppetroid-texts";
-    };
-  }))
-  [
-    "puppetroid.operators: puppetroid-texts is the user of adapter texts, and an adapter's user is no operator."
-  ];
 assert expect "the KakaoTalk adapter without and with files"
   (map
     (config: {
@@ -2026,15 +1961,14 @@ assert expect "files without a grant"
   [
     "puppetroid.adapters.invented.chat.sendFiles: the adapter shares a file to the app of grants.share, which is not set."
   ];
-assert expect "an adapter named like a command of the CLI"
+assert expect "an adapter named like the program of the owner"
   (failed (machine {
     adapters.shell.device = "phone1";
     adapters.owner.device = "phone1";
     adapters.messages.device = "phone1";
   }))
   [
-    "puppetroid.adapters.owner: puppetroid-owner or one of its commands has this name already, so `puppetroid-owner owner` would not reach the adapter's CLI. Give the adapter another name."
-    "puppetroid.adapters.shell: puppetroid-owner or one of its commands has this name already, so `puppetroid-owner shell` would not reach the adapter's CLI. Give the adapter another name."
+    "puppetroid.adapters.owner: puppetroid-owner is the program of the owner. Give the adapter another name."
   ];
 assert expect "two adapters that claim one channel of a device"
   (failed (machine {

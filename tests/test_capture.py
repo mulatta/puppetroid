@@ -30,7 +30,6 @@ def declared(**right: Any) -> dict[str, Any]:
         "version": 1,
         "devices": {"phone": {"holdIdle": 0}},
         "adapters": adapters,
-        "operators": ["alice"],
     }
 
 
@@ -73,7 +72,6 @@ class Capturing(OnePhone):
     async def asyncSetUp(self):
         await super().asyncSetUp()
         self.users.uids["agent"] = self.users.stranger
-        self.users.uids["alice"] = self.users.stranger + 1
         self.declare(**self.right)
         self.phone.answers = {
             DUMP: NOTES,
@@ -178,13 +176,7 @@ class Pictures(Capturing):
         self.assertEqual((record["result"], record["app"]), ("ok", PACKAGE))
         self.assertNotIn(taken["picture"], "".join(self.recorded.lines))
 
-    async def test_the_cli_and_an_adapter_with_grants_capture_nothing(self):
-        self.users.connect_as("alice")
-        operator = await Adapter.connect(self.socket)
-        self.addAsyncCleanup(operator.close)
-        await operator.call("lease.open")
-        self.assertIn("hello", await self.error(operator, "screen.capture"))
-        await operator.call("lease.close")
+    async def test_an_adapter_with_grants_captures_nothing(self):
         self.declare(grants={"send": {"app": PACKAGE, "tap": ["send"]}})
         macros = await self.named("test")
         await macros.call("lease.open", grant="send")

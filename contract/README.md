@@ -95,8 +95,8 @@ other.
 
 ### owner.json
 
-Adapters and the CLI send ops to the owner over `owner.sock`, and clients with a
-token over `client.sock`. The design's
+Adapters send ops to the owner over `owner.sock`, and clients with a token over
+`client.sock`. The design's
 [socket section](../docs/design/owner.md#the-socket) says what each op does.
 This file lists what a caller and the owner must agree on, the results too. The
 package carries it as `puppetroid/owner.json`, and the owner reads its
@@ -106,16 +106,17 @@ owner](../docs/design/adapters.md#testing-an-adapter) of the adapters' tests.
 `src/puppetroid/owner.json` is a symbolic link to this file, so the source
 tree holds its text once and both packages are built from it.
 
-`version` is the protocol of the socket. An adapter names it in `hello`,
-and the CLI sends it as `protocol` with each request. A CLI request without
-`protocol` counts as protocol 1, which the CLIs before that field spoke. The
-owner refuses a request of another protocol with an error that names both,
-before it looks at the op, so an old CLI never sees `unknown op` for an op
-that moved. The version changes when a peer of the last version would be
+`version` is the protocol of the socket. An adapter and a client
+name it in `hello`. A request may name it too, as `protocol`. The owner refuses
+a request of another protocol with an error that names both, before it looks at
+the op. The version changes when a peer of the last version would be
 refused or misread: an op or an argument that goes away or is renamed, a
 kind that changes, an argument that becomes required, or a peer that may no
 longer call an op. A new op, a new optional argument, or a new peer of an op
-keeps it. `token` of `hello`, the peers of a client, and `clients` in the
+keeps it. The peer `cli`, which root and the operators were, went without a new
+version, and with it `device` and `script` of `lease.open` and `record` in its
+result. No adapter could send or get them, so nothing changed for a peer that is
+left. `token` of `hello`, the peers of a client, and `clients` in the
 result of `access.list` came this way. So did `screen` and `element` on the writes and
 `name`, `element` and `before` in the results, which only a client sends and gets.
 The value `name` of `then` and the ops `script.open` and `service.run` came so as well. An
@@ -140,8 +141,8 @@ result, and the reason `outside_grant` keep it too. Only an adapter with
 op on the screen to such an adapter before. `version` beside that reason keeps
 it as well, and so does the value `outside_grant` of `unread`, which only an
 adapter with `apps` meets, and the value `not_recorded`, since a caller that does not
-know it finds no `screen` either. `unread` of `device.shell` keeps it as well: only the
-CLI of the same package sends that op, and without `unread` the answer is as it was. `record` beside a screen and `saw` on the writes keep
+know it finds no `screen` either. `unread` of `device.shell` keeps it as well: only a
+client sends that op, and without `unread` the answer is as it was. `record` beside a screen and `saw` on the writes keep
 it too. An owner from before reads over `saw`, except for an adapter with `apps`, whose
 write it refuses and names. `why` of an `ended` event may be
 `audio_link` or `unattended` only on a device that declares an audio link, so
@@ -180,13 +181,12 @@ adapter library, which the owner uses too, with this list.
 | `sms` | an adapter whose `requires` sets `sms` |
 | `calls` | an adapter whose `requires` sets `calls` |
 | `screen` | an adapter whose `requires` sets `screen`, or one with `grants` or a list of `apps` |
-| `cli` | a connection from root, the owner's user, or an operator, which says no `hello` |
 | `client.apps` | a client whose `apps` in the host's config name an app, or are `"all"` |
 | `client.touch` | such a client without `readOnly` |
 | `client.capture` | such a client whose `capture` names an app |
 | `client.shell`, `client.configure`, `client.audit`, `client.services`, `client.take` | a client with this right |
 
-A client is no `adapter` and no `cli`. An op without a `client` peer, such as
+A client is no `adapter`. An op without a `client` peer, such as
 `lease.open`, is refused to every client. An adapter with `notifications`, `sms`, `calls` or `screen` is an `adapter`
 too. The owner works out which of these a connection is at each request, and
 answers the op when its `peers` names one of them. No handler checks the peer
@@ -225,8 +225,7 @@ for the session of the link that is up. Each link starts with the keys that
 were not removed, and a key that is removed later stays. When the key is
 outside that map, the link is down, or `session` is another one, the owner
 names no claim and sends nothing, and the op answers `unknown_key`,
-`not_connected`, or `session_ended` whatever the adapter claims. A `cli` peer
-is not checked against claims. The op's record carries the key in `claim`
+`not_connected`, or `session_ended` whatever the adapter claims. The op's record carries the key in `claim`
 whenever the owner named one.
 
 `turn` says how the op meets the write turn of its device:
@@ -291,8 +290,8 @@ that:
 - an op whose turn is `lease` or `lease or seen`, sent without `seen`, is
   refused without a lease, and so is an op whose turn is `lease or alone`
   from a peer without `screen`;
-- an op whose turn is `lease or seen` with `seen` is refused to the CLI and
-  answers an adapter with `screen` and an old `seen` with `stale`;
+- an op whose turn is `lease or seen` with `seen` answers
+  an adapter with `screen` and an old `seen` with `stale`;
 - while a reconcile run holds the turn, an op whose turn is `takes`, and an
   op of an adapter with `screen` that runs alone, does not answer and writes
   nothing until the run ends, and every other op answers;

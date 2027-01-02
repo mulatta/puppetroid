@@ -419,7 +419,7 @@ class Owner(Opened):
         self.assertTrue((await self.last(READ))["ok"])
 
     async def test_an_owner_that_serves_another_user_is_no_owner(self):
-        self.users.connect_as("operator")
+        self.users.connect_as("test")
         self.assertEqual((await self.post(READ)).status, 503)
 
     async def test_an_answer_that_was_cut_has_no_last_line(self):
@@ -442,7 +442,7 @@ class Owner(Opened):
 
 class Command(unittest.TestCase):
     def test_the_command_takes_an_address_and_no_token(self):
-        parser, _, _ = cli._parser()
+        parser = cli._parser()
         args = parser.parse_args(["gateway", "--listen", "[::1]:7442"])
         self.assertEqual(args.listen, ("::1", 7442))
         for argv in (["gateway"], ["gateway", "--listen", "7442"]):

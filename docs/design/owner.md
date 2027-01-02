@@ -21,7 +21,7 @@ and does these things:
   there, and each adb command finds its phone by the credential. A lease or an op that
   began before such a config may still work on the phone.
 - Runs reconcile when a phone connects, when the config changes, and every
-  `interval` seconds, and when the CLI asks with `device.reconcile`. For
+  `interval` seconds, and when a client asks with `device.reconcile`. For
   each device with `panel = "off"`, it also reads
   the panel every 10 seconds and runs reconcile when the panel is on,
   because the phone turns the panel on again whenever it wakes. A device
@@ -61,40 +61,35 @@ error. `call` of `puppetroid.adapter` sends it as `ref`, and
 [the chat core](chat.md) sends `outbox:<id>` with each reply.
 [The call service](call-service.md) sends `client:<name>`, the client of its API that
 asked, with `call.answer`, `call.audio` and `call.end`.
-[`puppetroid run`](cli.md#run) and `puppetroid-owner run` send `run:<id>`, the id of the
+[`puppetroid run`](cli.md#run) sends `run:<id>`, the id of the
 record that holds the script.
 
 A request may also carry `protocol`, the version of the socket's contract
-[`contract/public/owner.json`](../../contract/public/owner.json). The CLI sends it
-with each request.
+[`contract/public/owner.json`](../../contract/public/owner.json).
 A request whose `protocol` is not the owner's gets an error that names both
-versions, whatever its op. A CLI request without `protocol` counts as
-protocol 1, which the CLIs before the field spoke. The owner speaks 2, so
-such a CLI gets that error. An adapter names its version in `hello` instead,
+versions, whatever its op. An adapter names its version in `hello`,
 and its later requests need no `protocol`.
 
-The owner reads the peer's uid with `SO_PEERCRED`. It accepts root, its own
-user, the users in `operators`, and the `user` of each registered adapter.
+The owner reads the peer's uid with `SO_PEERCRED`. It serves the `user` of each registered
+adapter and nobody else, root and its own user included.
 The first request of an adapter is `hello` with its
 registered name and the protocol version that it speaks. The owner refuses a
 name whose `user` is not the peer's, a `hello` without a version, and a
-version that it does not know. Root and the owner's user are not an adapter's
-user, so they cannot say `hello` either. The connection can then act on that
-adapter's device only. A connection without `hello` is the CLI, and only root,
-the owner's user, and the operators may open one.
+version that it does not know. The connection can then act on that
+adapter's device only. A person and an agent come through [the client socket](#the-client-socket).
 
 One gate decides who may call an op. At each request the owner works out
 which peers of [`contract/public/owner.json`](../../contract/public/owner.json)
 the connection is: a
 connection before its `hello`, an adapter, an adapter with `notifications`,
-with `sms`, with `calls`, or with `screen`, the CLI, or a client with one of
+with `sms`, with `calls`, or with `screen`, or a client with one of
 [its rights](#the-client-socket). It answers when the
 op's `peers` names one of them. No handler checks the peer again, so the file
 is the whole rule, and an op that the file does not list is refused to every
 peer. An adapter is `screen` when its `requires` sets `screen`, when it has
 [`grants`](adapters.md#adapter-options), or when it has a list of apps, whether
 or not its device has a companion. The
-lease and the [phone ops](screen.md#phone-ops) list `screen` and the CLI, so an adapter
+lease and the [phone ops](screen.md#phone-ops) list `screen`, so an adapter
 with neither gets `adapter '<name>' requires no screen`, and nothing reaches
 the phone. For an adapter with grants the gate then checks the op and its
 arguments against the grant of the lease, see
@@ -119,7 +114,7 @@ carry `claim` in the file: `notifications.reply`, `notifications.act` and
 gate refuses such an op to an adapter that lacks the claim, with
 `adapter '<name>' holds no claim <key>`, and nothing reaches the phone. It
 reads the claims at each request, so after a reload that moves a claim the
-next op meets the new claims. The CLI is not subject to claims.
+next op meets the new claims.
 
 The screen is a capability and not a claim. A claim keeps two adapters from
 acting on one inbound channel, so that one message does not get two answers. The
@@ -142,18 +137,12 @@ owner names no package and sends nothing. The op answers `unknown_key`,
 `not_connected`, or `session_ended` to an adapter with the claim and to one
 without it.
 
-The owner turns each `user` and each operator into a uid when it reads the
+The owner turns each `user` into a uid when it reads the
 config. A user that the host lacks, an adapter's user that is root or the
-owner's own, one that two adapters share, and an operator who is an adapter's
-user are config errors. The owner does not read the peer's groups. One table
-of uids decides every peer, and a reload that drops an operator ends that
-operator's ops at the next request, even when an old login of theirs still
-holds the group.
+owner's own, and one that two adapters share are config errors. The owner does not read
+the peer's groups. One table of uids decides every peer.
 
-The group `puppetroid-operators` lets an operator open the socket. The
-socket's group is `puppetroid-adapters`, so after the owner signals that it is
-ready, an `ExecStartPost=` step of the unit adds an ACL entry for
-`puppetroid-operators` with `setfacl`. It checks the peer again on every request and every
+The socket's group is `puppetroid-adapters`, which holds the adapters' users. The owner checks the peer again on every request and every
 event, so an adapter whose `user` changed at a reload loses its open
 connections' ops at once.
 
@@ -175,19 +164,19 @@ joins.
 | `call.subscribe`, `call.answer`, `call.dial`, `call.end`, `call.audio` | Follows the phone's calls, answers one, places one, ends or declines one, and carries the audio of one. They need no lease. See [Call ops](calls.md#call-ops) |
 | `call.recording` | Writes the hashes of a recording that the adapter keeps of a call into the audit. It reaches no phone. See [Recordings of a call](calls.md#recordings-of-a-call) |
 | `health.report` | Stores the adapter's findings about state inside its app. The owner writes them to `status.json` with the reason `UNHEALTHY` |
-| `lease.open`, `lease.close` | Takes and gives back the device's write turn, with a timeout, for the CLI and for an adapter whose `requires` sets `screen` or that has `grants` or a list of apps. With `unless_in_use` it is refused in place of a wait while another party uses the screen. See [The write turn](write-turn.md#the-write-turn), [A lease that does not wait](screen.md#a-lease-that-does-not-wait) and [A lease of the CLI](#a-lease-of-the-cli) |
+| `lease.open`, `lease.close` | Takes and gives back the device's write turn, with a timeout, for an adapter whose `requires` sets `screen` or that has `grants` or a list of apps. With `unless_in_use` it is refused in place of a wait while another party uses the screen. See [The write turn](write-turn.md#the-write-turn) and [A lease that does not wait](screen.md#a-lease-that-does-not-wait) |
 | `screen.done` | Ends the hold that the phone ops of the adapter or the client outside a lease began. See [The hold of an agent](screen.md#the-hold-of-an-agent) |
 | `device.info` | Planned. Reads the OS state of the phone: battery level and temperature, whether the screen is on, and the app in front. It needs no lease |
 | `screen.capture` | Returns a picture of the screen, for an adapter or a client with the whole screen or a list of apps, of the apps that the host names. See [A picture of the screen](screen.md#a-picture-of-the-screen) |
-| `handoff.request`, `handoff.take`, `handoff.return` | Planned. Moves the write turn between an adapter and an operator. See [Handoff](../plan/handoff.md#handoff) |
+| `handoff.request`, `handoff.take`, `handoff.return` | Planned. Moves the write turn between an adapter and a person. See [Handoff](../plan/handoff.md#handoff) |
 | `app.start`, `screen.read`, `screen.wait`, `screen.info`, `screen.toast`, `screen.scroll`, `input.tap`, `input.text`, `input.key`, `input.swipe` | Reads and writes on the screen inside a lease, for the peers of `lease.open`. An adapter whose `requires` sets `screen` may also run one of them outside a lease, a write with `seen`, and a client always does. See [Phone ops](screen.md#phone-ops), [A phone op outside a lease](screen.md#a-phone-op-outside-a-lease), and [The screen of a macro](screen.md#the-screen-of-a-macro) |
-| `device.observe`, `device.plan`, `device.reconcile` | Reads the phone's state, reads what a run would change, and runs reconcile now, for the CLI and for a client with `configure`. See [Device ops for the CLI](#device-ops-for-the-cli) |
-| `device.shell` | Runs one command in the phone's shell, for the CLI and for a client with `shell`. See [Maintenance ops](#maintenance-ops) |
+| `device.observe`, `device.plan`, `device.reconcile` | Reads the phone's state, reads what a run would change, and runs reconcile now, for a client with `configure`. See [Device ops](#device-ops) |
+| `device.shell` | Runs one command in the phone's shell, for a client with `shell`. See [Maintenance ops](#maintenance-ops) |
 | `script.open` | Keeps the text of a script of a client and returns its id. See [A script of a client](#a-script-of-a-client) |
 | `service.run` | Runs one command of a service of the host, for a client with `services`. See [The commands of a service](#the-commands-of-a-service) |
 | `device.take`, `device.give_back` | Takes the phone from whoever has it and cuts off what runs, and gives it back, for a client with `take`. See [A person takes the phone](write-turn.md#a-person-takes-the-phone) |
-| `access.list` | Returns the rights of each registered adapter and of each client, for the CLI and for a client with `audit`. See [The rights of the adapters](#the-rights-of-the-adapters) and [The rights of the clients](#the-rights-of-the-clients) |
-| `audit.verify`, `audit.find`, `audit.content` | Checks the chain of the audit files, finds the records that name a number or a text, and returns what the caller of one op got to see, touched and typed, for the CLI and for a client with `audit`. See [Checking the audit](audit.md#checking-the-audit) |
+| `access.list` | Returns the rights of each registered adapter and of each client, for a client with `audit`. See [The rights of the adapters](#the-rights-of-the-adapters) and [The rights of the clients](#the-rights-of-the-clients) |
+| `audit.verify`, `audit.find`, `audit.content` | Checks the chain of the audit files, finds the records that name a number or a text, and returns what the caller of one op got to see, touched and typed, for a client with `audit`. See [Checking the audit](audit.md#checking-the-audit) |
 | `status` | Returns a device's `status.json`. Deferred, see [Open decisions](../plan/open-decisions.md#open-decisions) |
 
 [`contract/public/owner.json`](../../contract/public/owner.json) lists each op
@@ -311,7 +300,7 @@ request that still waits when its connection closes never gets a lease.
 
 An op that needs a lease gets an error without one. After a timeout, the error
 says that the lease timed out. A config that no longer registers the adapter
-ends its lease and refuses its waiting request. A lower `leaseTimeout` or `cliLeaseTimeout`
+ends its lease and refuses its waiting request. A lower `leaseTimeout`
 applies to every lease that has not started yet. The ops of one lease run one at a time, in the
 order of their requests. An op that was running when the lease ended still gets
 its result.
@@ -325,7 +314,7 @@ the same lines, over a socket of their own, `/run/puppetroid/client.sock`.
 
 Only the user `puppetroid-gateway` can open this socket. The owner closes a
 connection of any other user, root included. [The gateway](gateway.md) runs as it and
-brings the requests of the clients from the network. The user is no adapter and no operator, so
+brings the requests of the clients from the network. The user is no adapter, so
 `owner.sock` refuses it.
 
 A connection belongs to one client, after `hello` with `token` and `protocol`.
@@ -482,7 +471,16 @@ client ──▶ owner ──/run/puppetroid-commands/<service>.sock──▶ th
 systemd listens on the socket, and only the owner's user can open it. For each command
 it starts the relay as the user of the service. The relay runs the program with the words,
 without standard input, and answers the status and the output. The socket exists for each
-service that the module runs, whether `operators` names anybody or not.
+service that the module runs.
+
+The relay logs one JSON line for each command to the journal, with the identifier
+`puppetroid-<service>-command`:
+
+```json
+{"uid": 960, "command": "chats allow", "status": 0}
+```
+
+[The registration of an adapter](adapters.md#adapter-options) says what the line holds.
 
 The command reaches no phone by itself and takes no turn. The owner records it as it
 records `device.shell`. The record has the name of the service and a keyed hash of the words.
@@ -492,8 +490,8 @@ on to its end.
 
 ## Maintenance ops
 
-An operator looks at a phone and fixes it by hand with `settings`, `dumpsys`,
-and `getprop`. A maintenance op does that through the owner, so the operator
+A person looks at a phone and fixes it by hand with `settings`, `dumpsys`,
+and `getprop`. A maintenance op does that through the owner, so the person
 needs neither root nor the adb server's socket, and the audit records the
 command.
 
@@ -501,7 +499,7 @@ command.
 `device.shell`: who may call it, its claim, its write turn, its arguments and
 its result.
 
-- Only a CLI peer and a client with `shell` get an answer. An adapter gets an
+- Only a client with `shell` gets an answer. An adapter gets an
   error, so no adapter has a shell on the phone.
 - The op was named `phone.shell` before it joined the other `device.` ops.
   The owner no longer takes that name. Records written before the rename
@@ -512,82 +510,42 @@ its result.
   [the hold of an agent](screen.md#the-hold-of-an-agent). A lease or a run asked
   for meanwhile waits for the command. On a device whose uiautomator server may
   still run, the owner stops the server first, as a reconcile run does. A command that
-  waits gives up its place when its CLI disconnects, and gets an error when
+  waits gives up its place when its client disconnects, and gets an error when
   the owner stops.
 - The command takes the turn because it can write anything. Without the turn,
   the write turn model finds two writers on one device: a shell beside a
   lease's tap, beside a reconcile run, and beside the return to `idleScreen`.
   The module `as_today` of `spec/write_turn_test.qnt` keeps those traces. A
-  shell waits up to a lease's timeout, which an operator who repairs a phone
+  shell waits up to a lease's timeout, which a person who repairs a phone
   can afford.
 - Output that is not UTF-8 is an error, and output longer than a response
   line is an error too. `dumpsys` without a service name is that long.
-- Without `device`, the owner runs the command on its only device, and
-  the record names that device. With several devices, or none, it refuses
-  and its error names the declared devices. The owner picks the device and
-  not the CLI, because the owner's config is the one in force, and the CLI
-  then needs no config.
+- The command runs on the phone of the client, and the record names it.
 - `puppetroid shell -- <argv>` sends the op and exits with
   `status`.
 - A script goes on standard input. `puppetroid shell < check.sh`, or
   a here-document, runs `sh` on the phone with the script as its input,
   and `puppetroid shell -i -- sh -s arg1 < check.sh` gives the input to
-  the command after `--`. Without a command, the CLI sends `argv` `["sh"]`.
-  The CLI reads standard input only when it is not a terminal, and an
+  the command after `--`. Without a command, the client sends `argv` `["sh"]`.
+  The client reads standard input only when it is not a terminal, and an
   empty input is no input. Without a command and without input, it stops
   with a hint instead of waiting. A command after `--` gets standard input
   only with `-i`, so a pipe that never closes, such as the one an agent's
   tool or the loop of `while read` leaves open, does not hold it back.
-  Input over 16 KiB, or input that is not UTF-8, stops the CLI before it
+  Input over 16 KiB, or input that is not UTF-8, stops the client before it
   reaches the owner, and the owner refuses such input too.
 - The `maintenance` record holds `argv` and `stdin` as keyed hashes. Its `adb`
   record holds the same hash of `argv` and nothing of `stdin`. [The content](audit.md#the-content-of-an-op)
   holds both in clear, with the output. The owner answers after the output is on
   the disk. When it cannot keep the output, it answers the `status` alone with
-  `unread` `not_recorded`, and the CLI says so and exits 1.
+  `unread` `not_recorded`, and the client says so and exits 1.
 - A secret never goes through `puppetroid shell`. The content keeps `argv` and
   `stdin` in clear on the host for `puppetroid.audit.contentDays` days. A screen unlock that needs a password is planned as a path of
   its own, which reads the password on standard input and records only its
   keyed hash. See the tasks of [the control plan](../plan/screen.md#tasks).
   Until it lands, a person unlocks the phone by hand.
 
-## A lease of the CLI
-
-An operator drives the screen through the same ops as an adapter. The CLI
-opens a lease and calls [the phone ops](screen.md#phone-ops) inside it.
-[`puppetroid-owner run`](cli.md#a-script-inside-a-lease) does this for a script.
-
-- `lease.open` from the CLI takes `device`, as `device.shell` does: a
-  declared device, or none when the owner declares one device. An adapter's
-  lease is on its own device, so an adapter that names one is refused.
-- The lease waits for the [write turn](write-turn.md#the-write-turn) in the same queue as
-  an adapter's lease, a reconcile run, and a shell command, in the order in
-  which they asked. It passes them only during
-  [the hold of an agent](screen.md#the-hold-of-an-agent), which it ends.
-- It ends as an adapter's lease does: with `lease.close`, with its
-  connection, or at its timeout. The owner then stops the server and restores
-  `idleScreen`. A reload that drops the user from `operators` ends it too.
-- Its `lease` records name the peer `cli:<uid>`, and the record of each op
-  inside it names the lease's device.
-- `script` is the text of the script that the lease is for, at most 16 KiB in
-  UTF-8. A `lease.open` that brings one is written as a `maintenance` record
-  that holds the keyed hash of the script, like the `stdin` of `device.shell`.
-  [The content](audit.md#the-content-of-an-op) of that record holds the script
-  in clear, with any message or password that is written in it. When the owner
-  cannot keep the script, it ends the lease and answers `audit unavailable:`, so
-  the script does not run.
-- The answer names that record's id in `record`. The caller sends
-  `run:<id>` as the `ref` of each op that follows, so one value finds every
-  record of a run.
-- The owner does not run the script and does not check the ops against it.
-  The op records say what happened on the phone.
-- The CLI gets no notification op and no SMS op. Those ops read the
-  adapter's name, which owns the acknowledgements of the notification feed,
-  and its `requires`, which picks the packages. An operator has neither.
-  Whether a run may reply to a notification or send an SMS is open in
-  [the control plan](../plan/screen.md#open).
-
-## Device ops for the CLI
+## Device ops
 
 `puppetroid observe`, `plan`, and `apply` send these ops, so a person
 checks and fixes drift on a host where the owner runs, and the audit records
@@ -597,8 +555,7 @@ who asked.
 `device.observe`, `device.plan` and `device.reconcile`: who may call each, its
 claim, its write turn, its arguments and its result.
 
-- Only a CLI peer and a client with `configure` get an answer. Without `device`,
-  the owner picks its only device, and for a client the client's.
+- Only a client with `configure` gets an answer, for its own phone.
 - `device.observe` and `device.plan` only read the phone. They do not take
   the write turn, so they can run during a lease or a run. Their `op` record
   lists their `adb` records, which have no parent.

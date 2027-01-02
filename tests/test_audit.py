@@ -943,7 +943,7 @@ class Find(Files):
         given = recorder.args("sms.send", {"address": NUMBER})
         ids = {
             device: recorder.record(
-                OpRecord("cli:0", device, "sms.send", given, None, "executed", 5),
+                OpRecord("client:a", device, "sms.send", given, None, "executed", 5),
                 {"args": {"address": NUMBER}},
             )
             for device in ("phone", "tablet", None)

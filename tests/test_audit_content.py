@@ -1,8 +1,4 @@
-import asyncio
-import contextlib
-import io
 import json
-import os
 import stat
 import tempfile
 import unittest
@@ -11,7 +7,6 @@ from pathlib import Path
 from typing import Any
 from unittest import mock
 
-from fakecompanion import Adapter
 from fakescreen import PACKAGE, TOAST, element, hierarchy
 from test_audit import KEY, Clock, at
 from test_screen_apps_owner import (
@@ -28,7 +23,6 @@ from test_screen_apps_owner import (
     app,
 )
 
-from puppetroid import cli
 from puppetroid import socket as socket_module
 from puppetroid.audit import Audit, Gone, Held, Intact, Ledger, OpRecord
 from puppetroid.config import ConfigError, parse_config
@@ -285,36 +279,25 @@ class OfAnAgent(Kept):
             await adapter.request("screen.read")
         self.assertNotIn("content", self.last())
 
-    async def test_a_text_that_the_cli_typed_is_kept(self):
-        self.users.peer = os.getuid()
-        operator = await Adapter.connect(self.socket)
-        self.addAsyncCleanup(operator.close)
-        await operator.call("lease.open")
-        await operator.call("input.text", selector=BOX, text=TYPED)
+    async def test_a_text_that_was_typed_in_a_lease_is_kept(self):
+        self.declare("all")
+        holder = await self.adapter()
+        await holder.call("lease.open")
+        await holder.call("input.text", selector=BOX, text=TYPED)
         self.assertEqual(self.content()["args"], {"selector": BOX, "text": TYPED})
         self.assertEqual(self.last()["app"], PACKAGE)
         self.assertIn("text_len", self.last()["args"])
-        await operator.close()
+        await holder.close()
         await self.owner.settle()
 
 
 class LookedUp(Kept):
-    async def show_content(self, *argv: str) -> tuple[int, str, str]:
-        out, err = io.StringIO(), io.StringIO()
-        peer, self.users.peer = self.users.peer, os.getuid()
-        with contextlib.redirect_stdout(out), contextlib.redirect_stderr(err):
-            status = await asyncio.to_thread(
-                cli.main, ["audit", "show", *argv, "--socket", str(self.socket)]
-            )
-        self.users.peer = peer
-        return status, out.getvalue(), err.getvalue()
-
-    async def test_an_operator_reads_the_content_by_the_id_and_leaves_a_record(self):
+    async def test_a_client_reads_the_content_by_the_id_and_leaves_a_record(self):
         adapter = await self.adapter()
         await adapter.call("screen.read")
         read = self.last()
-        status, out, err = await self.show_content(str(read["id"]))
-        self.assertEqual((status, err), (cli.NO_DIFF, ""))
+        status, out, err = await self.audit_show(read["id"])
+        self.assertEqual((status, err), (0, ""))
         shown = json.loads(out)
         self.assertEqual(shown["record"], read)
         self.assertEqual(self.texts_of(shown["content"]), ["우유", "보내기"])
@@ -347,11 +330,11 @@ class LookedUp(Kept):
         ):
             with self.subTest(why=why):
                 path.write_text(held)
-                status, out, err = await self.show_content(str(id))
-                self.assertEqual((status, out), (cli.ERROR, ""))
+                status, out, err = await self.audit_show(id)
+                self.assertEqual((status, out), (1, ""))
                 self.assertIn(why, err)
         path.unlink()
-        _, _, err = await self.show_content(str(read))
+        _, _, err = await self.audit_show(read)
         self.assertIn("the content is no longer kept", err)
 
 

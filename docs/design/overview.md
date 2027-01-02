@@ -30,7 +30,7 @@ Five roles use a phone:
 | Adapter | A program that knows one app on the phone, such as a messenger, and exposes that app's functions | The same host | Through the owner's socket only |
 | Consumer | Business logic that uses an adapter, such as a bot | Anywhere | Never |
 | Client | A person or an agent that works on the phone itself, with a token that [its host gave rights to](owner.md#the-client-socket) | Anywhere | Through [the gateway](gateway.md), which passes each request to the owner, with [`puppetroid`](cli.md#the-client), MCP or HTTP |
-| Operator | A person who takes the phone over from an adapter, such as to pass an SMS verification | Anywhere | Through the owner's socket, with [`puppetroid-owner`](cli.md#the-program-of-the-host): `shell`, `run`, `observe`, `plan`, and `apply`. A [handoff](../plan/handoff.md#handoff), which is planned, will also give the screen to another machine |
+| Operator | The person who declares the host, and gives the tokens and their rights | Anywhere | As a client. A [handoff](../plan/handoff.md#handoff), which is planned, will also give the screen to another machine |
 
 The owner and its adapters work the way ModemManager and its clients do on
 Linux. ModemManager owns the modem, and no client sends AT commands to it.
@@ -61,7 +61,7 @@ puppetroid does these things:
 - Let adapters read and send SMS, and see, answer and end calls, with the
   audio of a call over Bluetooth.
 - Lock a phone when it loses USB power, if its declaration asks for that.
-- Let an operator and an agent drive the screen, each through the same ops as
+- Let a person and an agent drive the screen, each through the same ops as
   an adapter.
 
 One more is designed and [not built yet](../plan/not-built.md#not-built-yet): handing a phone over to an

@@ -16,6 +16,7 @@ from unittest import mock
 from credentials import credentials
 from fakecompanion import Adapter, Users
 from fakeserver import FakeServer
+from ownerclient import WithClient
 from recorded import Recorded
 
 from puppetroid import contract, phone
@@ -68,7 +69,7 @@ async def call(connection: socket_module.Connection, args: dict[str, Any]) -> An
     return result
 
 
-class OnePhone(unittest.IsolatedAsyncioTestCase):
+class OnePhone(WithClient):
     async def asyncSetUp(self):
         root = Path(self.enterContext(tempfile.TemporaryDirectory()))
         self.config = root / "config.json"

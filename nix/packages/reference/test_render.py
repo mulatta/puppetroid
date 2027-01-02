@@ -307,7 +307,11 @@ OWNER: dict[str, Any] = {
             "turn": "none",
             "args": {"address": {"kind": "string", "audit": "private"}},
         },
-        "lease.close": {"peers": ["screen", "cli"], "turn": "lease", "args": {}},
+        "lease.close": {
+            "peers": ["screen", "client.apps"],
+            "turn": "lease",
+            "args": {},
+        },
         "sms.read": {
             "peers": ["sms"],
             "turn": "none",
@@ -1039,7 +1043,7 @@ class Owner(unittest.TestCase):
                 "| Op | Peers | Claim | Turn |",
                 "| --- | --- | --- | --- |",
                 "| [`sms.send`](#smssend) | `sms` | `sms` | `none` |",
-                "| [`lease.close`](#leaseclose) | `screen`, `cli` |  | `lease` |",
+                "| [`lease.close`](#leaseclose) | `screen`, `client.apps` |  | `lease` |",
                 "| [`sms.read`](#smsread) | `sms` |  | `none` |",
                 "| [`sms.subscribe`](#smssubscribe) | `sms` |  | `none` |",
             ),
@@ -1121,7 +1125,7 @@ class Owner(unittest.TestCase):
         self.assertEqual(
             section(self.page, "### `lease.close`").strip(),
             lines(
-                "- Peers: `screen`, `cli`",
+                "- Peers: `screen`, `client.apps`",
                 "- Claim: none",
                 "- Turn: `lease`",
                 "",
@@ -1130,7 +1134,7 @@ class Owner(unittest.TestCase):
         )
 
     def test_each_word_of_the_contract_is_explained(self):
-        self.assertIn("| `cli` |", section(self.page, "## Peers"))
+        self.assertIn("| `client.apps` |", section(self.page, "## Peers"))
         self.assertIn("| `sms` |", section(self.page, "## Claims"))
         self.assertIn("| `lease or seen` |", section(self.page, "## The write turn"))
         self.assertIn("| `selector` |", section(self.page, "## Kinds"))

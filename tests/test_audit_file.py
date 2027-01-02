@@ -18,6 +18,7 @@ from credentials import credentials
 from fakecompanion import Adapter, FakeCompanion, Phone, Users
 from fakescreen import DUMP, NOTES
 from fakeserver import FakeServer
+from ownerclient import WithClient
 from test_audit import KEY, NUMBER, TEXT, Clock, at
 
 from puppetroid import audit as audit_module
@@ -74,7 +75,7 @@ REFUSED = {
 }
 
 
-class AuditFile(unittest.IsolatedAsyncioTestCase):
+class AuditFile(WithClient):
     async def asyncSetUp(self):
         root = Path(self.enterContext(tempfile.TemporaryDirectory()))
         config = root / "config.json"
@@ -148,12 +149,6 @@ class AuditFile(unittest.IsolatedAsyncioTestCase):
         adapter = await Adapter.connect(self.socket, name)
         self.addAsyncCleanup(adapter.close)
         return adapter
-
-    async def cli(self) -> Adapter:
-        self.users.peer = os.getuid()
-        cli = await Adapter.connect(self.socket)
-        self.addAsyncCleanup(cli.close)
-        return cli
 
     async def asked(self, phone: Phone, type: str) -> dict[str, Any]:
         request = await phone.receive()
@@ -249,7 +244,7 @@ class Unavailable(AuditFile):
         messenger = await self.adapter("messenger")
         leaser = await self.adapter()
         await leaser.call("lease.open")
-        cli = await self.cli()
+        client = await self.client()
         phone = await self.up()
         self.block()
         await self.read(texts, phone)
@@ -257,7 +252,7 @@ class Unavailable(AuditFile):
             (texts, "sms.send", {"address": NUMBER, "text": TEXT}),
             (texts, "lease.open", {}),
             (leaser, "input.tap", {"x": 1, "y": 2}),
-            (cli, "device.shell", {"device": "phone", "argv": ["true"]}),
+            (client, "device.shell", {"device": "phone", "argv": ["true"]}),
         ):
             with self.subTest(op=op):
                 error = await self.refused(peer, op, **args)
@@ -270,7 +265,7 @@ class Unavailable(AuditFile):
             await self.refused(leaser, "screen.read"), r"^audit unavailable: "
         )
         self.assertEqual(await leaser.call("lease.close"), {})
-        self.assertFalse((await cli.call("audit.verify"))["intact"])
+        self.assertFalse((await client.call("audit.verify"))["intact"])
         refusals = [
             r["result"]
             for r in map(json.loads, self.lines)

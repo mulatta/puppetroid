@@ -75,7 +75,7 @@ class Hold(Holding):
         agent, seen = await self.reading()
         reads = self.start(await self.adapter(), "screen.read")
         opens = self.start(await self.adapter(), "lease.open")
-        shell = self.start(await self.operator(), "device.shell", argv=["true"])
+        shell = self.start(await self.client(), "device.shell", argv=["true"])
         await self.waits(reads, opens, shell)
         await agent.call("input.tap", **TAP, seen=seen)
         await self.waits(reads, opens, shell)
@@ -148,40 +148,6 @@ class Hold(Holding):
         self.reconciling.set()
         self.assertTrue((await read)["ok"])
 
-    async def test_a_lease_of_the_cli_passes_it_and_ends_it(self):
-        agent, seen = await self.reading()
-        opens = self.start(await self.adapter(), "lease.open")
-        await self.waits(opens)
-        alice = await self.operator()
-        await alice.call("lease.open", wait=0)
-        await alice.call("input.key", key="back")
-        tap = self.start(agent, "input.tap", **TAP, seen=seen)
-        await alice.call("lease.close")
-        self.assertTrue((await opens)["ok"])
-        await self.waits(tap)
-
-    async def test_a_write_after_a_lease_of_the_cli_is_stale(self):
-        agent, seen = await self.reading()
-        alice = await self.operator()
-        await alice.call("lease.open")
-        await alice.call("input.key", key="back")
-        await alice.call("lease.close")
-        tapped = await agent.call("input.tap", **TAP, seen=seen)
-        self.assertEqual(tapped["reason"], "stale")
-
-    async def test_a_lease_of_the_cli_waits_for_the_op_that_runs_and_no_other(self):
-        agent, seen = await self.reading()
-        self.phone.hold("click")
-        tap = self.start(agent, "input.tap", **TAP, seen=seen)
-        await self.until(lambda: "click" in self.phone.log)
-        read = self.start(agent, "screen.read")
-        await asyncio.sleep(0.05)
-        opens = self.start(await self.operator(), "lease.open")
-        await self.waits(tap, read, opens)
-        self.phone.release()
-        self.assertTrue((await opens)["ok"])
-        await self.waits(read)
-
     async def test_its_adapters_own_lease_opens_at_once(self):
         agent, _ = await self.reading()
         await agent.call("lease.open", wait=0)
@@ -243,7 +209,7 @@ class Hold(Holding):
         await self.version(agent)
         await self.until(lambda: len(self.holds()) == 4)
         await self.version(agent)
-        await (await self.operator()).call("lease.open")
+        await agent.call("lease.open")
         await agent.close()
         who = "adapter:agent", "phone"
         self.assertEqual(
@@ -323,16 +289,14 @@ class Server(Holding):
                 await agent.close()
 
     async def test_a_lease_that_ends_a_hold_stops_it_before_its_first_op(self):
-        await self.reading()
-        alice = await self.operator()
+        alice, _ = await self.reading()
         await alice.call("lease.open")
         await alice.call("input.key", key="back")
         self.assertEqual(self.holds()[-1][2:], ("ended", "lease"))
         self.assertEqual(self.starts_and_stops(), ["stop", "start"])
 
     async def test_a_lease_that_ends_a_hold_and_runs_no_op_stops_it_at_its_end(self):
-        await self.reading()
-        alice = await self.operator()
+        alice, _ = await self.reading()
         await alice.call("lease.open")
         await alice.call("lease.close")
         await self.owner.settle()
@@ -344,7 +308,7 @@ class Server(Holding):
         )
 
         async def shell() -> None:
-            await (await self.operator()).call("device.shell", argv=["true"])
+            await (await self.client()).call("device.shell", argv=["true"])
 
         async def read() -> None:
             await self.version(await self.adapter())
@@ -448,7 +412,7 @@ class InUse(Holding):
         self.assertTrue((await read)["ok"])
 
     async def test_an_open_lease_of_another_party_refuses_it(self):
-        for party in (self.operator, self.agent):
+        for party in (self.agent,):
             with self.subTest(party=party.__name__):
                 holder = await party()
                 await holder.call("lease.open")
@@ -488,7 +452,7 @@ class InUse(Holding):
         self.assertTrue((await opens)["ok"])
 
     async def test_it_waits_for_the_end_of_another_partys_lease(self):
-        alice = await self.operator()
+        alice = await self.agent()
         await alice.call("lease.open")
         await alice.call("input.key", key="back")
         self.phone.hold("stop")
@@ -515,7 +479,7 @@ class InUse(Holding):
         self.owner.shell = lambda name, argv, stdin: (
             self.phone.write("shell") or subprocess.CompletedProcess(argv, 0, "", "")
         )
-        alice = await self.operator()
+        alice = await self.client()
         shell = self.start(alice, "device.shell", argv=["true"])
         await self.until(lambda: "shell" in self.phone.log)
         opens = await self.asks()
@@ -525,7 +489,7 @@ class InUse(Holding):
         self.assertTrue((await opens)["ok"])
 
     async def test_a_lease_that_waits_is_refused_when_the_screen_comes_into_use(self):
-        for party, op in ((self.agent, "screen.read"), (self.operator, "lease.open")):
+        for party, op in ((self.agent, "screen.read"), (self.agent, "lease.open")):
             with self.subTest(op=op):
                 self.phone.log.clear()
                 self.reconciling.clear()

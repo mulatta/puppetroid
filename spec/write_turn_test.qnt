@@ -3,7 +3,6 @@ module no_wait {
   import write_turn(
     DEVICES = Set("d1"),
     ADAPTER_DEVICE = Map("a1" -> "d1"),
-    OPERATORS = Set("o1"),
     TAKERS = Set("a1"),
     TURN_OPS = TAKES_THE_TURN,
     WAIT_FOR_OPS = false,
@@ -38,7 +37,6 @@ module no_persist {
   import write_turn(
     DEVICES = Set("d1"),
     ADAPTER_DEVICE = Map("a1" -> "d1"),
-    OPERATORS = Set("o1"),
     TAKERS = Set("a1"),
     TURN_OPS = TAKES_THE_TURN,
     WAIT_FOR_OPS = true,
@@ -65,7 +63,6 @@ module no_confirm {
   import write_turn(
     DEVICES = Set("d1"),
     ADAPTER_DEVICE = Map("a1" -> "d1"),
-    OPERATORS = Set("o1"),
     TAKERS = Set("a1"),
     TURN_OPS = TAKES_THE_TURN,
     WAIT_FOR_OPS = true,
@@ -161,7 +158,6 @@ module no_popup_stop {
   import write_turn(
     DEVICES = Set("d1"),
     ADAPTER_DEVICE = Map("a1" -> "d1"),
-    OPERATORS = Set("o1"),
     TAKERS = Set("a1"),
     TURN_OPS = TAKES_THE_TURN,
     WAIT_FOR_OPS = true,
@@ -204,7 +200,6 @@ module no_unplug_count {
   import write_turn(
     DEVICES = Set("d1"),
     ADAPTER_DEVICE = Map("a1" -> "d1"),
-    OPERATORS = Set("o1"),
     TAKERS = Set("a1"),
     TURN_OPS = TAKES_THE_TURN,
     WAIT_FOR_OPS = true,
@@ -236,7 +231,6 @@ module late_version {
   import write_turn(
     DEVICES = Set("d1"),
     ADAPTER_DEVICE = Map("a1" -> "d1"),
-    OPERATORS = Set("o1"),
     TAKERS = Set("a1"),
     TURN_OPS = TAKES_THE_TURN,
     WAIT_FOR_OPS = true,
@@ -265,7 +259,6 @@ module take_answers_early {
   import write_turn(
     DEVICES = Set("d1"),
     ADAPTER_DEVICE = Map("a1" -> "d1", "a2" -> "d1"),
-    OPERATORS = Set("o1"),
     TAKERS = Set("a2"),
     TURN_OPS = TAKES_THE_TURN,
     WAIT_FOR_OPS = true,
@@ -292,7 +285,6 @@ module take_is_passed {
   import write_turn(
     DEVICES = Set("d1"),
     ADAPTER_DEVICE = Map("a1" -> "d1", "a2" -> "d1"),
-    OPERATORS = Set("o1"),
     TAKERS = Set("a2"),
     TURN_OPS = TAKES_THE_TURN,
     WAIT_FOR_OPS = true,
@@ -305,11 +297,11 @@ module take_is_passed {
     NOBODY_PASSES_A_TAKE = false,
   ).* from "./write_turn"
 
-  run leaseOfTheCliPassesTheTakerTest =
+  run leaseOfAnotherPassesTheTakerTest =
     init
       .then(take("a2"))
       .then(takeEnd("d1"))
-      .then(leaseOpenOn("o1", "d1"))
+      .then(leaseOpen("a1"))
       .expect(not(nobodyPassesATaker))
 }
 
@@ -318,7 +310,6 @@ module chosen {
   import write_turn(
     DEVICES = Set("d1"),
     ADAPTER_DEVICE = Map("a1" -> "d1", "a2" -> "d1"),
-    OPERATORS = Set("o1"),
     TAKERS = Set("a1", "a2"),
     TURN_OPS = TAKES_THE_TURN,
     WAIT_FOR_OPS = true,
@@ -383,11 +374,11 @@ module chosen {
       .then(reconcileStart("d1"))
       .fail()
 
-  run noLeaseOfTheCliPassesATakeTest =
+  run noLeaseOfAnotherPassesATakeTest =
     init
       .then(take("a1"))
       .then(takeEnd("d1"))
-      .then(leaseOpenOn("o1", "d1"))
+      .then(leaseOpen("a2"))
       .fail()
 
   run aTakerTakesItFromAnotherTest =
@@ -573,12 +564,6 @@ module chosen {
       .then(shellEnd("d1"))
       .expect(devices.get("d1").turn == Idle)
 
-  run operatorWritesInItsLeaseTest =
-    init
-      .then(leaseOpenOn("o1", "d1"))
-      .then(opStartOn("o1", "d1"))
-      .expect(oneWriter and writersHoldTurn)
-
   run shellWaitsForLeaseTest =
     init
       .then(leaseOpen("a1"))
@@ -594,7 +579,7 @@ module chosen {
   run leaseWaitsForShellTest =
     init
       .then(shellStart("d1"))
-      .then(leaseOpenOn("o1", "d1"))
+      .then(leaseOpen("a1"))
       .fail()
 
   run shellWaitsForStopTest =
@@ -624,19 +609,6 @@ module chosen {
     init
       .then(leaseOpen("a1"))
       .then(requestedRun("d1"))
-      .fail()
-
-  run operatorLeaseWaitsForAdapterTest =
-    init
-      .then(leaseOpen("a1"))
-      .then(leaseOpenOn("o1", "d1"))
-      .fail()
-
-  run adapterLeaseWaitsForOperatorTest =
-    init
-      .then(leaseOpenOn("o1", "d1"))
-      .then(opStartOn("o1", "d1"))
-      .then(leaseOpen("a1"))
       .fail()
 
   run seenRunsOnItsReadTest =
@@ -784,14 +756,6 @@ module chosen {
       .then(unplug("d1"))
       .then(plug("d1"))
       .then(seenStart("a1"))
-      .fail()
-
-  run operatorLeaseRestoresLikeAnAdaptersTest =
-    init
-      .then(leaseOpenOn("o1", "d1"))
-      .then(opStartOn("o1", "d1"))
-      .then(leaseClose("d1"))
-      .then(drainDone("d1"))
       .fail()
 
   run popupTapThenItsWriteTest =
@@ -967,31 +931,6 @@ module chosen {
       .then(reconcileStart("d1"))
       .expect(oneWriter and holdKeepsOthersOut)
 
-  run operatorLeasePassesAHoldAndEndsItTest =
-    init
-      .then(readStart("a1"))
-      .then(readEnd("d1"))
-      .then(leaseOpenOn("o1", "d1"))
-      .expect(devices.get("d1").turn == Leased("o1") and devices.get("d1").hold == NoHold)
-
-  run operatorLeaseWaitsForTheOpOfAHoldTest =
-    init
-      .then(readStart("a1"))
-      .then(leaseOpenOn("o1", "d1"))
-      .fail()
-
-  run writeAfterAnOperatorsLeaseIsRefusedTest =
-    init
-      .then(readStart("a1"))
-      .then(readEnd("d1"))
-      .then(leaseOpenOn("o1", "d1"))
-      .then(opStartOn("o1", "d1"))
-      .then(opEndOn("o1", "d1"))
-      .then(leaseCloseWithoutRestore("d1"))
-      .then(drainDone("d1"))
-      .then(seenStart("a1"))
-      .fail()
-
   run ownLeaseTakesTheHoldTest =
     init
       .then(readStart("a1"))
@@ -1027,12 +966,6 @@ module chosen {
       .then(leaseAsk("a2"))
       .expect(devices.get("d1").asking == Set() and refusedOnlyWhileUsed)
 
-  run askIsRefusedInALeaseOfAnOperatorTest =
-    init
-      .then(leaseOpenOn("o1", "d1"))
-      .then(leaseAsk("a2"))
-      .expect(devices.get("d1").asking == Set() and refusedOnlyWhileUsed)
-
   run askWaitsForARunAndOpensTest =
     init
       .then(reconcileStart("d1"))
@@ -1064,7 +997,7 @@ module chosen {
 
   run askWaitsForTheRestoreAfterAnothersLeaseTest =
     init
-      .then(leaseOpenOn("o1", "d1"))
+      .then(leaseOpen("a1"))
       .then(leaseClose("d1"))
       .then(leaseAsk("a2"))
       .then(restoreStart("d1"))
@@ -1086,7 +1019,7 @@ module chosen {
       .then(reconcileStart("d1"))
       .then(leaseAsk("a2"))
       .then(reconcileEnd("d1"))
-      .then(leaseOpenOn("o1", "d1"))
+      .then(leaseOpen("a1"))
       .expect(devices.get("d1").asking == Set() and refusedOnlyWhileUsed)
 
   run ownHoldRefusesNoAskTest =
@@ -1111,7 +1044,6 @@ module as_today {
   import write_turn(
     DEVICES = Set("d1"),
     ADAPTER_DEVICE = Map("a1" -> "d1"),
-    OPERATORS = Set("o1"),
     TAKERS = Set("a1"),
     TURN_OPS = Set("device.reconcile", "lease.open"),
     WAIT_FOR_OPS = true,
@@ -1128,13 +1060,6 @@ module as_today {
     init
       .then(leaseOpen("a1"))
       .then(opStart("a1"))
-      .then(shellStart("d1"))
-      .expect(not(oneWriter))
-
-  run shellBesideOperatorLeaseOpTest =
-    init
-      .then(leaseOpenOn("o1", "d1"))
-      .then(opStartOn("o1", "d1"))
       .then(shellStart("d1"))
       .expect(not(oneWriter))
 
