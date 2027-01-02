@@ -676,7 +676,7 @@ class Disk(Dialing):
         self.shows(phone, asked, "dialing")
         await placing
         await self.stop()
-        await self.door.aclose()
+        await self.gateway.aclose()
         self.free_the_disk()
         self.store.close()
         self.assertEqual(self.state_on_disk(self.after_a_crash()), [("placed",)])

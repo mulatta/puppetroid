@@ -9,7 +9,6 @@ from unittest import mock
 from fakepicture import front, shot
 from fakescreen import DUMP, INFO, PACKAGE, SHOP
 from test_mcp import LINES, UNCHECKED, WRITES, Served, envelope
-from test_seen import DECLARED
 
 from puppetroid import socket as socket_module
 
@@ -20,7 +19,7 @@ PARTS = CONTRACT["parts"]
 
 
 class Tools(Served):
-    async def test_the_adapter_lists_the_tools_the_contract_lists(self):
+    async def test_the_gateway_lists_the_tools_the_contract_lists(self):
         listed = (await self.rpc("tools/list"))["result"]
         self.assertEqual(listed, {"tools": CONTRACT["tools"]})
         _, modern = await self.modern("tools/list")
@@ -92,10 +91,7 @@ class Form:
 class Answers(Served):
     async def asyncSetUp(self):
         await super().asyncSetUp()
-        capturing = json.loads(json.dumps(DECLARED))
-        capturing["adapters"]["agent"]["capture"] = [PACKAGE]
-        self.config.write_text(json.dumps(capturing))
-        self.assertTrue(self.owner.load(), self.owner.config_error)
+        self.declare({"capture": [PACKAGE]})
         self.phone.answers |= {"scrollTo": True, "swipe": True, "deviceInfo": INFO}
         self.phone.answers |= {"front": front(), "capture": shot()}
         self.forms = {
@@ -166,14 +162,9 @@ class Answers(Served):
         self.phone.answers["waitForWindowUpdate"] = False
         await self.answer("nodes")
 
-        limited = json.loads(json.dumps(DECLARED))
-        limited["adapters"]["agent"] = {
-            "device": "phone",
-            "user": "agent",
-            "apps": ["org.example.shop"],
-        }
-        self.config.write_text(json.dumps(limited))
-        self.assertTrue(self.owner.load(), self.owner.config_error)
+        self.declare({"apps": ["org.example.shop"]})
+        hidden = await self.rpc("tools/call", name="nodes", arguments={})
+        self.screen = hidden["result"]["content"][0]["text"][7:12]
         await self.answer("press", key="home")
 
         self.assertEqual(self.reached.keys(), PARTS.keys())

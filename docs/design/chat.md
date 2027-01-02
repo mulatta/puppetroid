@@ -916,7 +916,7 @@ of the API, and every chat service has it. The operator opens a chat to an agent
 with `chats allow <chat> --read <client>`, or with `--send <client>` to let
 it answer.
 
-The protocol is [the one of the MCP adapter](mcp.md#the-mcp-adapter): one JSON
+The protocol is [the one of the gateway](mcp.md): one JSON
 answer for each POST, no session, and the versions 2024-11-05 to 2026-07-28. A
 request without a known token gets 401, and one with an `Origin` header gets 403.
 [`contract/public/chat-mcp.json`](../../contract/public/chat-mcp.json) lists the

@@ -1,10 +1,10 @@
 import asyncio
 import base64
-import contextlib
 import hashlib
-import io
 import json
 import re
+import socket
+import threading
 import unittest
 import urllib.error
 import urllib.request
@@ -25,17 +25,23 @@ from fakescreen import (
     hierarchy,
     row,
 )
-from test_popups import CLOSE, WRITE, cover
+from test_popups import CLOSE, RULE, WRITE, cover
 from test_seen import DECLARED, Seen
 
-from puppetroid import cli, mcp
+from puppetroid import screens as screens_module
 from puppetroid import socket as socket_module
+from puppetroid.gateway import Server
+from puppetroid.mcp import NO_SCREEN
 
 TOKEN = "a" * 64
 OTHER = "b" * 64
-CLIENTS = {
-    "alice": hashlib.sha256(TOKEN.encode()).digest(),
-    "bob": hashlib.sha256(OTHER.encode()).digest(),
+CLIENTS: dict[str, dict[str, Any]] = {
+    name: {
+        "tokenHash": f"sha256:{hashlib.sha256(token.encode()).hexdigest()}",
+        "device": "phone",
+        "apps": "all",
+    }
+    for name, token in (("alice", TOKEN), ("bob", OTHER))
 }
 LINES = [
     'text "장보기"',
@@ -186,16 +192,36 @@ class Served(Seen):
     async def asyncSetUp(self):
         await super().asyncSetUp()
         self.phone.answers["waitForWindowUpdate"] = False
-        self.users.connect_as("agent")
-        self.server = await asyncio.to_thread(
-            mcp.serve, "agent", ("127.0.0.1", 0), CLIENTS, self.socket
+        self.users.uids["gateway"] = self.users.stranger + 2
+        self.enterContext(mock.patch.object(socket_module, "peer_uid", self.peer_uid))
+        self.declare()
+        self.clients = self.socket.with_name("client.sock")
+        listening = await socket_module.listen(
+            self.owner, self.clients, socket_module.ClientConnection
         )
-        self.addCleanup(self.server.server_close)
-        self.addCleanup(self.server.close)
-        self.addCleanup(self.server.shutdown)
-        self.port = self.server.server_address[1]
+        self.addAsyncCleanup(listening.wait_closed)
+        self.addCleanup(listening.close)
+        self.port = self.open_gateway()
         self.ids = 0
         self.screens: dict[str, str] = {}
+
+    def peer_uid(self, sock: socket.socket) -> int:
+        if sock.getsockname() == str(self.clients):
+            return self.users.uids["gateway"]
+        return self.users.peer_uid(sock)
+
+    def declare(self, rights: dict[str, Any] | None = None, **config: Any) -> None:
+        clients = {name: given | (rights or {}) for name, given in CLIENTS.items()}
+        declared = DECLARED | {"gateway": "gateway", "clients": clients} | config
+        self.config.write_text(json.dumps(declared))
+        self.assertTrue(self.owner.load(), self.owner.config_error)
+
+    def open_gateway(self) -> int:
+        server = Server(("127.0.0.1", 0), self.clients)
+        self.addCleanup(server.server_close)
+        threading.Thread(target=server.serve_forever, daemon=True).start()
+        self.addCleanup(server.shutdown)
+        return server.server_address[1]
 
     async def post(
         self, body: Any, token: str | None = TOKEN, **headers: str
@@ -333,15 +359,6 @@ class Transport(Served):
             {"jsonrpc": "2.0", "id": 1, "method": "ping"}, **{"Content-Length": "x"}
         )
         self.assertEqual(status, 400)
-
-    async def test_a_stopped_adapter_closes_its_event_loop(self):
-        server = await asyncio.to_thread(
-            mcp.serve, "agent", ("127.0.0.1", 0), CLIENTS, self.socket
-        )
-        await asyncio.to_thread(server.shutdown)
-        await asyncio.to_thread(server.close)
-        server.server_close()
-        self.assertTrue(server.link.loop.is_closed())
 
 
 class Stateless(Served):
@@ -744,7 +761,7 @@ class Refs(Served):
         self.assertEqual(self.clicks(), [])
 
     async def test_a_dropped_ref_says_to_read_again_and_its_number_stays_unused(self):
-        self.enterContext(mock.patch.object(mcp, "REFS", 3))
+        self.enterContext(mock.patch.object(screens_module, "SCREENS", 1))
         await self.tool("nodes")
         self.phone.answers[DUMP] = OTHER_SCREEN
         _, text = await self.tool("nodes")
@@ -757,7 +774,11 @@ class Refs(Served):
         _, text = await self.tool("nodes")
         self.assertEqual(
             [line for line in text.splitlines() if "[" in line],
-            ['button "지우기" [5]', 'button "지우기" [2]', "textbox [3] hint=new_item"],
+            [
+                re.sub(r"\d+(?=\])", lambda ref: str(int(ref[0]) + 4), line)
+                for line in LINES
+                if "[" in line
+            ],
         )
 
     async def test_a_ref_never_shown_acts_on_nothing(self):
@@ -895,6 +916,14 @@ class Deltas(Served):
         self.assertEqual(unnumbered(text), f"done. {unnumbered(AT_REST)}")
         self.assertEqual(re.findall(r"\[(\d+)\]", text), ["4", "5", "6"])
 
+    async def test_another_app_with_a_like_screen_shows_it_whole(self):
+        dump = texts(numbered(30, 0))
+        self.phone.answers[DUMP] = dump
+        await self.tool("nodes")
+        self.after_write(dump.replace(PACKAGE, "org.example.other"))
+        _, text = await self.tool("click", text=numbered(30, 0)[1])
+        self.assertIn(AT_REST.splitlines()[0], text)
+
     async def test_a_write_after_a_read_within_a_node_shows_the_whole_screen(self):
         await self.tool("nodes", within={"description": "둘째 줄"})
         error, text = await self.tool("click", ref=1)
@@ -1018,7 +1047,7 @@ class Screens(Served):
         self.phone.hold("click")
         await self.lose("click", screen=self.screens[""], **ROW)
         self.phone.release()
-        await self.ended("alice:0")
+        await self.ended("mcp:0")
         error, text = await self.tool("click", **ROW)
         self.assertTrue(error)
         self.assertIn("nodes", text)
@@ -1046,6 +1075,14 @@ class Screens(Served):
         )
         self.assertEqual(sorted(error for error, _ in answers), [False, True])
         self.assertEqual(len(self.clicks()), 1)
+
+    async def test_a_write_without_a_screen_is_told_to_read_whatever_else_lacks(self):
+        for tool in sorted(WRITES):
+            for given in ({}, {"screen": None}, {"screen": 5}, {"full": "yes"}):
+                with self.subTest(tool=tool, given=given):
+                    said = await self.raw(tool, **given)
+                    self.assertEqual(said, (True, NO_SCREEN))
+        self.assertEqual(self.clicks(), [])
 
     async def test_a_conversation_that_read_no_screen_writes_nothing(self):
         await self.tool("nodes", talk="one")
@@ -1115,24 +1152,14 @@ class Screens(Served):
         error, _ = await self.tool("click", talk="bob", token=OTHER, **ROW)
         self.assertFalse(error)
 
-    async def test_a_screen_from_before_a_restart_of_the_adapter_writes_nothing(self):
+    async def test_a_screen_and_its_refs_hold_behind_another_gateway(self):
         await self.tool("nodes")
-        server = await asyncio.to_thread(
-            mcp.serve, "agent", ("127.0.0.1", 0), CLIENTS, self.socket
-        )
-        self.addCleanup(server.server_close)
-        self.addCleanup(server.close)
-        self.addCleanup(server.shutdown)
-        self.port = server.server_address[1]
-        await self.tool("nodes", talk="new")
-        error, text = await self.tool("click", **ROW)
-        self.assertTrue(error)
-        self.assertIn("nodes", text)
-        self.assertEqual(self.clicks(), [])
-        self.assertNotEqual(self.screens[""], self.screens["new"])
+        self.port = self.open_gateway()
+        self.assertEqual(await self.tool("click", ref=2), (False, f"done. {SAME}"))
+        self.assertEqual(self.clicks(), [("click", [280, 128, 100])])
 
     async def test_a_screen_dropped_from_the_table_writes_nothing(self):
-        self.enterContext(mock.patch.object(mcp, "SCREENS", 2))
+        self.enterContext(mock.patch.object(screens_module, "SCREENS", 2))
         for talk in ("first", "second", "third"):
             await self.tool("nodes", talk=talk)
         error, text = await self.tool("click", talk="first", **ROW)
@@ -1152,7 +1179,7 @@ class Screens(Served):
 
 
 class Tools(Served):
-    async def test_each_tool_call_is_one_record_of_the_adapter_with_its_id(self):
+    async def test_each_tool_call_is_one_record_of_the_client_with_its_id(self):
         done = (False, f"done. {SAME}")
         await self.tool("nodes")
         self.assertEqual(await self.tool("click", **ROW), done)
@@ -1172,12 +1199,11 @@ class Tools(Served):
         ops = [
             (record["op"], record["peer"], record.get("ref"))
             for record in self.recorded.records()
-            if record.get("op")
+            if record.get("op") not in (None, "hello")
         ]
         self.assertEqual(
             [op for op, _, _ in ops],
             [
-                "hello",
                 "screen.read",
                 "input.tap",
                 "screen.read",
@@ -1189,10 +1215,8 @@ class Tools(Served):
                 "screen.wait",
             ],
         )
-        self.assertEqual({peer for _, peer, _ in ops}, {"adapter:agent"})
-        self.assertEqual(
-            [ref for _, _, ref in ops[1:]], [f"alice:{n}" for n in range(1, 10)]
-        )
+        self.assertEqual({peer for _, peer, _ in ops}, {"client:alice"})
+        self.assertEqual([ref for _, _, ref in ops], [f"mcp:{n}" for n in range(1, 10)])
 
     async def test_wait_idle_says_whether_the_screen_came_to_rest_and_is_no_read(self):
         for changing, said in ((False, "at rest"), (True, "still changing")):
@@ -1220,7 +1244,7 @@ class Tools(Served):
             [r["op"] for r in ops], ["screen.read", "input.tap", "input.key"]
         )
         self.assertEqual([r["args"]["then"] for r in ops[1:]], ["read", "read"])
-        self.assertEqual(ops[2]["args"]["seen"], ops[1]["args"]["seen"] + 1)
+        self.assertEqual([r["saw"] for r in ops[1:]], [r["id"] for r in ops[:2]])
 
     async def test_a_screen_still_changing_after_a_write_says_so(self):
         self.enterContext(mock.patch("puppetroid.adapter.request.REST", 1))
@@ -1277,9 +1301,7 @@ class Tools(Served):
         self.assertEqual(await self.tool("click", **ROW), (False, f"done. {SAME}"))
 
     async def test_nobody_comes_between_two_calls_until_the_agent_is_done(self):
-        held = {"devices": {"phone": {"holdIdle": 30}}}
-        self.config.write_text(json.dumps(DECLARED | held))
-        self.assertTrue(self.owner.load(), self.owner.config_error)
+        self.declare(devices={"phone": {"holdIdle": 30}})
         await self.tool("nodes")
         other = await self.adapter()
         opens = self.start(other, "lease.open")
@@ -1292,10 +1314,12 @@ class Tools(Served):
         self.assertTrue((await opens)["ok"])
         ops = [r for r in self.recorded.records() if r.get("op") == "screen.done"]
         self.assertEqual([r["result"] for r in ops], ["ok", "ok"])
-        self.assertTrue(all(r["ref"].startswith("alice:") for r in ops))
+        self.assertEqual({r["peer"] for r in ops}, {"client:alice"})
 
     async def test_a_write_behind_a_known_popup_names_it_and_shows_the_screen(self):
         cover(self)
+        popups = {PACKAGE: {"notice": RULE}}
+        self.declare(devices={"phone": {"holdIdle": 0, "popups": popups}})
         await self.tool("nodes")
         error, text = await self.tool("click", **ROW)
         self.assertTrue(error)
@@ -1354,7 +1378,7 @@ class Tools(Served):
         )
         scrolls = [r for r in self.recorded.records("op") if r["op"] == "screen.scroll"]
         self.assertEqual(len(scrolls), 2)
-        self.assertTrue(all("seen" in r["args"] for r in scrolls))
+        self.assertTrue(all("screen" in r["args"] for r in scrolls))
 
     async def test_a_scroll_sideways_tells_the_server_so(self):
         self.phone.answers["scrollTo"] = True
@@ -1387,7 +1411,7 @@ class Tools(Served):
         self.assertEqual(swipes, [[304, 80, 256, 80, 60], [160, 384, 160, 96, 60]])
         records = [r for r in self.recorded.records("op") if r["op"] == "input.swipe"]
         self.assertEqual([r["args"]["direction"] for r in records], ["left", "up"])
-        self.assertTrue(all("seen" in r["args"] for r in records))
+        self.assertTrue(all("screen" in r["args"] for r in records))
 
     async def test_a_swipe_needs_a_read_and_a_direction(self):
         self.phone.answers["swipe"] = True
@@ -1464,14 +1488,7 @@ SECRET = "비밀 설정"
 class Limited(Served):
     async def asyncSetUp(self):
         await super().asyncSetUp()
-        declared = json.loads(json.dumps(DECLARED))
-        declared["adapters"]["agent"] = {
-            "device": "phone",
-            "user": "agent",
-            "apps": [PACKAGE],
-        }
-        self.config.write_text(json.dumps(declared))
-        self.assertTrue(self.owner.load(), self.owner.config_error)
+        self.declare({"apps": [PACKAGE]})
         self.listed()
 
     def show(self, dump: str, package: str) -> None:
@@ -1570,41 +1587,5 @@ class Limited(Served):
         )
 
 
-class Command(unittest.TestCase):
-    def test_the_command_reads_its_address_and_its_clients(self):
-        parser, _, shown = cli._parser()
-        digest = "sha256:" + CLIENTS["alice"].hex()
-        args = parser.parse_args(
-            [
-                "adapter-mcp",
-                "agent",
-                "--listen",
-                "[::1]:7442",
-                "--client",
-                f"alice={digest}",
-            ]
-        )
-        self.assertEqual(
-            (args.adapter, args.listen, args.clients),
-            ("agent", ("::1", 7442), [("alice", CLIENTS["alice"])]),
-        )
-        self.assertNotIn("adapter-mcp", shown)
-
-    def test_a_client_without_a_hash_is_refused(self):
-        parser, _, _ = cli._parser()
-        for client in ("alice", "alice=sha256:00", "=sha256:" + "0" * 64):
-            with (
-                self.subTest(client=client),
-                self.assertRaises(SystemExit),
-                contextlib.redirect_stderr(io.StringIO()),
-            ):
-                parser.parse_args(
-                    [
-                        "adapter-mcp",
-                        "agent",
-                        "--listen",
-                        "127.0.0.1:1",
-                        "--client",
-                        client,
-                    ]
-                )
+if __name__ == "__main__":
+    unittest.main()

@@ -258,7 +258,7 @@ async def _next(news: asyncio.Queue[View | None]) -> bytes | None:
 
 
 @dataclass(frozen=True)
-class Door:
+class Gateway:
     server: web.Server
     known: set[web.RequestHandler]
 
@@ -274,11 +274,11 @@ class Door:
 @dataclass(eq=False)
 class Listener:
     server: asyncio.Server | None = None
-    door: Door | None = None
+    gateway: Gateway | None = None
 
     def __call__(self) -> web.RequestHandler:
-        assert self.door is not None
-        return self.door()
+        assert self.gateway is not None
+        return self.gateway()
 
     @asynccontextmanager
     async def serving(self, api: Api) -> AsyncGenerator[int]:
@@ -291,7 +291,7 @@ class Listener:
         )
         await runner.setup()
         assert runner.server is not None
-        self.door = Door(runner.server, api.known)
+        self.gateway = Gateway(runner.server, api.known)
         try:
             await self.server.start_serving()
             yield self.server.sockets[0].getsockname()[1]

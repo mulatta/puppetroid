@@ -105,7 +105,7 @@ class Config:
     output_bytes: int = OUTPUT_BYTES
     clients: dict[str, Client] = field(default_factory=dict)
     tokens: dict[str, bytes] = field(default_factory=dict)
-    door: str | None = None
+    gateway: str | None = None
 
 
 def _choice[T: str](value: Any, choices: tuple[T, ...], where: str) -> T:
@@ -613,7 +613,7 @@ def parse_config(value: Any, environ: Mapping[str, str] = os.environ) -> Config:
         isinstance(user, str) and user for user in operators
     ):
         raise ConfigError("operators: expected a list of user names")
-    door = top.get("door")
+    gateway = top.get("gateway")
     clients, tokens = _clients(top.get("clients", {}), devices)
     return Config(
         devices,
@@ -634,7 +634,7 @@ def parse_config(value: Any, environ: Mapping[str, str] = os.environ) -> Config:
         _kept_bytes(kept.get("outputBytes", OUTPUT_BYTES), "audit.outputBytes"),
         clients,
         tokens,
-        None if door is None else _string(door, "door"),
+        None if gateway is None else _string(gateway, "gateway"),
     )
 
 

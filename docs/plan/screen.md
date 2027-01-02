@@ -3,7 +3,7 @@
 An operator drives a phone from a script, and an agent drives it through MCP.
 Both go through the owner's ops as an adapter does: each call is one op and one
 audit record. The design describes what is built: [Run](../design/cli.md#run),
-[the MCP adapter](../design/mcp.md#the-mcp-adapter),
+[MCP through the gateway](../design/mcp.md),
 [Phone ops](../design/screen.md#phone-ops), and the contract in `contract/public/owner.json`.
 [The decisions behind it](../design/screen.md#decisions) stand with the design.
 This plan holds the ops that scripts still miss and the tasks that are left. See [the roadmap](roadmap.md) for its place among the
@@ -75,5 +75,5 @@ These methods of the server on the phone stay unused:
 - **A limit on dangerous actions.** See "What an adapter may touch" in the
   [open decisions](open-decisions.md#open-decisions).
 - **A screen read in parts.** A read could name the regions of a screen, and a
-  second one open a region or a list item. The budget of the MCP adapter's answer
+  second one open a region or a list item. The budget of an answer over MCP
   and `nodes` `within` cover most of it, so nobody plans it now.

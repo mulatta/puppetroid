@@ -285,7 +285,7 @@ class Owner:
         self.captures: dict[tuple[Holder, str], Kept] = {}
         self.clients: dict[str, Client] = {}
         self.tokens: dict[str, bytes] = {}
-        self.door: str | None = None
+        self.gateway: str | None = None
         self.client_connections: set[ClientConnection] = set()
         self.screens: dict[str, Screens] = {}
         self.popups: dict[str, tuple[Popup, ...]] = {}
@@ -324,7 +324,7 @@ class Owner:
                 os.getuid(),
                 self.uid_of,
                 config.operators,
-                config.door,
+                config.gateway,
             )
             helpers = helper.resolve_helpers(config.audio_links, peers, self.uid_of)
         except (OSError, ValueError, ConfigError) as e:
@@ -344,7 +344,7 @@ class Owner:
         }
         self.clients = config.clients
         self.tokens = config.tokens
-        self.door = config.door
+        self.gateway = config.gateway
         self.lease_timeouts = config.lease_timeouts
         self.share_bytes = config.share_bytes
         self.popups = config.popups
@@ -1441,8 +1441,8 @@ async def serve(config: Path, interval: int, adapters_group: str | None) -> int:
     if adapters_group is not None:
         admit(runtime / "owner.sock", adapters_group)
     clients = await listen(owner, runtime / "client.sock", ClientConnection)
-    if owner.door is not None:
-        admit(runtime / "client.sock", owner.door)
+    if owner.gateway is not None:
+        admit(runtime / "client.sock", owner.gateway)
     helpers = await helper.listen(owner, runtime / "audio.sock")
     adb_dir = runtime / "adb"
     adb_dir.mkdir(mode=0o700, exist_ok=True)

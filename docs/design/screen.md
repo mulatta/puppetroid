@@ -398,8 +398,8 @@ These limits remain:
 - **An agent that never rests.** After each `holdTimeout` whoever waits goes first, and
   then the next hold begins. A lease with `unless_in_use` does not wait, so it is refused
   for as long as the agent works.
-- **Several clients of one adapter.** They share its hold, and `screen.done` of one ends
-  it for all of them.
+- **Several conversations of one client.** They share its hold, and `screen.done` of one
+  ends it for all of them.
 
 ## An action in the write turn
 
@@ -496,8 +496,8 @@ Some apps draw their content without nodes. A map names no street and no pin, so
 selector reaches one. `screen.capture` returns a picture of the screen as a JPEG, and
 `input.tap` with `at` taps a point of that picture.
 
-The host names each app that an adapter may capture, in
-`screenMcp.capture` of the MCP adapter, or writes `"all"` for every app that the adapter
+The host names each app that a client may capture, in
+`puppetroid.clients.<name>.capture`, or writes `"all"` for every app that the client
 may use: each app of its list, or any app when it has the whole screen. The default is
 the empty list, and the right to use an app does not add the app to it. A picture
 shows more than the nodes do, and it goes to the provider of the agent's model. An
@@ -665,8 +665,10 @@ limited to the app of its old grant.
 
 ## The apps of an adapter
 
-An adapter with a list of `apps` in the owner's config reads and drives those
-apps and no other. It may run each phone op outside a lease with `seen`, as an
+An adapter or [a client](owner.md#the-client-socket) with a list of `apps` in the owner's
+config reads and drives those apps and no other. The NixOS module writes such a list for
+clients only, from `puppetroid.clients.<name>.apps`. What follows says adapter and holds for
+a client too, which names its screen in place of `seen` and opens no lease. It may run each phone op outside a lease with `seen`, as an
 adapter with the whole screen does, and it may open a lease, which names no
 grant. The status bar's shade, the settings, the launcher, a permission dialog and
 the dialog in which Android asks for an app to open a link are apps too. The
@@ -718,7 +720,7 @@ A server error on the way to a popup tells no adapter more than that it failed.
 A toast has no app. It is no part of the window in front, any app can show one over a
 listed app, and the server keeps the text of the last toast and not its app. The
 owner cannot tell whose text it is, so it refuses `screen.toast` to an adapter with
-a list. No tool of the MCP adapter reads a toast.
+a list. No MCP tool reads a toast.
 
 The list does not stop these:
 
@@ -869,7 +871,8 @@ Android version, or for a bug in a method that puppetroid calls.
 - **Scripts and agents never send shell commands.** What they need and the ops
   lack becomes an op. `puppetroid shell` is the operator's tool for looking at
   the phone and for repairs.
-- **MCP serves the screen, and no HTTP API does.** The chat API exists for chats.
+- **The network gets the ops as they are.** [The gateway](gateway.md) passes them on over HTTP,
+  and MCP is another form of the same ops. The chat API exists for chats.
 - **One function, one op.** No op runs several steps. A batch would be one record
   for many actions, and the permission of its weakest step would cover all.
 - **Two names for one thing.** Ops are `group.verb` on the wire (`app.start`,
@@ -882,18 +885,15 @@ Android version, or for a bug in a method that puppetroid calls.
   server runs. It also keeps [the screens of a
   client](owner.md#the-screens-of-a-client), because a client may come over a new
   connection with each request. It does not tell two conversations of one client apart.
-  The MCP adapter keeps the refs and the screens of its own clients, which share one
-  connection.
 - **The MCP tools take a point only of a picture.** A popup that closes on its own does
   not move the `version`, so a tap at its old point lands on what lies under it. That
   happened on a real phone and opened a web page. So a point counts the pixels of one
   picture, and the owner taps it only while
   [the windows are those of that picture](#a-tap-at-a-point-of-a-picture). For anything
   that a node names, the tools ask for the node.
-- **A ref takes the place of a node ID in the owner.** An earlier version of this
-  plan had node IDs in `screen.read`, valid for one `version`. The adapter's
-  refs name a node by its identity and need nothing of the owner. The `element` of a
-  client works in the same way, with the table in the owner.
+- **A number names a node by its identity.** An earlier version of this
+  plan had node IDs in `screen.read`, valid for one `version`. The `element` of a client,
+  which MCP shows as a ref, holds across the screens that show its node.
 
 ## What real apps do
 
@@ -906,7 +906,7 @@ views. They hold for scripts and for agents.
 - A web view does not say what is selected. No node had `selected` or `checked`
   after a choice, so read the next step that the choice opens.
 - A Jetpack Compose screen may leave out `clickable`. A button with neither a
-  name nor that flag has no line in the MCP adapter's list.
+  name nor that flag has no line in the answer of the MCP tool `nodes`.
 - A name can end in U+FFFD where the app drew an image. The app writes it.
 - A dialog can come seconds after the app started.
 - A flow can end at a login. A password must not go through `input.text`.

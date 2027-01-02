@@ -19,11 +19,10 @@ Bluetooth.
 | --- | --- | --- |
 | A CLI | `puppetroid plan` and `puppetroid apply` for the declaration, `puppetroid shell`, and `puppetroid run` for a script that drives the screen | [CLI](docs/design/cli.md) |
 | MCP | Tools that read and drive the screen, and tools for the chats that you allow | [The screen tools](docs/reference/mcp.md), [the chat tools](docs/reference/chat-mcp.md) |
-| HTTP | SMS and KakaoTalk as a chat API, and calls with their audio over a WebSocket | [The chat API](docs/reference/chat-api.md), [Run the call service](docs/guide/call-service.md) |
+| HTTP | SMS and KakaoTalk as a chat API, calls with their audio over a WebSocket, and the ops of the owner for a client with a token | [The chat API](docs/reference/chat-api.md), [Run the call service](docs/guide/call-service.md), [The API of the gateway](docs/reference/gateway-api.md) |
 
 This repository holds the adapters for SMS, for
-[KakaoTalk](src/puppetroid/adapter/kakaotalk/README.md), for calls, and for
-the screen. An adapter for another app can live in a repository of its own.
+[KakaoTalk](src/puppetroid/adapter/kakaotalk/README.md), and for calls. An adapter for another app can live in a repository of its own.
 [Write an adapter with a macro](docs/guide/write-an-adapter.md) builds a
 small one that drives an app's screen. A chat adapter starts from
 [the chat core](docs/design/chat.md) and serves the same chat API as the SMS
@@ -158,6 +157,7 @@ lists every option.
 
 ```text
 consumer --MCP or HTTP--> adapter --+
+client ----MCP or HTTP--> gateway -----+
                                     +--> owner --adb over USB--> phone
 operator --CLI----------------------+
 
@@ -169,7 +169,9 @@ owner <--> audio helper <--> BlueALSA <--Bluetooth, the audio of a call--> phone
 | Owner | `puppetroid serve`, one process for each host. While it runs, every operation of puppetroid on the phone goes through it. It lets one party at a time write the phone, and it records each request in the audit |
 | Audio helper | `puppetroid-audio`, on a host that answers calls. It keeps the Bluetooth link to the phone as the owner wants it, and moves the audio of a call between the owner and BlueALSA, which holds the audio connection to the phone |
 | Adapter | A program that knows one app or one channel, such as SMS, and serves it as an API. It runs as a user of its own and reaches the phone through the owner's socket only |
+| Gateway | `puppetroid gateway`, which opens one network port for the clients and passes each request with its token to the owner |
 | Consumer | A bot or an agent that uses the API of an adapter. It never reaches the phone |
+| Client | A person or an agent that works on the phone itself, with a token. The host says which apps and ops the token opens |
 | Operator | A person who works on the phone through the CLI |
 
 The owner reads the phone at an interval, compares it with the declaration,

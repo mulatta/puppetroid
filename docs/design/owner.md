@@ -212,7 +212,9 @@ A request that breaks the owner's own code, such as an answer of the phone
 that does not decode, gets the error `the owner failed:` and the name of the
 exception's class. The exception's text goes only to the owner's log. A write
 may have run before that error, so its caller reads the screen before it
-repeats the write.
+repeats the write. A request whose arguments cannot be recorded, such as a
+selector that is nested 2000 deep, gets the same error and a record without
+arguments.
 
 [The reference of the owner's ops](../reference/owner.md) lists `hello`,
 `device.wait_ready`, the ops on notifications, `health.report` and the lease
@@ -318,16 +320,15 @@ host names it in [`puppetroid.clients`](../reference/options.md) with its phone,
 the hash of its token and its rights. Clients send the same ops as adapters, in
 the same lines, over a socket of their own, `/run/puppetroid/client.sock`.
 
-Only the user `puppetroid-door` can open this socket. The owner closes a
-connection of any other user, root included. The door is the planned service
-that takes the requests of the clients from the network. See
-[the plan](../plan/client-tokens.md). The user is no adapter and no operator, so
+Only the user `puppetroid-gateway` can open this socket. The owner closes a
+connection of any other user, root included. [The gateway](gateway.md) runs as it and
+brings the requests of the clients from the network. The user is no adapter and no operator, so
 `owner.sock` refuses it.
 
 A connection belongs to one client, after `hello` with `token` and `protocol`.
 Before that the owner answers no other op. It compares the hash of the token
 with each hash of the config in constant time. A token that no client has gets
-an error with the `reason` `unknown_token`. The door is to open a connection for
+an error with the `reason` `unknown_token`. The gateway opens a connection for
 each request, so the owner keeps nothing of a client on its connection. The
 client's [hold](screen.md#the-hold-of-an-agent) and [the screens that it
 got](#the-screens-of-a-client) stay when the connection closes.
@@ -397,8 +398,8 @@ that the audit did not keep, is none of them:
   what the client saw. That record becomes the `saw` of the write.
 - The number of each node that acts, its `element`. A write names a node by
   `element` in place of `selector`. The owner turns the number into a selector that
-  named this node alone on the screen that showed it, as [the MCP
-  adapter](mcp.md#the-mcp-adapter) does for its refs. A node keeps its number while one
+  named this node alone on the screen that showed it. MCP shows this number as
+  [the ref of the node](mcp.md). A node keeps its number while one
   of the 64 screens shows it, and a number never goes to another node. So a number of an
   earlier screen still finds its node. Two reads that overlap may number one node twice,
   and both numbers find it.

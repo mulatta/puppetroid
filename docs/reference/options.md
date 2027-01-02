@@ -356,8 +356,7 @@ string
 
 
 Adapters by name\. The module runs an adapter whose
-` chat.enable `, ` calls.enable `, or
-` screenMcp.enable ` is set\. Any other
+` chat.enable ` or ` calls.enable ` is set\. Any other
 adapter’s own module defines its service\.
 
 
@@ -374,8 +373,8 @@ attribute set of (submodule)
 ```
 
 *Declared by:*
+ - [nix/modules/gateway\.nix](../../nix/modules/gateway.nix)
  - [nix/modules/adapters/sms\.nix](../../nix/modules/adapters/sms.nix)
- - [nix/modules/adapters/screen-mcp\.nix](../../nix/modules/adapters/screen-mcp.nix)
  - [nix/modules/adapters/chat\.nix](../../nix/modules/adapters/chat.nix)
  - [nix/modules/adapters/calls\.nix](../../nix/modules/adapters/calls.nix)
  - [nix/modules/default\.nix](../../nix/modules/default.nix)
@@ -422,8 +421,8 @@ sandbox of a chat adapter\. Clients get the calls of each number
 that ` puppetroid-‹name› allow <number> ` allowed on this
 machine, and ` calls.others ` says what happens to the
 rest\. It needs the claim ` calls ` in ` claims `, and an
-adapter sets one of ` chat `, ` screenMcp ` and
-` calls `, or evaluation fails
+adapter sets one of ` chat ` and ` calls `, or
+evaluation fails
 \.
 
 
@@ -1337,8 +1336,7 @@ string
 What each macro of the adapter may do on the screen, by the
 macro’s name\. ` rights ` sets them from the adapter’s
 file, and an adapter without a file sets them here\. An
-adapter has grants, a list of apps or the whole screen, so
-grants beside ` screenMcp.apps ` or beside
+adapter has grants or the whole screen, so grants beside
 ` screen = true ` in ` requires ` fail evaluation and
 parsing\. The owner holds each lease of such an adapter to
 one grant, and refuses a tap or a text on any other ID, see
@@ -1482,8 +1480,7 @@ device options, such as
 merges it into the declaration of ` device `\. When the
 device and an adapter, or two adapters, give one item
 different values, evaluation fails\. An adapter gets the
-whole screen only when it sets ` screen = true ` here, as
-` screenMcp.apps ` does with ` "all" `, see
+whole screen only when it sets ` screen = true ` here, see
 [The socket](\.\./design/owner\.md\#the-socket)\.
 
 
@@ -1560,222 +1557,6 @@ null
 
 
 
-## puppetroid\.adapters\.\<name>\.screenMcp\.enable
-
-
-
-Whether to enable the adapter as an MCP server: the module runs
-` puppetroid adapter-mcp ‹name› ` from the puppetroid package as
-the service ` puppetroid-‹name› `, and makes its user\. An agent
-reads and drives the ` screenMcp.apps ` through its tools
-without a lease, and keeps the screen between two calls, see
-` puppetroid.devices.<name>.holdIdle `\. It and
-` chat.enable ` both name that service, so one adapter
-that sets both fails evaluation
-\.
-
-
-
-*Type:*
-boolean
-
-
-
-*Default:*
-
-```nix
-false
-```
-
-
-
-*Example:*
-
-```nix
-true
-```
-
-*Declared by:*
- - [nix/modules/adapters/screen-mcp\.nix](../../nix/modules/adapters/screen-mcp.nix)
-
-
-
-## puppetroid\.adapters\.\<name>\.screenMcp\.apps
-
-
-
-The packages of the apps that the agent may open, read and act
-on, or ` "all" ` for the whole screen\. The host has to choose,
-because an agent with the whole screen can read and write in a
-messenger whose chats another adapter keeps from it\. So
-evaluation fails while this is not set or is an empty list\. The
-settings, the launcher, the notification shade and a permission dialog
-are apps too\. While an app is in front that the list lacks, the
-agent can go home or open an app of the list, and it is not
-told which app that is\. The owner holds the adapter to the
-list, see
-[The apps of an adapter](\.\./design/screen\.md\#the-apps-of-an-adapter),
-which also says what a list does not stop\. Each app of the list
-adds ` apps.<package>.state = "installed" ` to
-` requires `, and ` "all" ` adds ` screen = true `\. The list
-holds for every client\. Two lists need two adapters\.
-
-
-
-*Type:*
-null or value “all” (singular enum) or list of string matching the pattern \[A-Za-z]\[A-Za-z0-9_]\*(\\\.\[A-Za-z]\[A-Za-z0-9_]\*)\*
-
-
-
-*Default:*
-none, and evaluation fails until it is set
-
-
-
-*Example:*
-
-```nix
-[
-  "com.example.shop"
-]
-```
-
-*Declared by:*
- - [nix/modules/adapters/screen-mcp\.nix](../../nix/modules/adapters/screen-mcp.nix)
-
-
-
-## puppetroid\.adapters\.\<name>\.screenMcp\.capture
-
-
-
-The packages of the apps that the agent may take a picture of
-and tap by a point of that picture, for an app that draws its
-content without nodes, such as a map\. ` "all" ` is every app
-that ` screenMcp.apps ` lets the agent use\. None by
-default, whatever ` screenMcp.apps ` holds,
-because a picture shows more than the nodes and goes to the
-provider of the agent’s model\. A notification that covers the
-app is in the picture too\. An app that
-` screenMcp.apps ` lacks fails evaluation\. See
-[A picture of the screen](\.\./design/screen\.md\#a-picture-of-the-screen)\.
-
-
-
-*Type:*
-value “all” (singular enum) or list of string matching the pattern \[A-Za-z]\[A-Za-z0-9_]\*(\\\.\[A-Za-z]\[A-Za-z0-9_]\*)\*
-
-
-
-*Default:*
-
-```nix
-[ ]
-```
-
-
-
-*Example:*
-
-```nix
-[
-  "com.example.map"
-]
-```
-
-*Declared by:*
- - [nix/modules/adapters/screen-mcp\.nix](../../nix/modules/adapters/screen-mcp.nix)
-
-
-
-## puppetroid\.adapters\.\<name>\.screenMcp\.clients
-
-
-
-The clients of the endpoint, by name\. The adapter keeps the refs
-and the screens it showed for each client\. Several conversations
-may share a client: each write names a screen that its own
-conversation got\. At least one client is declared, and a name
-matches ` [a-z][a-z0-9-]{0,31} `, or evaluation fails\.
-
-
-
-*Type:*
-attribute set of (submodule)
-
-
-
-*Default:*
-
-```nix
-{ }
-```
-
-*Declared by:*
- - [nix/modules/adapters/screen-mcp\.nix](../../nix/modules/adapters/screen-mcp.nix)
-
-
-
-## puppetroid\.adapters\.\<name>\.screenMcp\.clients\.\<name>\.tokenHash
-
-
-
-The SHA-256 hash of the client’s bearer token, made as for
-` chat.clients `\. Two clients do not share a hash,
-or evaluation fails\.
-
-
-
-*Type:*
-string matching the pattern sha256:\[0-9a-f]{64}
-
-
-
-*Example:*
-
-```nix
-"sha256:9f86d081884c7d659a2feaa0c55ad015a3bf4f1b2b0b822cd15d6c15b0f00a08"
-```
-
-*Declared by:*
- - [nix/modules/adapters/screen-mcp\.nix](../../nix/modules/adapters/screen-mcp.nix)
-
-
-
-## puppetroid\.adapters\.\<name>\.screenMcp\.listen
-
-
-
-The address and port of the MCP endpoint ` /mcp `, as
-` HOST:PORT `\. It has no TLS, so use an address that only the
-clients reach\. The module opens no firewall port\.
-
-
-
-*Type:*
-string matching the pattern \.+:\[0-9]+
-
-
-
-*Default:*
-
-```nix
-"127.0.0.1:7442"
-```
-
-
-
-*Example:*
-
-```nix
-"10.0.0.1:7442"
-```
-
-*Declared by:*
- - [nix/modules/adapters/screen-mcp\.nix](../../nix/modules/adapters/screen-mcp.nix)
-
-
-
 ## puppetroid\.adapters\.\<name>\.sms\.country
 
 
@@ -1823,11 +1604,10 @@ null
 
 The unix user that the adapter’s service runs as\. It is a
 fixed user, because the owner looks it up by name\. With
-` chat.enable `, ` screenMcp.enable ` or
-` calls.enable ` the module declares it, and otherwise
-the host does\. The module adds it to the group
+` chat.enable ` or ` calls.enable ` the module
+declares it, and otherwise the host does\. The module adds it to the group
 ` puppetroid-adapters `, whose members may open the owner’s
-socket\. It is not ` root `, ` puppetroid ` or ` puppetroid-door `, and two adapters do
+socket\. It is not ` root `, ` puppetroid ` or ` puppetroid-gateway `, and two adapters do
 not share one, or evaluation fails\.
 
 
@@ -2036,9 +1816,8 @@ integer of at least 10000000
 
 The persons and agents that work on a phone with a token, by name\. The
 owner holds each to its rights, see
-[The client socket](\.\./design/owner\.md\#the-client-socket)\. Only the
-user ` puppetroid-door ` can open that socket, and no service runs as
-that user yet\. A name matches ` [a-z][a-z0-9-]{0,31} `, or evaluation
+[The client socket](\.\./design/owner\.md\#the-client-socket)\. They come in
+through ` puppetroid.gateway `\. A name matches ` [a-z][a-z0-9-]{0,31} `, or evaluation
 fails\.
 
 
@@ -3187,6 +2966,8 @@ false
 
 ## puppetroid\.devices\.\<name>\.cliLeaseTimeout
 
+
+
 The longest time in seconds that the CLI may ask for with one lease,
 as [` puppetroid run --lease `](\.\./design/cli\.md\#run) does\. A value
 below ` leaseTimeout ` counts as ` leaseTimeout `\. A
@@ -3338,17 +3119,16 @@ null
 
 
 
-The seconds that an adapter with the screen or with a list of apps,
-such as ` puppetroid.adapters.<name>.screenMcp `, keeps the
-screen after its last
+The seconds that a client of ` puppetroid.clients `, or an
+adapter with the screen, keeps the screen after its last
 [phone op outside a lease](\.\./design/screen\.md\#a-phone-op-outside-a-lease),
 so that no other party writes to the phone between two of its ops\.
 [The hold of an agent](\.\./design/screen\.md\#the-hold-of-an-agent)
 says who waits meanwhile\. A file that a chat adapter would share then
 fails with ` screen_in_use `\. With 0 the hold ends with an
-op when no other op of the adapter waits, so ops that overlap still
-keep it, up to ` holdTimeout `\. It belongs to the device, because it holds off reconcile and every other adapter,
-so an adapter that sets it in ` requires ` fails evaluation and
+op when no other op of the same client waits, so ops that overlap still
+keep it, up to ` holdTimeout `\. It belongs to the device, because
+it holds off reconcile and every other party, so an adapter that sets it in ` requires ` fails evaluation and
 parsing\.
 
 
@@ -3370,8 +3150,6 @@ integer between 0 and 86400 (both inclusive)
 
 
 ## puppetroid\.devices\.\<name>\.holdTimeout
-
-
 
 The longest time in seconds that such a hold lasts from the start of its
 first op, however many ops follow\. Whoever waits then goes first, and
@@ -4097,6 +3875,78 @@ absolute path not in the Nix store
 
 *Declared by:*
  - [nix/modules/device\.nix](../../nix/modules/device.nix)
+
+
+
+## puppetroid\.gateway\.enable
+
+
+
+Whether to enable the gateway, which opens the one network port of
+` puppetroid.clients ` and passes each request with its token to
+the owner\. It serves [the screen tools over MCP](mcp\.md) at ` /mcp ` and
+[the ops of the owner](gateway-api\.md) at ` /v1/ops `\. The module runs
+` puppetroid gateway ` as the service ` puppetroid-gateway `, as a user of its own
+that no other service shares\. See [The gateway](\.\./design/gateway\.md)
+\.
+
+
+
+*Type:*
+boolean
+
+
+
+*Default:*
+
+```nix
+false
+```
+
+
+
+*Example:*
+
+```nix
+true
+```
+
+*Declared by:*
+ - [nix/modules/gateway\.nix](../../nix/modules/gateway.nix)
+
+
+
+## puppetroid\.gateway\.listen
+
+
+
+The address and port of the gateway, as ` HOST:PORT `\. It has no TLS, so
+use an address that only the clients reach, such as one of a VPN\. The
+module opens no firewall port\.
+
+
+
+*Type:*
+string matching the pattern \.+:\[0-9]+
+
+
+
+*Default:*
+
+```nix
+"127.0.0.1:7442"
+```
+
+
+
+*Example:*
+
+```nix
+"10.0.0.1:7442"
+```
+
+*Declared by:*
+ - [nix/modules/gateway\.nix](../../nix/modules/gateway.nix)
 
 
 

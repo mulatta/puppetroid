@@ -10,7 +10,7 @@ The peers of an op are the callers that the owner answers. An adapter with `noti
 
 | Peer | Who |
 | --- | --- |
-| `hello` | a connection from an adapter's user on `owner.sock`, or from the door's user on `client.sock`, before its `hello` |
+| `hello` | a connection from an adapter's user on `owner.sock`, or from the gateway's user on `client.sock`, before its `hello` |
 | `adapter` | an adapter after its `hello` |
 | `notifications` | an adapter whose `requires` names an app with `notifications` |
 | `sms` | an adapter whose `requires` sets `sms` |

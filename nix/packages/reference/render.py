@@ -21,9 +21,12 @@ KINDS = {
     "boolean": "a JSON boolean",
     "null": "the JSON null",
     "chat_or_alias": "a string that names a chat by its chat ID or its alias",
+    "object": "a JSON object",
 }
+CHAT_KINDS = {name: says for name, says in KINDS.items() if name != "object"}
 CALL_KINDS = ("string", "integer", "null")
 VOICE_KINDS = ("string", "integer", "boolean", "null")
+GATEWAY_KINDS = ("string", "integer", "boolean", "null", "object")
 SIDES = {"to_client": "to the client", "to_service": "to the service"}
 MESSAGE_WORDS = {"description", "fields", "example"}
 CLOSE_WORDS = {"reason", "description"}
@@ -54,7 +57,7 @@ VERSIONS = {
 }
 PEERS = {
     "hello": (
-        "a connection from an adapter's user on `owner.sock`, or from the door's user"
+        "a connection from an adapter's user on `owner.sock`, or from the gateway's user"
         " on `client.sock`, before its `hello`"
     ),
     "adapter": "an adapter after its `hello`",
@@ -338,6 +341,19 @@ def answer_blocks(response: Contract, link: Link) -> Iterator[str]:
                     for event, kind in events.items()
                 ),
             )
+        case {
+            "content_type": "application/x-ndjson",
+            "lines": lines,
+            "example_lines": example,
+        }:
+            yield f"{answers} a JSON object on each line, as `application/x-ndjson`:"
+            yield table(
+                ["Line", "When"],
+                ([kind_text(shape, link), when] for shape, when in lines.items()),
+            )
+            yield "For example:"
+            said = "\n".join(json.dumps(line, ensure_ascii=False) for line in example)
+            yield f"```json\n{said}\n```"
         case {"content_type": "websocket"}:
             yield f"{answers} [the WebSocket](#the-websocket)."
         case {"content_type": "file"}:
@@ -417,7 +433,7 @@ def chat_api(contract: Contract) -> str:
         yield notice("chat-api.json")
         yield from routes_blocks(contract["routes"], link)
         yield "## Kinds"
-        yield legend(("Kind", "A value that is"), KINDS)
+        yield legend(("Kind", "A value that is"), CHAT_KINDS)
         yield "A linked name is a [shape](#shapes)."
         yield from shape_blocks(contract["shapes"], link)
         yield "## Errors"
@@ -683,7 +699,7 @@ def chat_mcp(contract: Contract, api: Contract) -> str:
                 yield f"An answer of the shape {code(answer['kind'])}:"
                 yield fenced(contract["examples"][answer["kind"]])
         yield "## Kinds"
-        yield legend(("Kind", "A value that is"), KINDS)
+        yield legend(("Kind", "A value that is"), CHAT_KINDS)
         yield (
             "A linked name is a [shape](#shapes) of this page or of"
             " [the HTTP API](chat-api.md#shapes)."
@@ -750,7 +766,7 @@ def mcp(contract: Contract) -> str:
     parts = contract["parts"]
 
     def blocks() -> Iterator[str]:
-        yield "# The tools of the MCP adapter"
+        yield "# The screen tools over MCP"
         yield notice("mcp.json")
         yield "## Protocol versions"
         yield table(
@@ -986,6 +1002,26 @@ def calls_api(contract: Contract) -> str:
     return page(blocks())
 
 
+def gateway_api(contract: Contract) -> str:
+    link = linked(contract)
+
+    def blocks() -> Iterator[str]:
+        yield "# The API of the gateway"
+        yield notice("gateway-api.json")
+        yield "## What a client does"
+        yield numbered(contract["steps"])
+        yield "## What became of an op"
+        yield bullets(contract["outcomes"])
+        yield "## How the API may grow"
+        yield bullets(contract["rules"])
+        yield from routes_blocks(contract["routes"], link)
+        yield from kind_blocks(contract, link, GATEWAY_KINDS)
+        yield from error_blocks(contract["errors"])
+        yield from limit_blocks(contract["limits"])
+
+    return page(blocks())
+
+
 def voice_api(contract: Contract) -> str:
     link = linked(contract)
 
@@ -1138,6 +1174,7 @@ def pages(root: Path) -> dict[str, str]:
         "calls-api.md": calls_api(read(root, "calls-api.json")),
         "chat-api.md": chat_api(api),
         "chat-mcp.md": chat_mcp(read(root, "chat-mcp.json"), api),
+        "gateway-api.md": gateway_api(read(root, "gateway-api.json")),
         "mcp.md": mcp(read(root, "mcp.json")),
         "owner.md": owner(read(root, "owner.json")),
         "voice-api.md": voice_api(read(root, "voice-api.json")),

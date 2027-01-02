@@ -8,13 +8,13 @@
 | `puppetroid access` | Asks the owner for the rights of the adapters and of the clients and prints one right on each line, such as `messenger on phone1: macro send taps submit_button` and `client agent on phone1: the screen of com.example.shop`. The lines are sorted by adapter and then by client, so `diff` compares two outputs. `--config <file>` prints the rights of a `config.json` on this machine, such as one that is not deployed yet, and asks no owner. It reads the rights alone, so the APKs and the credentials that the config names need not exist here. It refuses rights that the owner would refuse |
 | `puppetroid status [<device>]` | Planned with the deferred `status` op of [Open decisions](../plan/open-decisions.md#open-decisions). Prints `status.json` |
 | `puppetroid serve` | Runs the owner |
+| `puppetroid gateway --listen <host:port>` | Runs [the gateway](gateway.md). `--socket` names another socket than `/run/puppetroid/client.sock` |
 | `puppetroid shell [<device>] -- <argv>`, `puppetroid shell [<device>] < <script>`, `puppetroid shell [<device>] -i -- <argv> < <input>` | Runs one command in the phone's shell through the owner, prints its output, and exits with its status. When the audit could not keep the output, it prints none of it, says so with the status, and exits 1. Without a command, `sh` runs standard input as a script, and with `-i` standard input goes to the command. Without `<device>`, the owner picks its only device. See [Maintenance ops](owner.md#maintenance-ops). `--socket` names another socket than `/run/puppetroid/owner.sock` |
 | `puppetroid run [<device>] -c <code>`, `puppetroid run [<device>] -f <file>`, `puppetroid run [<device>] < <script>` | Runs a Python script whose functions drive the phone's screen through the owner, inside one lease. Exits 0 when the script ends, 1 when it fails, and with the script's own status when it exits. See [Run](#run) |
 | `puppetroid audit verify` | Asks the owner to check the chain of the audit files. Prints the ids that are intact, or the first bad id and why, and exits 0 when the chain holds and 2 when it breaks. `--json` prints the op's result. See [Checking the audit](audit.md#checking-the-audit) |
 | `puppetroid audit find` | Reads a number or a text on standard input, without echo on a terminal, and asks the owner for the records that name its keyed hash. Prints each record as a line of JSON, and the hash and the number of records on standard error |
 | `puppetroid audit show <id>` | Asks the owner for the record `<id>` of a screen op, a `puppetroid shell` or a `puppetroid run`, and for what its caller got to see, touched, typed and ran in it, and prints both as JSON, with the output of a shell command. `--picture` prints an SVG instead: the picture that the record gave, or the one that it acted on with the touch drawn over it. When the place of the touch is no longer kept, it says so on standard error and in the drawing. When there is no content, it says why and exits 1. See [The content of an op](audit.md#the-content-of-an-op) |
 | `puppetroid adapter-cli serve <program>`, `puppetroid adapter-cli call <socket> -- <arguments>` | The two ends of an adapter's CLI socket. See [Adapter options](adapters.md#adapter-options) |
-| `puppetroid adapter-mcp <name> --listen <host:port> --client <client>=sha256:<hex>` | Runs [the MCP adapter](mcp.md#the-mcp-adapter) as the adapter `<name>` |
 | `puppetroid <name> <arguments>` | Runs `puppetroid-<name> <arguments>`, the adapter's CLI wrapper that the module puts on the host's PATH, such as `puppetroid kakaotalk chats list`. Any name that is not one of the commands above counts as an adapter's name, so the CLI knows no adapter names, and a name without a wrapper on PATH stops with a message that names `puppetroid-<name>` |
 | `puppetroid handoff take <device>`, `puppetroid handoff return <device>` | Planned. Starts and ends a handoff. See [Handoff](../plan/handoff.md#handoff) |
 | `puppetroid view <host> <device>` | Planned. Takes a handoff on `<host>` over SSH, which returns the serial, opens the SSH forwards, checks them, and runs scrcpy. When scrcpy exits, it returns the handoff and closes the forwards. If the operator's machine goes away, the handoff timeout returns it. See [Remote view](../plan/handoff.md#remote-view) |
@@ -61,8 +61,8 @@ line.
 
 `puppetroid --help` says what each command and option does and lists the
 adapter CLIs it finds on PATH, the executables named `puppetroid-<name>`,
-the way `git help` lists external commands. It hides `adapter-cli` and
-`adapter-mcp`, which only units and wrappers run. Help reads no `hosts.json`, so it works when
+the way `git help` lists external commands. It hides `adapter-cli`, which
+only units and wrappers run. Help reads no `hosts.json`, so it works when
 that file is broken. A name that is neither a command nor a wrapper on PATH
 stops with a message that lists the commands.
 
@@ -197,8 +197,8 @@ The CLI picks where a command runs before anything else:
    phone's host itself.
 
 `access --config` always runs here, because it reads a file of this machine, and
-it takes no `--host`. `serve`,
-`adapter-cli` and `adapter-mcp` always run here too. The host's units and the
+it takes no `--host`. `serve`, `gateway` and
+`adapter-cli` always run here too. The host's units and the
 adapters' wrappers start them, and an operator's `hosts.json` on the host
 must not send them elsewhere.
 

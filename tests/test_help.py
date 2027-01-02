@@ -9,7 +9,17 @@ from test_hosts import Forwarded
 
 from puppetroid import cli
 
-SHOWN = ("observe", "plan", "apply", "access", "serve", "shell", "run", "audit")
+SHOWN = (
+    "observe",
+    "plan",
+    "apply",
+    "access",
+    "serve",
+    "gateway",
+    "shell",
+    "run",
+    "audit",
+)
 
 
 def _subparsers(parser: argparse.ArgumentParser) -> argparse._SubParsersAction:

@@ -7,7 +7,6 @@ let
   inherit (lib) mkOption types;
   cfg = config.puppetroid;
   checkClients = import ./adapters/clients.nix { inherit lib; };
-  checkApps = import ./app-list.nix { inherit lib; };
   packageName = import ./package-name.nix { inherit lib; };
 
   power =
@@ -110,9 +109,8 @@ in
     description = ''
       The persons and agents that work on a phone with a token, by name. The
       owner holds each to its rights, see
-      [The client socket](../design/owner.md#the-client-socket). Only the
-      user `puppetroid-door` can open that socket, and no service runs as
-      that user yet. A name matches `[a-z][a-z0-9-]{0,31}`, or evaluation
+      [The client socket](../design/owner.md#the-client-socket). They come in
+      through {option}`puppetroid.gateway`. A name matches `[a-z][a-z0-9-]{0,31}`, or evaluation
       fails.
     '';
   };
@@ -123,11 +121,20 @@ in
       ++ lib.concatLists (
         lib.mapAttrsToList (
           name: c:
-          checkApps {
-            at = "puppetroid.clients.${name}";
-            who = "client";
-          } c
-          ++ [
+          let
+            beyond = lib.optionals (lib.isList c.apps && lib.isList c.capture) (
+              lib.subtractLists c.apps c.capture
+            );
+          in
+          [
+            {
+              assertion = c.apps != null;
+              message = "puppetroid.clients.${name}.apps is not set. List the packages that the client may use, such as [ \"com.example.shop\" ], or write \"all\" to give it every app of the phone, the settings and each messenger included.";
+            }
+            {
+              assertion = beyond == [ ];
+              message = "puppetroid.clients.${name}.capture: ${lib.concatStringsSep ", " beyond} is not in apps, so the client may not use it. Add it there, or remove it here.";
+            }
             {
               assertion = c.apps != [ ] || c.take || c.shell || c.configure || c.audit || c.services;
               message = "puppetroid.clients.${name}: apps is empty and no other right is set, so the client could do nothing.";
@@ -136,10 +143,10 @@ in
         ) cfg.clients
       );
 
-    users.users.puppetroid-door = {
+    users.users.puppetroid-gateway = {
       isSystemUser = true;
-      group = "puppetroid-door";
+      group = "puppetroid-gateway";
     };
-    users.groups.puppetroid-door = { };
+    users.groups.puppetroid-gateway = { };
   };
 }

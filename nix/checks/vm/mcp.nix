@@ -45,28 +45,21 @@ let
 
       puppetroid = {
         interval = 3600;
-        devices.phone.serialFile = "/etc/puppetroid-test/serial-phone";
-        adapters.agent = {
-          device = "phone";
-          requires.apps.${testPackage} = {
-            state = "installed";
-            apk = companion-test;
-          };
-          screenMcp = {
-            enable = true;
-            apps = "all";
-            capture = [ testPackage ];
-            clients.first.tokenHash = "sha256:${builtins.hashString "sha256" token}";
-          };
+        devices.phone = {
+          serialFile = "/etc/puppetroid-test/serial-phone";
+          apps.${testPackage}.apk = companion-test;
         };
-        adapters.limited = {
+        gateway.enable = true;
+        clients.agent = {
           device = "phone";
-          screenMcp = {
-            enable = true;
-            apps = [ testPackage ];
-            listen = "127.0.0.1:7443";
-            clients.first.tokenHash = "sha256:${builtins.hashString "sha256" limitedToken}";
-          };
+          apps = "all";
+          capture = [ testPackage ];
+          tokenHash = "sha256:${builtins.hashString "sha256" token}";
+        };
+        clients.limited = {
+          device = "phone";
+          apps = [ testPackage ];
+          tokenHash = "sha256:${builtins.hashString "sha256" limitedToken}";
         };
         clients.reader = {
           device = "phone";
@@ -86,13 +79,14 @@ let
       };
       users.groups.test-adapter = { };
 
-      systemd.services.puppetroid-agent.wantedBy = lib.mkForce [ ];
-      systemd.services.puppetroid-limited.wantedBy = lib.mkForce [ ];
+      systemd.services.puppetroid-gateway.wantedBy = lib.mkForce [ ];
 
       environment.etc."puppetroid-test/token".text = canary;
+      environment.etc."puppetroid-test/nobody".text = "a-token-of-nobody";
 
       environment.systemPackages = [
         pkgs.android-tools
+        pkgs.curl
         clientSocket
         leaseAdapter
         mcpClient
@@ -113,6 +107,7 @@ let
     ids = "${testPackage}:id"
     korean = "안녕하세요, 에이전트"
     cut_in = "끼어든 글"
+    private = [korean, cut_in, "open-link-of-the-test"]
     field = {"resourceId": f"{ids}/field"}
     send = {"resourceId": f"{ids}/send"}
     shown = {"resourceId": f"{ids}/shown"}
@@ -147,6 +142,11 @@ let
         assert len(lines) == count, lines
         return lines
 
+    def post(op, **args):
+        body = shlex.quote(json.dumps({"op": op, "args": args}))
+        lines = machine.succeed(f"curl -sSf -H 'Authorization: Bearer ${token}' -d {body} http://127.0.0.1:7442/v1/ops")
+        return json.loads(lines.splitlines()[-1])
+
     def adapter(user, name, *steps):
         output = machine.succeed(f"runuser -u {user} -- lease-adapter {name} {shlex.quote(json.dumps(steps))}")
         batch = show([json.loads(line) for line in output.splitlines()])
@@ -163,7 +163,7 @@ let
     ${emulator.boot}
     machine.succeed("systemctl start puppetroid.service")
     adapter("test-adapter", "test", ["device.wait_ready", {}])
-    machine.succeed("systemctl start puppetroid-agent.service")
+    machine.succeed("systemctl start puppetroid-gateway.service")
     machine.wait_for_open_port(7442)
 
   '';
@@ -178,17 +178,32 @@ let
         assert listed_again["tools"] == listed["tools"], listed_again
         assert [name for name, properties in listed["tools"].items() if {"x", "y"} & set(properties)] == ["click_at"], listed
         assert "device.shell" in shell["error"], shell
-        _, refused = adapter("puppetroid-agent", "agent", ["device.shell", {"argv": ["id"]}])
-        assert refused == {"op": "device.shell", "time": refused["time"], "ok": False, "error": "device.shell is for the CLI only"}, refused
-        machine.fail("runuser -u puppetroid-agent -- puppetroid shell -- id")
-        refusals = [(r["kind"], r["op"], r["result"]) for r in calls("adapter:agent")]
-        assert refusals == [
-            ("maintenance", "device.shell", "error: device.shell is for the CLI only"),
-            ("maintenance", "device.shell", "error: this op needs hello first"),
-        ], refusals
+        refused = post("device.shell", argv=["id"])
+        assert refused == {"id": None, "ok": False, "error": "client 'agent' has no right to device.shell"}, refused
+        refusals = [(r["kind"], r["op"], r["result"]) for r in calls("client:agent")]
+        assert refusals == [("maintenance", "device.shell", f"error: {refused['error']}")], refusals
+
+    with subtest("whoever takes over the gateway reaches no service socket, no adb and no audit, and runs nothing without a token"):
+        gateway = "runuser -u puppetroid-gateway -- env"
+        assert machine.succeed("systemctl show -P User puppetroid-gateway").strip() == "puppetroid-gateway"
+        for command in (f"{adb} shell id", "puppetroid shell -- id"):
+            assert "uid=" in machine.succeed(command)
+            denied = machine.fail(f"{gateway} {command} 2>&1")
+            assert "Permission denied" in denied and "uid=" not in denied, denied
+        for directory in ("/var/lib/puppetroid/audit", "/run/puppetroid/adb"):
+            machine.succeed(f"ls {directory}")
+            denied = machine.fail(f"{gateway} ls {directory} 2>&1")
+            assert "Permission denied" in denied, denied
+        before = len(records())
+        for headers in ("", "-H 'Authorization: Bearer invented'", "-H 'X-Token: ${token}'"):
+            status = machine.succeed(f"curl -s -o /dev/null -w '%{{http_code}}' {headers} -d '{{\"op\": \"screen.read\"}}' http://127.0.0.1:7442/v1/ops")
+            assert status == "401", (headers, status)
+        asked = machine.succeed(f"{gateway} client-socket /etc/puppetroid-test/nobody {shlex.quote(json.dumps([['screen.read', {}]]))}")
+        assert json.loads(asked)["reason"] == "unknown_token", asked
+        assert not [r for r in records()[before:] if r["kind"] in ("op", "maintenance")], records()[before:]
 
     with subtest("an agent reads, starts the test app, types Korean, taps send and waits for the text"):
-        before = len(calls("adapter:agent"))
+        before = len(calls("client:agent"))
         _, unread, home, started, opened, typed, read, tapped, waited = agent(
             ["click", send],
             ["nodes", {}],
@@ -200,6 +215,7 @@ let
             ["wait", {**shown, "text": korean, "timeout": 20}],
         )
         assert unread["isError"] and "nodes" in unread["text"], unread
+        answered.remove(unread)
         assert not any(answer["isError"] for answer in (home, started, opened, typed, read, tapped, waited))
         assert [said(a) for a in (started, opened, typed, tapped, waited)] == ["done", "present", "done", "done", "present"], (started, opened, typed, tapped, waited)
         assert unnamed(typed).startswith("done. Screen NAME after it, at rest"), typed["text"]
@@ -209,15 +225,15 @@ let
         assert f'textbox "{korean}" [' in read["text"], read["text"]
         assert 'button "보내기" [' in read["text"] and 'button "닫힘" [' in read["text"], read["text"]
         assert 'text "첫째 줄"' in read["text"], read["text"]
-        made = calls("adapter:agent")[before:]
+        made = calls("client:agent")[before:]
         assert [r["op"] for r in made] == ["screen.read", "app.start", "screen.wait", "input.text", "screen.read", "input.tap", "screen.wait"], made
         assert [made[i]["result"] for i in (1, 2, 3, 5, 6)] == ["done", "met", "done", "done", "met"], made
-        assert all(r["ref"].startswith("first:") for r in made) and len({r["ref"] for r in made}) == len(made), made
-        assert "seen" in made[1]["args"] and "seen" not in made[0]["args"], made
+        assert all(r["ref"].startswith("mcp:") for r in made) and len({r["ref"] for r in made}) == len(made), made
+        assert made[1]["saw"] == made[0]["id"] and "screen" in made[1]["args"], made
         assert [r["args"].get("then") for r in made] == [None, "read", None, "read", None, "read", None], made
 
     with subtest("an ambiguous selector taps nothing and lists its candidates by instance in the order the server counts, and a ref keeps its number"):
-        before = len(calls("adapter:agent"))
+        before = len(calls("client:agent"))
         _, _, _, _, refused, second, picked_second = agent(
             ["nodes", {}],
             ["app_start", {"package_name": "${testPackage}"}],
@@ -233,9 +249,10 @@ let
         assert candidates == [f'instance={n}: button "고르기"' for n in range(2)], refused
         assert (second["isError"], said(second), picked_second["text"]) == (False, "done", "present"), (second, picked_second)
         assert unnamed(second).startswith("done. Screen NAME after it, at rest:\n"), second["text"]
-        made = calls("adapter:agent")[before:]
+        made = calls("client:agent")[before:]
         assert [(r["op"], r["result"]) for r in made if r["op"] == "input.tap"] == [("input.tap", "failed: ambiguous"), ("input.tap", "done")], made
         picks = [line for line in second["text"].splitlines() if line.startswith('button "고르기" [')]
+        private.append(picks[0].split('"')[1])
         _, read, tapped, picked = agent(
             ["nodes", {}],
             ["click", {"ref": int(picks[0].split("[", 1)[1].split("]", 1)[0])}],
@@ -243,7 +260,7 @@ let
         )
         assert len(picks) == 2 and all(line in read["text"] for line in picks), (second, read)
         assert (tapped["isError"], said(tapped), picked["text"]) == (False, "done", "present"), (tapped, picked)
-        [tap] = [r for r in calls("adapter:agent")[before:] if r["op"] == "input.tap"][-1:]
+        [tap] = [r for r in calls("client:agent")[before:] if r["op"] == "input.tap"][-1:]
         assert tap["result"] == "done" and "within" in tap["args"]["selector"], tap
         assert "index" not in json.dumps(tap["args"]["selector"]), tap
 
@@ -284,9 +301,9 @@ let
         assert stale["isError"] and "changed" in stale["text"] and "nodes" in stale["text"], stale
         assert not again["isError"] and f'textbox "{cut_in}" [' in again["text"], again
         assert (tapped["isError"], said(tapped), waited["text"]) == (False, "done", "present"), (tapped, waited)
-        taps = [r for r in calls("adapter:agent") if r["op"] == "input.tap"]
+        taps = [r for r in calls("client:agent") if r["op"] == "input.tap"]
         assert [r["result"] for r in taps[-3:]] == ["done", "failed: stale", "done"], taps
-        holds = [(r["event"], r.get("why")) for r in records() if r["kind"] == "hold" and r["peer"] == "adapter:agent"]
+        holds = [(r["event"], r.get("why")) for r in records() if r["kind"] == "hold" and r["peer"] == "client:agent"]
         assert ("ended", "done") in holds, holds
 
     with subtest("an agent that gives up on a tap and sends it again taps once"):
@@ -301,13 +318,14 @@ let
         assert lost["text"] == "no answer", lost
         assert retried["isError"] and retried["text"].startswith("Nothing was done: the screen changed"), retried
         assert (tapped["isError"], said(tapped)) == (False, "done"), tapped
-        taps = [r for r in calls("adapter:agent") if r["op"] == "input.tap"]
-        assert [r["result"] for r in taps[-3:]] == ["done", "failed: stale", "done"], taps
+        taps = [r for r in calls("client:agent") if r["op"] == "input.tap"]
+        assert [r["result"] for r in taps[-3:]] == ["cancelled", "failed: stale", "done"], taps
 
     with subtest("an agent scrolls the test app to a line below the fold and reads it"):
         page = {"className": "android.widget.ScrollView"}
         line = 'text "줄 60"'
-        before = len(calls("adapter:agent"))
+        private.append(line.split('"')[1])
+        before = len(calls("client:agent"))
         _, _, _, _, hidden, scrolled, read = agent(
             ["nodes", {}],
             ["app_start", {"package_name": "${testPackage}"}],
@@ -319,20 +337,19 @@ let
         assert line not in hidden["text"], hidden["text"]
         assert (scrolled["isError"], said(scrolled)) == (False, "in view"), scrolled
         assert line in scrolled["text"] and line in read["text"], (scrolled, read)
-        [scroll] = [r for r in calls("adapter:agent")[before:] if r["op"] == "screen.scroll"]
+        [scroll] = [r for r in calls("client:agent")[before:] if r["op"] == "screen.scroll"]
         assert (scroll["args"]["container"], scroll["result"]) == ({"class": "android.widget.ScrollView"}, "found"), scroll
-        assert "seen" in scroll["args"] and "text" in scroll["args"]["target"], scroll
+        assert "screen" in scroll["args"] and "text" in scroll["args"]["target"], scroll
 
     with subtest("an operator reads what the agent saw and typed, and the journal holds none of it"):
         kept = [json.loads(line) for line in ledger(machine)]
-        typed = next(r for r in kept if r.get("op") == "input.text" and r["peer"] == "adapter:agent" and r["result"] == "done" and r["args"].get("text_len") == len(korean))
+        typed = next(r for r in kept if r.get("op") == "input.text" and r["peer"] == "client:agent" and r["result"] == "done" and r["args"].get("text_len") == len(korean))
         assert typed["app"] == "${testPackage}", typed
         content = json.loads(machine.succeed(f"puppetroid audit show {typed['id']}"))["content"]
         assert content["args"]["text"] == korean, content
         assert korean in [node.get("text") for node in content["read"]["nodes"]], content
         assert machine.succeed("stat -c %a:%U /var/lib/puppetroid/audit/content-*").split() == ["600:puppetroid"] * len(machine.succeed("ls /var/lib/puppetroid/audit/content-*").split())
 
-    hellos = 2
     ${audited}
   '';
 
@@ -340,7 +357,7 @@ let
     with subtest("an agent scrolls a sideways list and a pager to a node out of view only across"):
         strip = {"resourceId": f"{ids}/strip"}
         pager = {"resourceId": f"{ids}/pager"}
-        before = len(calls("adapter:agent"))
+        before = len(calls("client:agent"))
         _, _, opened, down, cell, page = agent(
             ["nodes", {}],
             ["app_start", {"package_name": "${testPackage}", "url": "puppetroid-side://cards"}],
@@ -352,7 +369,8 @@ let
         assert shown_first == [True, False, True, False], opened["text"]
         assert [(a["isError"], said(a)) for a in (down, cell, page)] == [(False, "not in view"), (False, "in view"), (False, "in view")], (down, cell, page)
         assert 'text "칸 30"' in cell["text"] and 'text "쪽 3"' in page["text"], (cell, page)
-        scrolls = [r for r in calls("adapter:agent")[before:] if r["op"] == "screen.scroll"]
+        private += re.findall(r'"(\S+ 30)"', cell["text"])
+        scrolls = [r for r in calls("client:agent")[before:] if r["op"] == "screen.scroll"]
         assert [(r["args"]["direction"], r["result"]) for r in scrolls] == [("vertical", "not found"), ("horizontal", "found"), ("horizontal", "found")], scrolls
 
     with subtest("an agent swipes a pager to its next page and back, and a row of cells once, by their nodes"):
@@ -362,7 +380,7 @@ let
         def cells(answer):
             return [int(line.split("칸 ")[1].rstrip('"')) for line in answer["text"].splitlines() if line.startswith('text "칸 ')]
 
-        before = len(calls("adapter:agent"))
+        before = len(calls("client:agent"))
         _, _, opened, left, turned, right, back, moved, read = agent(
             ["nodes", {}],
             ["app_start", {"package_name": "${testPackage}", "url": "puppetroid-side://pages"}],
@@ -379,19 +397,19 @@ let
         assert 'text "쪽 2"' in turned["text"] and 'text "쪽 1"' not in turned["text"], turned["text"]
         assert 'text "쪽 1"' in back["text"] and 'text "쪽 2"' not in back["text"], back["text"]
         assert max(cells(read)) > max(cells(back)), (back["text"], read["text"])
-        swipes = [r for r in calls("adapter:agent")[before:] if r["op"] == "input.swipe"]
+        swipes = [r for r in calls("client:agent")[before:] if r["op"] == "input.swipe"]
         assert [(r["args"]["direction"], r["result"]) for r in swipes] == [("left", "done"), ("right", "done"), ("left", "done")], swipes
-        assert all("seen" in r["args"] and "from" not in r["args"] for r in swipes), swipes
+        assert all("screen" in r["args"] and "from" not in r["args"] for r in swipes), swipes
 
     with subtest("an agent names the window and the app in front"):
-        before = len(calls("adapter:agent"))
+        before = len(calls("client:agent"))
         _, _, _, info = agent(
             ["nodes", {}],
             ["app_start", {"package_name": "${testPackage}"}],
             ["info", {}],
         )
         assert not info["isError"] and info["text"].endswith(", rotation 0, ${testPackage} in front"), info
-        made = calls("adapter:agent")[before:]
+        made = calls("client:agent")[before:]
         assert [(r["op"], r["result"]) for r in made] == [("screen.read", "ok"), ("app.start", "done"), ("screen.info", "ok")], made
 
     with subtest("while a dialog is up, a read shows the dialog alone, and its close shows the screen behind"):
@@ -411,7 +429,7 @@ let
         assert not closed["isError"] and 'button "보내기" [' in closed["text"] and notice not in closed["text"], closed
 
     with subtest("an agent opens a link alone and in the test app, and a link nothing opens or of a local scheme opens nothing"):
-        before = len(calls("adapter:agent"))
+        before = len(calls("client:agent"))
         alone = "puppetroid-test://open-link-of-the-test/a?b=1&c=it's$(id);`x`|y"
         aimed = "puppetroid-test://open-link-of-the-test/aimed"
         _, _, opened, shown_alone, aimed_opened, shown_aimed, local, _, nothing = agent(
@@ -427,7 +445,7 @@ let
         assert [said(a) for a in (opened, shown_alone, aimed_opened, shown_aimed)] == ["done", "present", "done", "present"], (opened, shown_alone, aimed_opened, shown_aimed)
         assert local["isError"] and "scheme file" in local["text"], local
         assert nothing["isError"] and "no_handler" in nothing["text"], nothing
-        made = calls("adapter:agent")[before:]
+        made = calls("client:agent")[before:]
         assert [r["op"] for r in made] == ["screen.read", "app.start", "screen.wait", "app.start", "screen.wait", "app.start", "screen.read", "app.start"], made
         assert [made[i]["result"] for i in (1, 3, 7)] == ["done", "done", "failed: no_handler"], made
         assert made[5]["result"].startswith("error: url of the scheme file"), made[5]
@@ -472,14 +490,13 @@ let
         took = sorted(after - before for before, after in zip(times, times[1:]))
         print(f"20 reads outside a lease: median {statistics.median(took):.3f} s, from {took[0]:.3f} to {took[-1]:.3f} s, and the first, which starts the server, {times[0] - hello['time']:.3f} s")
 
-    hellos = 1
     ${audited}
   '';
 
   parts.apps = ''
     with subtest("a write shows the screen that draws once it comes to rest, and one still drawing after five seconds"):
         draw = "puppetroid-draw://lines?every=300&count="
-        before = len(calls("adapter:agent"))
+        before = len(calls("client:agent"))
         _, _, started, tapped, rested, again, busy = agent(
             ["nodes", {}],
             ["app_start", {"package_name": "${testPackage}", "url": f"{draw}7"}],
@@ -494,13 +511,13 @@ let
         assert unnamed(again) == "done. Screen NAME after it, at rest, shows the same lines as screen NAME.", again["text"]
         assert unnamed(busy).startswith("done. Screen NAME after it, still changing"), busy["text"]
         assert 4 <= busy["took"] < 8, busy
-        made = calls("adapter:agent")[before:]
+        made = calls("client:agent")[before:]
         assert [r["op"] for r in made] == ["screen.read", "app.start", "input.tap", "screen.wait", "input.tap", "app.start"], made
         assert [r["args"].get("then") for r in made] == [None, "read", "read", None, "read", "read"], made
         print(f"then read: app.start answered {started['took']:.2f} s for 7 lines drawn over 2.1 s, and {busy['took']:.2f} s for a screen still drawing")
 
     with subtest("a list row named only by the texts inside it has a ref, and a tap by that ref reaches that row"):
-        before = len(calls("adapter:agent"))
+        before = len(calls("client:agent"))
         _, _, opened = agent(
             ["nodes", {}],
             ["app_start", {"package_name": "${testPackage}", "url": "puppetroid-rows://list"}],
@@ -520,7 +537,7 @@ let
         )
         assert [(a["isError"], said(a)) for a in (tofu, egg)] == [(False, "done")] * 2, (tofu, egg)
         assert (tofu_picked["text"], egg_picked["text"]) == ("present", "present"), (tofu_picked, egg_picked)
-        taps = [r for r in calls("adapter:agent")[before:] if r["op"] == "input.tap"]
+        taps = [r for r in calls("client:agent")[before:] if r["op"] == "input.tap"]
         assert [(t["result"], t["args"]["selector"]["class"]) for t in taps] == [("done", "android.widget.TextView")] * 2, taps
 
     with subtest("an agent taps a pin that no node names by a picture of a map that moves"):
@@ -551,8 +568,8 @@ let
         assert touches() == ["the pin"], touches()
         print(f"a capture took {shown['took']:.2f} s, and the tap with the screen after it {tapped['took']:.2f} s")
 
-        taken = [r for r in calls("adapter:agent") if "capture" in r][-1]
-        touched = [r for r in calls("adapter:agent") if r["op"] == "input.tap" and r["result"] == "done"][-1]
+        taken = [r for r in calls("client:agent") if "capture" in r][-1]
+        touched = [r for r in calls("client:agent") if r["op"] == "input.tap" and r["result"] == "done"][-1]
         assert touched["saw"] == taken["id"] and "at" not in touched["args"], (touched, taken)
         kept = json.loads(machine.succeed(f"puppetroid audit show {taken['id']}"))["content"]["picture"]
         file = machine.succeed("ls /var/lib/puppetroid/audit/pictures-*/*.jpg").split()
@@ -567,7 +584,7 @@ let
         spoken = "목록에 있는 앱"
 
         def limited(*steps):
-            output = machine.succeed(f"mcp-client http://127.0.0.1:7443/mcp ${limitedToken} {shlex.quote(json.dumps([*steps, ['done', {}]]))}")
+            output = machine.succeed(f"mcp-client {url} ${limitedToken} {shlex.quote(json.dumps([*steps, ['done', {}]]))}")
             return show([json.loads(line) for line in output.splitlines()])[1:-1]
 
         def in_front():
@@ -575,8 +592,6 @@ let
             return read["result"]["package"], [n["text"] for n in read["result"]["nodes"] if n["text"]]
 
         agent(["done", {}])
-        machine.succeed("systemctl start puppetroid-limited.service")
-        machine.wait_for_open_port(7443)
         machine.succeed(f"{adb} shell input keyevent KEYCODE_HOME")
         machine.sleep(3)
         launcher, refused, by_link, opened, typed, sent = limited(
@@ -599,7 +614,7 @@ let
         assert front == settings and len(texts) > 5, (front, texts)
         seen_there = {"text": texts[-1]}
         whole = {"className": "android.widget.FrameLayout", "instance": 0}
-        before = len(calls("adapter:limited"))
+        before = len(calls("client:limited"))
         behind = limited(
             ["nodes", {}],
             ["nodes", {"within": whole}],
@@ -617,7 +632,7 @@ let
         )
         assert all(a["isError"] and hidden in a["text"] for a in behind), behind
         assert in_front() == (settings, texts), (texts, in_front())
-        made = calls("adapter:limited")[before:-1]
+        made = calls("client:limited")[before:-1]
         assert [r["result"] for r in made] == ["failed: outside_grant"] * len(behind), made
         assert [r.get("app") for r in made] == [settings] * len(behind), made
         assert settings not in json.dumps(behind, ensure_ascii=False), behind
@@ -637,7 +652,7 @@ let
         token = "/etc/puppetroid-test/token"
 
         def client(*steps):
-            output = machine.succeed(f"runuser -u puppetroid-door -- client-socket {token} {shlex.quote(json.dumps(steps))}")
+            output = machine.succeed(f"runuser -u puppetroid-gateway -- client-socket {token} {shlex.quote(json.dumps(steps))}")
             return show([json.loads(line) for line in output.splitlines()])
 
         asked = f"client-socket {token} {shlex.quote(json.dumps([['screen.read', {}]]))}"
@@ -719,7 +734,7 @@ let
             with machine.nested("waiting for the lease"):
                 retry(lambda _: leases() > held)
             tap = [["input.tap", {"selector": {"res_id": f"{ids}/send"}, "screen": read["result"]["name"]}]]
-            machine.succeed(f"systemd-run --unit={name} -p User=puppetroid-door -p StandardOutput=file:/run/{name}.jsonl client-socket {token} {shlex.quote(json.dumps(tap))}")
+            machine.succeed(f"systemd-run --unit={name} -p User=puppetroid-gateway -p StandardOutput=file:/run/{name}.jsonl client-socket {token} {shlex.quote(json.dumps(tap))}")
             machine.sleep(3)
             machine.fail(f"ps -eww -o args | grep -F -f {token}")
             assert machine.succeed("ps -eww -o args").count("client-socket") > 0
@@ -756,7 +771,7 @@ let
         with machine.nested("waiting for the count of the refusals before"):
             retry(lambda _: turned_away() == 1)
         before = size()
-        machine.succeed(f"runuser -u puppetroid-door -- client-socket {token} wrong 10000", timeout=300)
+        machine.succeed(f"runuser -u puppetroid-gateway -- client-socket {token} wrong 10000", timeout=300)
         with machine.nested("waiting for the count"):
             retry(lambda _: turned_away() == 10001)
         grown = size() - before
@@ -766,19 +781,21 @@ let
         machine.fail(f"grep -rqF -f {token} /var/lib/puppetroid")
         machine.fail(f"journalctl -o export | grep -F -f {token}")
 
-    hellos = 1
     ${audited}
   '';
 
   audited = ''
     with subtest("the audit holds one record per tool call that reached the owner, and its chain verifies"):
         def reached(answer):
-            return answer["step"] in ops and not answer.get("error") and not answer["text"].startswith("Nothing was done: the argument screen")
+            return answer["step"] in ops and not answer.get("error")
 
         def ran():
-            return Counter(ops[a["step"]] for a in answered if reached(a)) + Counter({"hello": hellos})
+            made = Counter(ops[a["step"]] for a in answered if reached(a))
+            hellos = len([r for r in records() if r.get("op") == "hello" and r["peer"] == "client:agent"])
+            assert hellos >= made.total(), (hellos, made)
+            return made + Counter({"hello": hellos})
 
-        check_audit(machine, "adapter:agent", ran, {"op", "run", "adb"}, [korean, cut_in, "줄 60", "칸 30", "open-link-of-the-test", "고르기"])
+        check_audit(machine, "client:agent", ran, {"op", "run", "adb"}, private)
         took = {}
         for answer in answered:
             if reached(answer) and not answer["isError"]:

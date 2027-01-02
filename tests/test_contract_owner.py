@@ -115,7 +115,7 @@ CONFIG = {
         },
     },
     "operators": ["alice"],
-    "door": "door",
+    "gateway": "gateway",
     "clients": {
         name: {
             "tokenHash": f"sha256:{hashlib.sha256(token(name).encode()).hexdigest()}",
@@ -453,7 +453,7 @@ class Owned(unittest.IsolatedAsyncioTestCase):
             "sharer",
             "macros",
             "alice",
-            "door",
+            "gateway",
         )
         self.enterContext(
             mock.patch.object(socket_module, "peer_uid", self.users.peer_uid)
@@ -503,8 +503,8 @@ class Owned(unittest.IsolatedAsyncioTestCase):
         )
         self.owner.load()
         self.socket = root / "owner.sock"
-        self.door = root / "client.sock"
-        for path, kind in ((self.socket, Connection), (self.door, ClientConnection)):
+        self.gateway = root / "client.sock"
+        for path, kind in ((self.socket, Connection), (self.gateway, ClientConnection)):
             server = await listen(self.owner, path, kind)
             self.addAsyncCleanup(server.wait_closed)
             self.addCleanup(server.close)
@@ -570,8 +570,8 @@ class Owned(unittest.IsolatedAsyncioTestCase):
                 await asyncio.sleep(0.01)
 
     async def come(self, client: str) -> Adapter:
-        self.users.connect_as("door")
-        connection = await Adapter.connect(self.door)
+        self.users.connect_as("gateway")
+        connection = await Adapter.connect(self.gateway)
         self.addAsyncCleanup(connection.close)
         if client != "before hello":
             await connection.call("hello", token=token(client), protocol=VERSION)

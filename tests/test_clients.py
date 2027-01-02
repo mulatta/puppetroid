@@ -61,19 +61,19 @@ CONFIG: dict[str, Any] = {
         "test": {"device": "phone", "user": "test", "requires": {"screen": True}}
     },
     "operators": ["operator"],
-    "door": "door",
+    "gateway": "gateway",
     "clients": CLIENTS,
 }
 
 
-class Doored(unittest.IsolatedAsyncioTestCase):
+class Gatewayed(unittest.IsolatedAsyncioTestCase):
     async def asyncSetUp(self):
         root = Path(self.enterContext(tempfile.TemporaryDirectory()))
         self.config = root / "config.json"
         self.config.write_text(json.dumps(CONFIG))
         self.stderr = self.enterContext(contextlib.redirect_stderr(io.StringIO()))
         credentials(self, {f"serial-{name}": s for name, s in SERIALS.items()})
-        self.users = Users("test", "operator", "door")
+        self.users = Users("test", "operator", "gateway")
         self.enterContext(
             mock.patch.object(socket_module, "peer_uid", self.users.peer_uid)
         )
@@ -107,10 +107,10 @@ class Doored(unittest.IsolatedAsyncioTestCase):
         )
         self.assertTrue(self.owner.load(), self.owner.config_error)
         self.service = root / "owner.sock"
-        self.door = root / "client.sock"
+        self.gateway = root / "client.sock"
         for path, kind in (
             (self.service, socket_module.Connection),
-            (self.door, ClientConnection),
+            (self.gateway, ClientConnection),
         ):
             server = await listen(self.owner, path, kind)
             self.addAsyncCleanup(server.wait_closed)
@@ -137,9 +137,9 @@ class Doored(unittest.IsolatedAsyncioTestCase):
         self.config.write_text(json.dumps(CONFIG | {"clients": clients}))
         self.assertTrue(self.owner.load(), self.owner.config_error)
 
-    async def knock(self, user: str = "door") -> Adapter:
+    async def knock(self, user: str = "gateway") -> Adapter:
         self.users.connect_as(user)
-        connection = await Adapter.connect(self.door)
+        connection = await Adapter.connect(self.gateway)
         self.addAsyncCleanup(connection.close)
         return connection
 
@@ -200,7 +200,7 @@ class Doored(unittest.IsolatedAsyncioTestCase):
         return [r for r in self.recorded.records() if r.get("op") == op]
 
 
-class Token(Doored):
+class Token(Gatewayed):
     async def test_a_token_gives_its_client_its_phone_and_its_rights(self):
         for name, device in (("alice", "phone"), ("bob", "tablet")):
             with self.subTest(name=name):
@@ -246,31 +246,31 @@ class Token(Doored):
             refused["error"], "protocol 3 is not known, the owner speaks 2"
         )
 
-    async def test_only_the_user_of_the_door_is_served(self):
+    async def test_only_the_user_of_the_gateway_is_served(self):
         self.users.uids["root"] = 0
         for user in ("root", "operator", "test"):
             with self.subTest(user=user):
                 self.users.connect_as(user)
-                reader, writer = await asyncio.open_unix_connection(self.door)
+                reader, writer = await asyncio.open_unix_connection(self.gateway)
                 self.addCleanup(writer.close)
                 self.assertEqual(await asyncio.wait_for(reader.read(), 5), b"")
 
-    async def test_the_user_of_the_door_opens_no_service_socket(self):
-        self.users.connect_as("door")
+    async def test_the_user_of_the_gateway_opens_no_service_socket(self):
+        self.users.connect_as("gateway")
         reader, writer = await asyncio.open_unix_connection(self.service)
         self.addCleanup(writer.close)
         self.assertEqual(await asyncio.wait_for(reader.read(), 5), b"")
 
-    async def test_the_user_of_the_door_is_nobody_else(self):
+    async def test_the_user_of_the_gateway_is_nobody_else(self):
         for taken in (
-            {"adapters": {"a": {"device": "phone", "user": "door"}}},
-            {"operators": ["door"]},
-            {"door": "ghost"},
+            {"adapters": {"a": {"device": "phone", "user": "gateway"}}},
+            {"operators": ["gateway"]},
+            {"gateway": "ghost"},
         ):
             with self.subTest(taken=taken):
                 self.config.write_text(json.dumps(CONFIG | taken))
                 self.assertFalse(self.owner.load())
-                self.assertIn("door", str(self.owner.config_error))
+                self.assertIn("gateway", str(self.owner.config_error))
 
     async def test_a_token_is_in_no_record_no_file_no_journal_and_no_log(self):
         for name, op, args in (
@@ -317,8 +317,8 @@ class Token(Doored):
         self.assertEqual((record["kind"], record["count"]), ("refused", 22))
 
     async def test_a_malformed_line_is_answered_and_ends_no_connection(self):
-        self.users.connect_as("door")
-        reader, writer = await asyncio.open_unix_connection(self.door)
+        self.users.connect_as("gateway")
+        reader, writer = await asyncio.open_unix_connection(self.gateway)
         self.addCleanup(writer.close)
         greeting: dict[str, Any] = {
             "id": 2,
@@ -342,8 +342,25 @@ class Token(Doored):
         writer.write(json.dumps(greeting).encode() + b"\n")
         self.assertTrue(json.loads(await reader.readline())["ok"])
 
+    async def test_a_request_that_breaks_the_owner_anywhere_gets_an_answer(self):
+        for connect in (self.adapter, lambda: self.come("alice")):
+            connection = await connect()
+            for depth in (1000, 2000, 5000):
+                deep = json.loads(
+                    '{"text":"a","within":' * depth + '{"text":"a"}' + "}" * depth
+                )
+                with self.subTest(depth=depth):
+                    before = len(self.ops("screen.read"))
+                    asked = connection.request("screen.read", within=deep)
+                    answer = await asyncio.wait_for(asked, 5)
+                    failed = "the owner failed: RecursionError"
+                    self.assertEqual(answer, {"ok": False, "error": failed})
+                    [record] = self.ops("screen.read")[before:]
+                    self.assertEqual(record["result"], f"error: {failed}")
+            await connection.close()
 
-class Rights(Doored):
+
+class Rights(Gatewayed):
     async def test_a_client_without_the_right_reaches_no_phone(self):
         for name, op, args in (
             ("idler", "screen.read", {}),
@@ -405,7 +422,7 @@ class Rights(Doored):
         self.assertEqual(ran["status"], 0)
 
 
-class Revoked(Doored):
+class Revoked(Gatewayed):
     async def closes(self, connection: Adapter) -> None:
         with self.assertRaises(ConnectionError):
             async with asyncio.timeout(2):
@@ -510,7 +527,7 @@ class Revoked(Doored):
         self.assertTrue((await asyncio.wait_for(waiting, 2))["ok"])
 
 
-class TwoPhones(Doored):
+class TwoPhones(Gatewayed):
     async def test_a_token_runs_nothing_on_another_phone(self):
         for op, args in (
             ("screen.read", {}),
@@ -603,7 +620,7 @@ class TwoPhones(Doored):
         self.assertEqual(set(listed["clients"]), set(CLIENTS))
 
 
-class Hold(Doored):
+class Hold(Gatewayed):
     def holds(self) -> list[tuple[Any, ...]]:
         return [
             (r["peer"], r["device"], r["event"], r.get("why"))

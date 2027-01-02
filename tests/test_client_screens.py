@@ -6,7 +6,7 @@ from unittest import mock
 
 from fakepicture import SMALL, front
 from fakescreen import DUMP, PACKAGE, element, hierarchy
-from test_clients import BACK, CLIENTS, CONFIG, Doored, client
+from test_clients import BACK, CLIENTS, CONFIG, Gatewayed, client
 from test_popups import NOTICE, RULE
 from test_screen_apps_owner import OTHER, OUTSIDE, SETTINGS, SHOP
 
@@ -80,7 +80,7 @@ def elements(read: dict[str, Any]) -> dict[str, int]:
     }
 
 
-class Named(Doored):
+class Named(Gatewayed):
     async def asyncSetUp(self):
         await super().asyncSetUp()
         self.phone.answers[DUMP] = NOTES

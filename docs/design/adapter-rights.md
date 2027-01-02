@@ -38,10 +38,10 @@ The operator has read the rest and has not confirmed each point.
   those of a config that is not deployed yet.
 - **The IDs in the file stay short up to the owner.** The owner puts the app's
   package in front, because the fake owner of the tests reads the file without Nix.
-- **An MCP adapter has a list of apps, and the CLI keeps the whole screen.** The
+- **An agent has a list of apps, and the CLI keeps the whole screen.** The
   operator decided this. Without the list, an agent could open the messenger and go
-  around the allowlist of chats. The owner enforces the list, so a fault in the
-  process that serves the agent opens no other app. The list limits which apps the
+  around the allowlist of chats. The owner enforces the list, so a fault in
+  [the gateway](gateway.md) opens no other app. The list limits which apps the
   agent reaches. What it does inside one is not limited, and the limit on
   dangerous actions stays deferred. See
   [The apps of an adapter](screen.md#the-apps-of-an-adapter).

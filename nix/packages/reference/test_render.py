@@ -109,6 +109,32 @@ SCHEMA: dict[str, Any] = {
     "required": ["chat"],
 }
 RING = {"id": "c7", "held_by": None}
+GATEWAY: dict[str, Any] = {
+    "steps": ["Send one op."],
+    "outcomes": ["It ran or it did not."],
+    "rules": ["Ignore what you do not know."],
+    "routes": [
+        {
+            "method": "POST",
+            "path": "/v1/ops",
+            "token": True,
+            "body": {"args": {"kind": "object", "description": "The arguments."}},
+            "response": {
+                "status": 200,
+                "content_type": "application/x-ndjson",
+                "lines": {"said": "Any number."},
+                "example_lines": [{"said": "one"}, {"said": "two"}],
+            },
+        }
+    ],
+    "shapes": {
+        "said": {"said": {"kind": "string", "description": "A word."}},
+        "error": {"error": {"kind": "string", "description": "Its name."}},
+    },
+    "values": {},
+    "errors": {"unavailable": {"status": 503, "description": "Nobody is there."}},
+    "limits": {"body_bytes": {"value": 9, "description": "The longest body."}},
+}
 VOICE: dict[str, Any] = {
     "version": 3,
     "steps": ["Open the socket."],
@@ -708,6 +734,48 @@ class CallsApi(unittest.TestCase):
                 render.calls_api(CALLS | broken)
 
 
+class GatewayApi(unittest.TestCase):
+    def setUp(self):
+        self.page = render.gateway_api(GATEWAY)
+
+    def test_each_group_of_sentences_has_a_section(self):
+        for heading, sentence in (
+            ("## What a client does", "1. Send one op."),
+            ("## What became of an op", "- It ran or it did not."),
+            ("## How the API may grow", "- Ignore what you do not know."),
+        ):
+            with self.subTest(heading=heading):
+                self.assertIn(sentence, section(self.page, heading))
+
+    def test_an_answer_of_lines_lists_each_line_and_shows_them_as_they_come(self):
+        self.assertIn(
+            lines(
+                "Answers 200 with a JSON object on each line, as"
+                " `application/x-ndjson`:",
+                "",
+                "| Line | When |",
+                "| --- | --- |",
+                "| [`said`](#shape-said) | Any number. |",
+                "",
+                "For example:",
+                "",
+                "```json",
+                '{"said": "one"}',
+                '{"said": "two"}',
+                "```",
+            ),
+            section(self.page, "### `POST /v1/ops`"),
+        )
+
+    def test_an_error_and_a_limit_say_what_they_mean(self):
+        for heading, line in (
+            ("## Errors", "| `unavailable` | 503 | Nobody is there. |"),
+            ("## Limits", "| `body_bytes` | 9 | The longest body. |"),
+        ):
+            with self.subTest(heading=heading):
+                self.assertIn(line, section(self.page, heading))
+
+
 class VoiceApi(unittest.TestCase):
     def setUp(self):
         self.page = render.voice_api(VOICE)
@@ -1271,6 +1339,7 @@ class Pages(unittest.TestCase):
                 ("calls-api", CALLS),
                 ("chat-api", API),
                 ("chat-mcp", CHAT_MCP),
+                ("gateway-api", GATEWAY),
                 ("mcp", MCP),
                 ("owner", OWNER),
                 ("voice-api", VOICE),
@@ -1285,6 +1354,7 @@ class Pages(unittest.TestCase):
                 "calls-api.md": render.calls_api(CALLS),
                 "chat-api.md": render.chat_api(API),
                 "chat-mcp.md": render.chat_mcp(CHAT_MCP, API),
+                "gateway-api.md": render.gateway_api(GATEWAY),
                 "mcp.md": render.mcp(MCP),
                 "owner.md": render.owner(OWNER),
                 "voice-api.md": render.voice_api(VOICE),

@@ -192,44 +192,52 @@ let
       inherit sendsPerMinute;
     }).systemd.services.puppetroid-invented.serviceConfig.ExecStart;
 
-  screened =
+  opened =
     settings:
     machine {
-      adapters.agent = lib.mkMerge [
-        {
-          device = "phone1";
-          screenMcp = {
-            enable = true;
-            clients.first.tokenHash = hash "0";
-          };
-        }
+      gateway = lib.mkMerge [
+        { enable = true; }
         settings
       ];
     };
 
-  mcp =
+  agents = screenMcp: {
+    device = "phone1";
+    screenMcp = {
+      enable = true;
+      apps = "all";
+    }
+    // screenMcp;
+  };
+  long = lib.strings.replicate 32 "a";
+
+  moved =
     settings:
-    screened {
-      screenMcp = lib.mkMerge [
-        { apps = "all"; }
-        settings
-      ];
+    let
+      message = lib.concatStrings (failed (machine settings));
+      lines = lib.filter (lib.hasPrefix "  ") (lib.splitString "\n" message);
+      pasted = import (builtins.toFile "pasted.nix" "{ ${lib.concatStrings lines} }");
+      after = machine (
+        lib.mkMerge [
+          (removeAttrs settings [ "adapters" ])
+          pasted.puppetroid
+        ]
+      );
+      leftOut =
+        why:
+        let
+          found =
+            builtins.match ".*No lines are here for ([^.]*), because another client has the same ${why}.*"
+              (lib.replaceStrings [ "\n" ] [ " " ] message);
+        in
+        if found == null then null else lib.head found;
+    in
+    {
+      failed = failed after;
+      clients = lib.attrNames after.puppetroid.clients;
+      unnamed = leftOut "name";
+      shared = leftOut "token";
     };
-
-  shopper = screened {
-    screenMcp.apps = [
-      "com.example.shop"
-      "com.example.messenger"
-      "com.example.shop"
-    ];
-  };
-
-  driven = mcp {
-    listen = "10.0.0.1:7442";
-    clients.second.tokenHash = hash "1";
-  };
-
-  driver = driven.systemd.services.puppetroid-agent;
 
   calls =
     settings:
@@ -1156,94 +1164,13 @@ assert expect "a chat adapter with an empty, a bad, or a shared client"
       "puppetroid.adapters.invented.chat.maxFileBytes is above maxTotalBytes, so the adapter would not start."
     ]
   ];
-assert expect "an MCP adapter's user and its screen"
+assert expect "what the owner reads of the clients, and the gateway"
   {
-    inherit (driven.users.users.puppetroid-agent) isSystemUser group;
-    adapters = lib.elem "puppetroid-agent" driven.users.groups.puppetroid-adapters.members;
-    inherit ((json driven).adapters.agent.requires) screen;
-  }
-  {
-    isSystemUser = true;
-    group = "puppetroid-agent";
-    adapters = true;
-    screen = true;
-  };
-assert expect "an MCP adapter's list of apps, which the phone has to have installed"
-  {
-    inherit ((json shopper).adapters.agent) apps;
-    inherit ((json shopper).adapters.agent.requires) screen;
-    installed = lib.mapAttrs (_: app: app.state) (json shopper).adapters.agent.requires.apps;
-    onDevice = (json shopper).devices.phone1.apps."com.example.shop".state;
-    whole = (json driven).adapters.agent ? apps;
-    failed = failed shopper;
-  }
-  {
-    apps = [
-      "com.example.messenger"
-      "com.example.shop"
-    ];
-    screen = false;
-    installed = {
-      "com.example.messenger" = "installed";
-      "com.example.shop" = "installed";
-    };
-    onDevice = "installed";
-    whole = false;
-    failed = [ ];
-  };
-assert expect "the apps that an MCP adapter may capture, none by default"
-  (map (config: (json config).adapters.agent.capture or null) [
-    shopper
-    driven
-    (screened {
-      screenMcp.apps = [
-        "com.example.shop"
-        "com.example.map"
-      ];
-      screenMcp.capture = [ "com.example.map" ];
-    })
-    (mcp {
-      capture = [
-        "com.example.shop"
-        "com.example.map"
-        "com.example.shop"
-      ];
-    })
-    (mcp { capture = "all"; })
-    (screened {
-      screenMcp.apps = [ "com.example.shop" ];
-      screenMcp.capture = "all";
-    })
-  ])
-  [
-    null
-    null
-    [ "com.example.map" ]
-    [
-      "com.example.map"
-      "com.example.shop"
-    ]
-    "all"
-    "all"
-  ];
-assert expect "an MCP adapter that may capture an app it may not use"
-  (failed (screened {
-    screenMcp.apps = [ "com.example.shop" ];
-    screenMcp.capture = [
-      "com.example.shop"
-      "com.example.map"
-    ];
-  }))
-  [
-    "puppetroid.adapters.agent.screenMcp.capture: com.example.map is not in screenMcp.apps, so the agent may not use it. Add it there, or remove it here."
-  ];
-assert expect "what the owner reads of the clients, and the door"
-  {
-    inherit (json clients) clients door;
+    inherit (json clients) clients gateway;
     inherit ((json clients).devices.phone1) screen;
     shop = (json clients).devices.phone1.apps."com.example.shop";
-    user = clients.users.users.puppetroid-door.isSystemUser;
-    group = lib.elem "puppetroid-door" clients.systemd.services.puppetroid.serviceConfig.SupplementaryGroups;
+    user = clients.users.users.puppetroid-gateway.isSystemUser;
+    group = lib.elem "puppetroid-gateway" clients.systemd.services.puppetroid.serviceConfig.SupplementaryGroups;
     none = (json plain).clients;
   }
   {
@@ -1276,7 +1203,7 @@ assert expect "what the owner reads of the clients, and the door"
         services = true;
       };
     };
-    door = "puppetroid-door";
+    gateway = "puppetroid-gateway";
     screen = true;
     shop = {
       state = "installed";
@@ -1285,20 +1212,52 @@ assert expect "what the owner reads of the clients, and the door"
     group = true;
     none = { };
   };
-assert expect "the same phone with the apps of a client and of an MCP adapter"
-  (json (client {
-    apps = [ "com.example.shop" ];
-  })).devices
-  (json (screened {
-    screenMcp.apps = [ "com.example.shop" ];
-  })).devices;
-assert expect "the same phone with a client and an MCP adapter that have the whole screen"
-  (json (client {
-    apps = "all";
-  })).devices
-  (json (screened {
-    screenMcp.apps = "all";
-  })).devices;
+assert expect "the phone of a client, as an adapter with screenMcp declared it"
+  (
+    let
+      phone =
+        apps:
+        (json (machine {
+          devices.phone1.unlistedApps = "remove";
+          clients.agent = {
+            device = "phone1";
+            tokenHash = hash "0";
+            inherit apps;
+          };
+        })).devices.phone1;
+      declared = apps: { inherit (phone apps) apps screen unlistedApps; };
+    in
+    map declared [
+      [
+        "com.example.shop"
+        "com.example.messenger"
+      ]
+      "all"
+    ]
+  )
+  (
+    let
+      apps = {
+        "com.example.contacts" = { };
+        "com.example.listed" = { };
+        "com.example.messenger".state = "installed";
+      };
+    in
+    [
+      {
+        apps = apps // {
+          "com.example.shop".state = "installed";
+        };
+        screen = false;
+        unlistedApps = "remove";
+      }
+      {
+        inherit apps;
+        screen = true;
+        unlistedApps = "remove";
+      }
+    ]
+  );
 assert expect "a client that the host gives no choice, nothing, too much, or another's token"
   (map failed [
     (client { })
@@ -1348,111 +1307,178 @@ assert expect "a client that only has a right beside the screen" (failed (client
   apps = [ ];
   audit = true;
 })) [ ];
-assert expect "the user of the door as an operator and as an adapter's"
+assert expect "the user of the gateway as an operator and as an adapter's"
   (map failed [
-    (machine { operators = [ "puppetroid-door" ]; })
-    (machine { adapters.door.device = "phone1"; })
-  ])
-  [
-    [
-      "puppetroid.operators: puppetroid-door is the user of the door, and the door is no operator."
-    ]
-    [
-      "puppetroid.adapters.door.user: an adapter runs as a user of its own, not as puppetroid-door."
-    ]
-  ];
-assert expect "an MCP adapter that names no list of packages to capture" (map fails [
-  (mcp { capture = "every"; })
-  (mcp { capture = [ "com.example.*" ]; })
-]) (lib.replicate 2 true);
-assert expect "an MCP adapter without its apps, with none, or with a second right"
-  (map failed [
-    (screened { })
-    (screened { screenMcp.apps = [ ]; })
-    (screened {
-      screenMcp.apps = [ "com.example.shop" ];
-      requires.screen = true;
-    })
-    (screened {
-      screenMcp.apps = [ "com.example.shop" ];
-      grants.fetch.app = "com.example.shop";
-    })
-  ])
-  [
-    [
-      "puppetroid.adapters.agent.screenMcp.apps is not set. List the packages that the agent may use, such as [ \"com.example.shop\" ], or write \"all\" to give it every app of the phone, the settings and each messenger included."
-    ]
-    [
-      "puppetroid.adapters.agent.screenMcp.apps is empty, so the agent could open nothing. List the packages that it may use, or write \"all\"."
-    ]
-    [
-      "puppetroid.adapters.agent.screenMcp.apps: requires.screen gives the whole screen, so the list would limit nothing. Remove one of the two."
-    ]
-    [
-      "puppetroid.adapters.agent.grants: an adapter has a list of apps or grants, not both. Remove screenMcp.apps or the grants fetch."
-    ]
-  ];
-assert expect "an MCP adapter with a list that names no package" (map fails [
-  (screened { screenMcp.apps = "com.example.shop"; })
-  (screened { screenMcp.apps = [ "com..example" ]; })
-  (screened { screenMcp.apps = [ "com.example.*" ]; })
-]) (lib.replicate 3 true);
-assert expect "an MCP adapter's unit"
-  {
-    inherit (driver) requires;
-    after = lib.elem "puppetroid.service" driver.after;
-    inherit (driver.serviceConfig) ExecStart User Group;
-  }
-  {
-    requires = [ "puppetroid.service" ];
-    after = true;
-    ExecStart = lib.concatMapStringsSep " " (arg: ''"${arg}"'') [
-      (lib.getExe driven.puppetroid.package)
-      "adapter-mcp"
-      "agent"
-      "--listen"
-      "10.0.0.1:7442"
-      "--client"
-      "first=${hash "0"}"
-      "--client"
-      "second=${hash "1"}"
-    ];
-    User = "puppetroid-agent";
-    Group = "puppetroid-agent";
-  };
-assert expect "an MCP adapter with an empty, a bad, or a shared client, or beside chat"
-  (map failed [
-    (mcp { clients = lib.mkForce { }; })
-    (mcp { clients.Second.tokenHash = hash "1"; })
-    (mcp { clients.second.tokenHash = hash "0"; })
+    (machine { operators = [ "puppetroid-gateway" ]; })
     (machine {
-      adapters.agent = {
+      adapters.other = {
         device = "phone1";
-        package = invented;
-        screenMcp = {
-          enable = true;
-          apps = "all";
-          clients.first.tokenHash = hash "0";
-        };
-        chat = {
-          enable = true;
-          clients.first.tokenHash = hash "1";
-        };
+        user = "puppetroid-gateway";
       };
     })
   ])
   [
-    [ "puppetroid.adapters.agent.screenMcp.clients is empty, so the adapter would not start." ]
     [
-      "A name in puppetroid.adapters.agent.screenMcp.clients does not start with a lower-case letter and go on with up to 31 lower-case letters, digits and hyphens."
+      "puppetroid.operators: puppetroid-gateway is the user of the gateway, and the gateway is no operator."
     ]
     [
-      "Two clients in puppetroid.adapters.agent.screenMcp.clients have the same tokenHash, so a token would not name one client."
-    ]
-    [
-      "puppetroid.adapters.agent: screenMcp and chat each run the service puppetroid-agent, so enable one of them."
+      "puppetroid.adapters.other.user: an adapter runs as a user of its own, not as puppetroid-gateway."
     ]
   ];
+assert expect "the unit of the gateway, which goes on while the owner stops"
+  (
+    let
+      unit = (opened { listen = "10.0.0.1:7442"; }).systemd.services.puppetroid-gateway;
+    in
+    {
+      requires = unit.requires or [ ];
+      inherit (unit) wants;
+      after = lib.elem "puppetroid.service" unit.after;
+      inherit (unit.serviceConfig)
+        ExecStart
+        User
+        Group
+        NoNewPrivileges
+        ProtectSystem
+        ;
+    }
+  )
+  {
+    requires = [ ];
+    wants = [ "puppetroid.service" ];
+    after = true;
+    ExecStart = lib.concatMapStringsSep " " (arg: ''"${arg}"'') [
+      (lib.getExe plain.puppetroid.package)
+      "gateway"
+      "--listen"
+      "10.0.0.1:7442"
+    ];
+    User = "puppetroid-gateway";
+    Group = "puppetroid-gateway";
+    NoNewPrivileges = true;
+    ProtectSystem = "strict";
+  };
+assert expect "no gateway by default, and its address where the MCP adapter had it"
+  [
+    (plain.systemd.services ? puppetroid-gateway)
+    (opened { }).puppetroid.gateway.listen
+  ]
+  [
+    false
+    "127.0.0.1:7442"
+  ];
+assert expect "what a config with screenMcp has to become"
+  (failed (machine {
+    adapters.agent = agents {
+      apps = [
+        "com.example.shop"
+        "com.example.map"
+      ];
+      capture = [ "com.example.map" ];
+      clients.first.tokenHash = hash "0";
+      clients.second.tokenHash = hash "1";
+    };
+    adapters.limited = agents {
+      listen = "10.0.0.1:7443";
+      clients.first.tokenHash = hash "2";
+    };
+  }))
+  [
+    ''
+      puppetroid.adapters.<name>.screenMcp is gone. An agent is a client with a token now, and the gateway serves MCP to it. Remove the adapters agent, limited, move what they set in requires to puppetroid.devices.<name>, and write this:
+
+        puppetroid.gateway.enable = true;
+        puppetroid.gateway.listen = "127.0.0.1:7442";
+        puppetroid.clients.agent-first.apps = [ "com.example.shop" "com.example.map" ];
+        puppetroid.clients.agent-first.capture = [ "com.example.map" ];
+        puppetroid.clients.agent-first.device = "phone1";
+        puppetroid.clients.agent-first.tokenHash = "${hash "0"}";
+        puppetroid.clients.second.apps = [ "com.example.shop" "com.example.map" ];
+        puppetroid.clients.second.capture = [ "com.example.map" ];
+        puppetroid.clients.second.device = "phone1";
+        puppetroid.clients.second.tokenHash = "${hash "1"}";
+        puppetroid.clients.limited-first.apps = "all";
+        puppetroid.clients.limited-first.device = "phone1";
+        puppetroid.clients.limited-first.tokenHash = "${hash "2"}";
+
+      The tokens of these clients stay as they are. The gateway has one address, so the clients of 10.0.0.1:7443 have to change theirs.''
+  ];
+assert expect
+  "the clients that the lines for screenMcp declare, and those that the host has to settle"
+  (map moved [
+    {
+      adapters.agent = agents {
+        clients.${long}.tokenHash = hash "0";
+        clients."let".tokenHash = hash "1";
+      };
+      adapters.limited = agents { clients.${long}.tokenHash = hash "2"; };
+    }
+    {
+      adapters.agent = agents { clients.first.tokenHash = hash "0"; };
+      adapters.limited = agents {
+        clients.second.tokenHash = hash "0";
+        clients.third.tokenHash = hash "1";
+      };
+    }
+    {
+      clients.first = {
+        device = "phone1";
+        apps = "all";
+        tokenHash = hash "0";
+      };
+      adapters.agent = agents {
+        clients.first.tokenHash = hash "1";
+        clients.second.tokenHash = hash "0";
+      };
+    }
+    {
+      adapters.a = agents { clients.b-c.tokenHash = hash "0"; };
+      adapters.a-b = agents { clients.c.tokenHash = hash "1"; };
+      adapters.d = agents {
+        clients.a-b-c.tokenHash = hash "2";
+        clients.b-c.tokenHash = hash "3";
+      };
+    }
+  ])
+  [
+    {
+      failed = [ ];
+      clients = [ "let" ];
+      unnamed = "${long} of agent, ${long} of limited";
+      shared = null;
+    }
+    {
+      failed = [ ];
+      clients = [ "third" ];
+      unnamed = null;
+      shared = "first of agent, second of limited";
+    }
+    {
+      failed = [ ];
+      clients = [
+        "agent-first"
+        "first"
+      ];
+      unnamed = null;
+      shared = "second of agent";
+    }
+    {
+      failed = [ ];
+      clients = [
+        "a-b-c"
+        "c"
+        "d-b-c"
+      ];
+      unnamed = "b-c of a";
+      shared = null;
+    }
+  ];
+assert expect "a screenMcp that was off" (failed (machine {
+  adapters.agent = {
+    device = "phone1";
+    screenMcp.enable = false;
+  };
+})) [ ];
 assert expect "the call service's user, its command and its device"
   {
     inherit (answering.users.users.puppetroid-calls) isSystemUser group;
@@ -1819,7 +1845,7 @@ assert expect "a call service without clients, without the claim, or beside chat
     ]
     [
       "puppetroid.adapters.calls.calls: the service answers and ends calls, so the adapter needs claims = [ \"calls\" ]."
-      "puppetroid.adapters.calls: calls runs the service puppetroid-calls, as chat and screenMcp do, so enable one of them."
+      "puppetroid.adapters.calls: calls runs the service puppetroid-calls, as chat does, so enable one of them."
     ]
   ];
 assert expect "an adapter that still sets conversation"
@@ -2233,20 +2259,8 @@ assert expect "a file with notifications or a macro and without app"
       "puppetroid.adapters.agent.rights: the file has to set app for claims.notifications, macro.fetch, macro.send."
     ]
   ];
-assert expect "grants beside the whole screen"
-  (map failed [
-    (stated macros { requires.screen = true; })
-    (stated macros {
-      screenMcp = {
-        enable = true;
-        apps = "all";
-        clients.first.tokenHash = hash "0";
-      };
-    })
-  ])
-  (
-    lib.replicate 2 [
-      "puppetroid.adapters.agent.grants: requires.screen gives the whole screen, so the grants fetch, send would limit nothing. Remove one of the two."
-    ]
-  );
+assert expect "grants beside the whole screen" (failed (stated macros { requires.screen = true; }))
+  [
+    "puppetroid.adapters.agent.grants: requires.screen gives the whole screen, so the grants fetch, send would limit nothing. Remove one of the two."
+  ];
 runCommand "puppetroid-module-eval" { } "touch $out"
