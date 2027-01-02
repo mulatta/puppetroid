@@ -4,6 +4,7 @@ module no_wait {
     DEVICES = Set("d1"),
     ADAPTER_DEVICE = Map("a1" -> "d1"),
     OPERATORS = Set("o1"),
+    TAKERS = Set("a1"),
     TURN_OPS = TAKES_THE_TURN,
     WAIT_FOR_OPS = false,
     PERSIST_RETURNING = true,
@@ -11,6 +12,8 @@ module no_wait {
     STOP_AFTER_POPUP = true,
     COUNT_UNPLUG = true,
     VERSION_BEFORE_READ = true,
+    TAKE_WAITS_FOR_STOP = true,
+    NOBODY_PASSES_A_TAKE = true,
   ).* from "./write_turn"
 
   run closedLeaseKeepsWritingTest =
@@ -36,6 +39,7 @@ module no_persist {
     DEVICES = Set("d1"),
     ADAPTER_DEVICE = Map("a1" -> "d1"),
     OPERATORS = Set("o1"),
+    TAKERS = Set("a1"),
     TURN_OPS = TAKES_THE_TURN,
     WAIT_FOR_OPS = true,
     PERSIST_RETURNING = false,
@@ -43,6 +47,8 @@ module no_persist {
     STOP_AFTER_POPUP = true,
     COUNT_UNPLUG = true,
     VERSION_BEFORE_READ = true,
+    TAKE_WAITS_FOR_STOP = true,
+    NOBODY_PASSES_A_TAKE = true,
   ).* from "./write_turn"
 
   run restartSkipsReturnRunTest =
@@ -60,6 +66,7 @@ module no_confirm {
     DEVICES = Set("d1"),
     ADAPTER_DEVICE = Map("a1" -> "d1"),
     OPERATORS = Set("o1"),
+    TAKERS = Set("a1"),
     TURN_OPS = TAKES_THE_TURN,
     WAIT_FOR_OPS = true,
     PERSIST_RETURNING = true,
@@ -67,6 +74,8 @@ module no_confirm {
     STOP_AFTER_POPUP = true,
     COUNT_UNPLUG = true,
     VERSION_BEFORE_READ = true,
+    TAKE_WAITS_FOR_STOP = true,
+    NOBODY_PASSES_A_TAKE = true,
   ).* from "./write_turn"
 
   run abandonedOpKeepsWritingTest =
@@ -153,6 +162,7 @@ module no_popup_stop {
     DEVICES = Set("d1"),
     ADAPTER_DEVICE = Map("a1" -> "d1"),
     OPERATORS = Set("o1"),
+    TAKERS = Set("a1"),
     TURN_OPS = TAKES_THE_TURN,
     WAIT_FOR_OPS = true,
     PERSIST_RETURNING = true,
@@ -160,6 +170,8 @@ module no_popup_stop {
     STOP_AFTER_POPUP = false,
     COUNT_UNPLUG = true,
     VERSION_BEFORE_READ = true,
+    TAKE_WAITS_FOR_STOP = true,
+    NOBODY_PASSES_A_TAKE = true,
   ).* from "./write_turn"
 
   run popupTapMeetsItsWriteTest =
@@ -193,6 +205,7 @@ module no_unplug_count {
     DEVICES = Set("d1"),
     ADAPTER_DEVICE = Map("a1" -> "d1"),
     OPERATORS = Set("o1"),
+    TAKERS = Set("a1"),
     TURN_OPS = TAKES_THE_TURN,
     WAIT_FOR_OPS = true,
     PERSIST_RETURNING = true,
@@ -200,6 +213,8 @@ module no_unplug_count {
     STOP_AFTER_POPUP = true,
     COUNT_UNPLUG = false,
     VERSION_BEFORE_READ = true,
+    TAKE_WAITS_FOR_STOP = true,
+    NOBODY_PASSES_A_TAKE = true,
   ).* from "./write_turn"
 
   run seenAcrossAnUnplugTest =
@@ -222,6 +237,7 @@ module late_version {
     DEVICES = Set("d1"),
     ADAPTER_DEVICE = Map("a1" -> "d1"),
     OPERATORS = Set("o1"),
+    TAKERS = Set("a1"),
     TURN_OPS = TAKES_THE_TURN,
     WAIT_FOR_OPS = true,
     PERSIST_RETURNING = true,
@@ -229,6 +245,8 @@ module late_version {
     STOP_AFTER_POPUP = true,
     COUNT_UNPLUG = true,
     VERSION_BEFORE_READ = false,
+    TAKE_WAITS_FOR_STOP = true,
+    NOBODY_PASSES_A_TAKE = true,
   ).* from "./write_turn"
 
   run readAcrossAnUnplugTest =
@@ -242,12 +260,13 @@ module late_version {
       .expect(not(seenOnItsVersion))
 }
 
-module chosen {
+module take_answers_early {
   import owner.* from "./owner"
   import write_turn(
     DEVICES = Set("d1"),
     ADAPTER_DEVICE = Map("a1" -> "d1", "a2" -> "d1"),
     OPERATORS = Set("o1"),
+    TAKERS = Set("a2"),
     TURN_OPS = TAKES_THE_TURN,
     WAIT_FOR_OPS = true,
     PERSIST_RETURNING = true,
@@ -255,7 +274,139 @@ module chosen {
     STOP_AFTER_POPUP = true,
     COUNT_UNPLUG = true,
     VERSION_BEFORE_READ = true,
+    TAKE_WAITS_FOR_STOP = false,
+    NOBODY_PASSES_A_TAKE = true,
   ).* from "./write_turn"
+
+  run opWritesBesideTheTakerTest =
+    init
+      .then(leaseOpen("a1"))
+      .then(opStart("a1"))
+      .then(take("a2"))
+      .then(takeEnd("d1"))
+      .expect(not(onlyTheTakerWrites))
+}
+
+module take_is_passed {
+  import owner.* from "./owner"
+  import write_turn(
+    DEVICES = Set("d1"),
+    ADAPTER_DEVICE = Map("a1" -> "d1", "a2" -> "d1"),
+    OPERATORS = Set("o1"),
+    TAKERS = Set("a2"),
+    TURN_OPS = TAKES_THE_TURN,
+    WAIT_FOR_OPS = true,
+    PERSIST_RETURNING = true,
+    CONFIRM_STOP = true,
+    STOP_AFTER_POPUP = true,
+    COUNT_UNPLUG = true,
+    VERSION_BEFORE_READ = true,
+    TAKE_WAITS_FOR_STOP = true,
+    NOBODY_PASSES_A_TAKE = false,
+  ).* from "./write_turn"
+
+  run leaseOfTheCliPassesTheTakerTest =
+    init
+      .then(take("a2"))
+      .then(takeEnd("d1"))
+      .then(leaseOpenOn("o1", "d1"))
+      .expect(not(nobodyPassesATaker))
+}
+
+module chosen {
+  import owner.* from "./owner"
+  import write_turn(
+    DEVICES = Set("d1"),
+    ADAPTER_DEVICE = Map("a1" -> "d1", "a2" -> "d1"),
+    OPERATORS = Set("o1"),
+    TAKERS = Set("a1", "a2"),
+    TURN_OPS = TAKES_THE_TURN,
+    WAIT_FOR_OPS = true,
+    PERSIST_RETURNING = true,
+    CONFIRM_STOP = true,
+    STOP_AFTER_POPUP = true,
+    COUNT_UNPLUG = true,
+    VERSION_BEFORE_READ = true,
+    TAKE_WAITS_FOR_STOP = true,
+    NOBODY_PASSES_A_TAKE = true,
+  ).* from "./write_turn"
+
+  run takeEndsOnlyAfterTheStopTest =
+    init
+      .then(shellStart("d1"))
+      .then(take("a1"))
+      .then(takeEnd("d1"))
+      .fail()
+
+  run takeEndsWhenThePhoneIsQuietTest =
+    init
+      .then(leaseOpen("a2"))
+      .then(opStart("a2"))
+      .then(take("a1"))
+      .then(stopServer("d1"))
+      .then(takeEnd("d1"))
+      .then(readStart("a1"))
+      .then(readEnd("d1"))
+      .then(seenStart("a1"))
+      .expect(onlyTheTakerWrites and oneWriter)
+
+  run takeEndsALeaseTest =
+    init
+      .then(leaseOpen("a2"))
+      .then(take("a1"))
+      .then(takeEnd("d1"))
+      .then(opStart("a2"))
+      .fail()
+
+  run takeCutsTheRestoreTest =
+    init
+      .then(leaseOpen("a2"))
+      .then(leaseClose("d1"))
+      .then(take("a1"))
+      .then(takeEnd("d1"))
+      .then(restoreStart("d1"))
+      .fail()
+
+  run aScreenFromBeforeATakeIsOldTest =
+    init
+      .then(readStart("a1"))
+      .then(readEnd("d1"))
+      .then(take("a1"))
+      .then(takeEnd("d1"))
+      .then(seenStart("a1"))
+      .fail()
+
+  run noRunPassesATakeTest =
+    init
+      .then(take("a1"))
+      .then(takeEnd("d1"))
+      .then(reconcileStart("d1"))
+      .fail()
+
+  run noLeaseOfTheCliPassesATakeTest =
+    init
+      .then(take("a1"))
+      .then(takeEnd("d1"))
+      .then(leaseOpenOn("o1", "d1"))
+      .fail()
+
+  run aTakerTakesItFromAnotherTest =
+    init
+      .then(take("a1"))
+      .then(takeEnd("d1"))
+      .then(take("a2"))
+      .then(takeEnd("d1"))
+      .then(readStart("a1"))
+      .fail()
+
+  run afterAnUnsureTakeTheTakerStopsTheOldOpFirstTest =
+    init
+      .then(leaseOpen("a2"))
+      .then(opStart("a2"))
+      .then(take("a1"))
+      .then(takeUnsure("d1"))
+      .then(readStart("a1"))
+      .fail()
 
   run takeWaitsForOpTest =
     init
@@ -961,6 +1112,7 @@ module as_today {
     DEVICES = Set("d1"),
     ADAPTER_DEVICE = Map("a1" -> "d1"),
     OPERATORS = Set("o1"),
+    TAKERS = Set("a1"),
     TURN_OPS = Set("device.reconcile", "lease.open"),
     WAIT_FOR_OPS = true,
     PERSIST_RETURNING = true,
@@ -968,6 +1120,8 @@ module as_today {
     STOP_AFTER_POPUP = true,
     COUNT_UNPLUG = true,
     VERSION_BEFORE_READ = false,
+    TAKE_WAITS_FOR_STOP = true,
+    NOBODY_PASSES_A_TAKE = true,
   ).* from "./write_turn"
 
   run shellBesideLeaseOpTest =

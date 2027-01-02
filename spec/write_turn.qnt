@@ -6,6 +6,7 @@ module write_turn {
   const DEVICES: Set[Device]
   const ADAPTER_DEVICE: Adapter -> Device
   const OPERATORS: Set[Holder]
+  const TAKERS: Set[Adapter]
   const TURN_OPS: Set[str]
   const WAIT_FOR_OPS: bool
   const PERSIST_RETURNING: bool
@@ -13,13 +14,15 @@ module write_turn {
   const STOP_AFTER_POPUP: bool
   const COUNT_UNPLUG: bool
   const VERSION_BEFORE_READ: bool
+  const TAKE_WAITS_FOR_STOP: bool
+  const NOBODY_PASSES_A_TAKE: bool
 
   pure val ADAPTERS: Set[Adapter] = ADAPTER_DEVICE.keys()
   pure val HOLDERS: Set[Holder] = ADAPTERS.union(OPERATORS)
 
   type AfterLease = ToIdle | ToHandoff
 
-  type Hold = NoHold | HeldBy(Adapter)
+  type Hold = NoHold | HeldBy(Adapter) | TakenBy(Adapter)
 
   type Turn =
     | Idle
@@ -30,12 +33,15 @@ module write_turn {
     | Acting
     | Reading
     | Seen
+    | Taking
     | Handoff
     | Returning
 
   type DeviceState = {
     turn: Turn,
     hold: Hold,
+    knownStopped: bool,
+    takerPassed: bool,
     asking: Set[Adapter],
     refusedUnused: bool,
     grantedUsed: bool,
@@ -64,6 +70,8 @@ module write_turn {
   pure val START: DeviceState = {
     turn: Idle,
     hold: NoHold,
+    knownStopped: false,
+    takerPassed: false,
     asking: Set(),
     refusedUnused: false,
     grantedUsed: false,
@@ -95,8 +103,16 @@ module write_turn {
 
   pure def heldByAnother(s: DeviceState, a: Holder): bool = match s.hold {
     | HeldBy(b) => a != b
+    | TakenBy(b) => a != b
     | NoHold => false
   }
+
+  pure def taken(s: DeviceState): bool = match s.hold {
+    | TakenBy(_) => true
+    | _ => false
+  }
+
+  pure def holdOf(s: DeviceState, a: Adapter): Hold = if (taken(s)) s.hold else HeldBy(a)
 
   pure def usedByAnother(s: DeviceState, a: Holder): bool = match s.turn {
     | Leased(b) => a != b
@@ -136,7 +152,7 @@ module write_turn {
   pure def applyReadStart(s: DeviceState, a: Adapter): DeviceState = nowUsed({
     ...s,
     turn: Reading,
-    hold: HeldBy(a),
+    hold: holdOf(s, a),
     readCurrent: true,
     wroteSinceRead: writerCount(s) > 0,
     warm: false,
@@ -152,7 +168,7 @@ module write_turn {
     counted(nowUsed({
       ...s,
       turn: Seen,
-      hold: HeldBy(a),
+      hold: holdOf(s, a),
       seenOp: true,
       popupTap: popup,
       seenOverWrite: s.seenOverWrite or s.wroteSinceRead,
@@ -215,8 +231,14 @@ module write_turn {
 
   pure def canLeaseOpen(s: DeviceState, a: Holder): bool =
     s.turn == Idle and (OPERATORS.contains(a) or not(heldByAnother(s, a)))
+      and not(NOBODY_PASSES_A_TAKE and taken(s))
   pure def applyLeaseOpen(s: DeviceState, a: Holder): DeviceState =
-    nowUsed({ ...stopWarm(s), turn: Leased(a), hold: NoHold })
+    nowUsed({
+      ...stopWarm(s),
+      turn: Leased(a),
+      hold: NoHold,
+      takerPassed: s.takerPassed or taken(s),
+    })
 
   pure def canAsk(s: DeviceState, a: Adapter): bool = not(s.asking.contains(a))
   pure def applyAsk(s: DeviceState, a: Adapter): DeviceState = {
@@ -305,6 +327,42 @@ module write_turn {
     | _ => s
   }
 
+  pure def canTake(s: DeviceState, a: Adapter): bool = and {
+    TAKERS.contains(a),
+    s.hold != TakenBy(a),
+    match s.turn {
+      | Handoff => false
+      | Returning => false
+      | Draining(x) => x.then == ToIdle
+      | _ => true
+    },
+  }
+  pure def applyTake(s: DeviceState, a: Adapter): DeviceState = nowUsed({
+    ...s,
+    turn: Taking,
+    hold: TakenBy(a),
+    knownStopped: false,
+    awaited: Set(),
+    onPhone: writerCount(s),
+    unconfirmed: s.unconfirmed or s.warm or writerCount(s) > 0,
+    restoreOp: false,
+    owesRestore: false,
+    reconcileOp: false,
+    shellOp: false,
+    actOp: false,
+    popupTap: false,
+    seenOp: false,
+    readCurrent: false,
+    warm: false,
+  })
+
+  pure def canTakeEnd(s: DeviceState): bool =
+    s.turn == Taking and (TAKE_WAITS_FOR_STOP implies s.canWrite())
+  pure def applyTakeEnd(s: DeviceState): DeviceState = { ...s, turn: Idle, knownStopped: true }
+
+  pure def canTakeUnsure(s: DeviceState): bool = s.turn == Taking
+  pure def applyTakeUnsure(s: DeviceState): DeviceState = { ...s, turn: Idle }
+
   pure def canRestoreStart(s: DeviceState): bool = match s.turn {
     | Draining(_) => s.owesRestore and not(s.restoreOp) and s.awaited == Set() and s.canWrite()
     | _ => false
@@ -360,6 +418,7 @@ module write_turn {
       ...s,
       turn: turn,
       hold: NoHold,
+      knownStopped: false,
       asking: Set(),
       awaited: Set(),
       unconfirmed: confirm,
@@ -611,6 +670,24 @@ module write_turn {
     update(d, applyHandoffTake(devices.get(d), WAIT_FOR_OPS)),
   }
 
+  action take(a: Adapter): bool = {
+    val d = ADAPTER_DEVICE.get(a)
+    all {
+      canTake(devices.get(d), a),
+      update(d, applyTake(devices.get(d), a)),
+    }
+  }
+
+  action takeEnd(d: Device): bool = all {
+    canTakeEnd(devices.get(d)),
+    update(d, applyTakeEnd(devices.get(d))),
+  }
+
+  action takeUnsure(d: Device): bool = all {
+    canTakeUnsure(devices.get(d)),
+    update(d, applyTakeUnsure(devices.get(d))),
+  }
+
   action drainDone(d: Device): bool = all {
     canDrainDone(devices.get(d)),
     update(d, applyDrainDone(devices.get(d))),
@@ -689,6 +766,9 @@ module write_turn {
       leaseCloseWithoutRestore(d),
       handoffRequest(a),
       handoffTake(d),
+      take(a),
+      takeEnd(d),
+      takeUnsure(d),
       drainDone(d),
       operatorAttach(d),
       operatorDetach(d),
@@ -723,11 +803,21 @@ module write_turn {
 
   val holdKeepsOthersOut: bool = DEVICES.forall(d => {
     val s = devices.get(d)
-    s.hold != NoHold implies and {
+    (s.hold != NoHold and not(taken(s))) implies and {
       s.turn == Idle or opRuns(s),
       writerCount(s) == (if (s.seenOp) 1 else 0),
     }
   })
+
+  val onlyTheTakerWrites: bool = DEVICES.forall(d => {
+    val s = devices.get(d)
+    and {
+      taken(s) implies (s.turn == Idle or s.turn == Taking or opRuns(s)),
+      (taken(s) and s.knownStopped) implies writerCount(s) == (if (s.seenOp) 1 else 0),
+    }
+  })
+
+  val nobodyPassesATaker: bool = DEVICES.forall(d => not(devices.get(d).takerPassed))
 
   val refusedOnlyWhileUsed: bool = DEVICES.forall(d => not(devices.get(d).refusedUnused))
   val neverGrantedWhileUsed: bool = DEVICES.forall(d => not(devices.get(d).grantedUsed))
@@ -758,6 +848,7 @@ module write_turn {
       weakFair(actEnd(d), devices),
       weakFair(readEnd(d), devices),
       strongFair(seenEnd(d), devices),
+      weakFair(takeUnsure(d), devices),
       weakFair(plug(d), devices),
       weakFair(holdEnds(d), devices),
       HOLDERS.forall(h => strongFair(opAbandonOn(h, d), devices)),
@@ -814,6 +905,15 @@ module write_turn {
   )
   val reachedWarm: bool = DEVICES.exists(d => devices.get(d).warm)
   val reachedSeenWrite: bool = DEVICES.exists(d => devices.get(d).seenOp)
+  val reachedTakeOfARunningOp: bool = DEVICES.exists(d =>
+    devices.get(d).turn == Taking and devices.get(d).onPhone > 0
+  )
+  val reachedWriteOfATaker: bool = DEVICES.exists(d =>
+    taken(devices.get(d)) and devices.get(d).knownStopped and devices.get(d).seenOp
+  )
+  val reachedTakeThatCannotKnow: bool = DEVICES.exists(d =>
+    taken(devices.get(d)) and devices.get(d).turn == Idle and not(devices.get(d).knownStopped)
+  )
   val reachedUnpluggedHandoff: bool = DEVICES.exists(d =>
     devices.get(d).turn == Handoff and not(devices.get(d).connected)
   )
@@ -825,6 +925,7 @@ module write_turn_2x2 {
     DEVICES = Set("d1", "d2"),
     ADAPTER_DEVICE = Map("a1" -> "d1", "a2" -> "d1"),
     OPERATORS = Set("o1"),
+    TAKERS = Set("a1", "a2"),
     TURN_OPS = TAKES_THE_TURN,
     WAIT_FOR_OPS = true,
     PERSIST_RETURNING = true,
@@ -832,6 +933,8 @@ module write_turn_2x2 {
     STOP_AFTER_POPUP = true,
     COUNT_UNPLUG = true,
     VERSION_BEFORE_READ = true,
+    TAKE_WAITS_FOR_STOP = true,
+    NOBODY_PASSES_A_TAKE = true,
   ).*
 }
 
@@ -841,6 +944,7 @@ module write_turn_1x2 {
     DEVICES = Set("d1"),
     ADAPTER_DEVICE = Map("a1" -> "d1", "a2" -> "d1"),
     OPERATORS = Set("o1"),
+    TAKERS = Set("a1", "a2"),
     TURN_OPS = TAKES_THE_TURN,
     WAIT_FOR_OPS = true,
     PERSIST_RETURNING = true,
@@ -848,5 +952,7 @@ module write_turn_1x2 {
     STOP_AFTER_POPUP = true,
     COUNT_UNPLUG = true,
     VERSION_BEFORE_READ = true,
+    TAKE_WAITS_FOR_STOP = true,
+    NOBODY_PASSES_A_TAKE = true,
   ).*
 }
