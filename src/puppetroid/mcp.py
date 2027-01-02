@@ -10,13 +10,13 @@ from difflib import SequenceMatcher
 from pathlib import Path
 from typing import Any
 
-from . import phone
 from .adapter import SOCKET, Connection, Refused, connect, mcp
+from .adapter.nodes import acts, sized
 from .adapter.request import MAX_REF
 from .adapter.screen import WAIT, Device, Element, Failed, Selector, Unsupported, ask
 from .adapter.screen import selector as step
 from .adapter.screen import write as _write
-from .adapter.selector import parse_selector
+from .screens import identities
 
 NAME = 80
 BUDGET = 3000
@@ -306,20 +306,6 @@ def _name(node: Message) -> str:
     return " ".join(dict.fromkeys(v for v in (node["text"], node["desc"]) if v))
 
 
-def _sized(node: Message) -> bool:
-    left, top, right, bottom = node["bounds"]
-    return right > left and bottom > top
-
-
-def _acts(node: Message) -> bool:
-    return _sized(node) and (
-        node["clickable"]
-        or node["long_clickable"]
-        or node["checkable"]
-        or node["class"].endswith("EditText")
-    )
-
-
 def _role(node: Message, acts: bool) -> str:
     kind = node["class"].rsplit(".", 1)[-1]
     if kind.endswith("EditText"):
@@ -352,114 +338,6 @@ def _line(node: Message, acts: bool, name: str, ref: int | None) -> str:
     return " ".join(parts)
 
 
-def _step(node: phone.Node) -> Selector:
-    values = {
-        "text": node.text,
-        "desc": node.desc,
-        "res_id": node.res_id,
-        "class": node.class_name,
-    }
-    return {key: value for key, value in values.items() if value}
-
-
-def _identity(screen: list[phone.Node], place: int) -> Selector:
-    node = screen[place]
-    path: list[Selector] = []
-    above = node.parent
-    while above is not None:
-        step = _step(screen[above])
-        if step.keys() - {"class"}:
-            path.append(step)
-        above = screen[above].parent
-    identity = _step(node)
-    for step in path:
-        identity = _under(identity, step)
-    return identity
-
-
-def _under(wanted: Selector, scope: Selector | None) -> Selector:
-    if scope is None:
-        return wanted
-    inner = wanted.get("within")
-    return wanted | {"within": scope if inner is None else _under(inner, scope)}
-
-
-def _indexed(wanted: Selector | None) -> bool:
-    return wanted is not None and ("index" in wanted or _indexed(wanted.get("within")))
-
-
-def identities(nodes: list[Message], scope: Selector | None) -> list[Selector | None]:
-    screen = [
-        phone.Node(
-            text=node["text"],
-            desc=node["desc"],
-            res_id=node["res_id"],
-            class_name=node["class"],
-            package="",
-            bounds=tuple(node["bounds"]),
-            clickable=node["clickable"],
-            long_clickable=node["long_clickable"],
-            enabled=node["enabled"],
-            checkable=node["checkable"],
-            checked=node["checked"],
-            selected=node["selected"],
-            parent=node["parent"],
-        )
-        for node in nodes
-    ]
-    if _indexed(scope):
-        return [None] * len(nodes)
-    found: list[Selector | None] = []
-    for place, node in enumerate(nodes):
-        if not _acts(node):
-            found.append(None)
-            continue
-        identity: Selector | None = _identity(screen, place)
-        if not (identity and _names_one(screen, identity)):
-            identity = _inner(screen, place)
-        found.append(None if identity is None else _under(identity, scope))
-    return found
-
-
-def _names_one(screen: list[phone.Node], wanted: Selector) -> bool:
-    return len(phone.find(screen, parse_selector(wanted, "ref"))) == 1
-
-
-def _presses(node: phone.Node) -> bool:
-    return (
-        node.clickable
-        or node.long_clickable
-        or node.checkable
-        or node.class_name.endswith("EditText")
-    )
-
-
-def _inner(screen: list[phone.Node], row: int) -> Selector | None:
-    if screen[row].class_name.endswith("EditText") or not screen[row].enabled:
-        return None
-    left, top, right, bottom = screen[row].bounds
-    covered = {row: False}
-    for place in range(row + 1, len(screen)):
-        node = screen[place]
-        if node.parent not in covered:
-            return None
-        covered[place] = covered[node.parent] or _presses(node)
-        x0, y0, x1, y1 = node.bounds
-        x, y = (x0 + x1) // 2, (y0 + y1) // 2
-        if (
-            not covered[place]
-            and (node.text or node.desc)
-            and x1 > x0
-            and y1 > y0
-            and left <= x < right
-            and top <= y < bottom
-        ):
-            identity = _identity(screen, place)
-            if _names_one(screen, identity):
-                return identity
-    return None
-
-
 def _take(lines: list[str], room: int) -> list[str]:
     taken: list[str] = []
     used = -1
@@ -484,20 +362,20 @@ def _fit(lines: list[str]) -> list[str]:
 
 
 def _lines(nodes: list[Message]) -> list[str]:
-    acts = [_acts(node) for node in nodes]
-    names = [_name(node) if _sized(node) else "" for node in nodes]
+    acting = [acts(node) for node in nodes]
+    names = [_name(node) if sized(node) else "" for node in nodes]
     holders: list[int | None] = []
     for node in nodes:
         parent = node["parent"]
-        holders.append(parent if parent is None or acts[parent] else holders[parent])
+        holders.append(parent if parent is None or acting[parent] else holders[parent])
     inner: dict[int, list[str]] = defaultdict(list)
     for place, holder in enumerate(holders):
-        if holder is not None and not acts[place] and names[place]:
+        if holder is not None and not acting[place] and names[place]:
             inner[holder].append(names[place])
     lines: list[str] = []
     for place, node in enumerate(nodes):
         name, holder = names[place], holders[place]
-        if acts[place]:
+        if acting[place]:
             label = name or " ".join(inner[place])
             lines.append(_line(node, True, label, node.get("ref")))
         elif name and (holder is None or (names[holder] and name not in names[holder])):
@@ -988,7 +866,7 @@ def _failure(e: Failed) -> str:
     if e.reason == "ambiguous":
         found = e.result.get("nodes", [])
         candidates = (
-            f"instance={instance}: {_line(node, _acts(node), _name(node), None)}"
+            f"instance={instance}: {_line(node, acts(node), _name(node), None)}"
             for instance, node in enumerate(found)
         )
         head = (

@@ -134,6 +134,20 @@ def node_json(node: Node) -> dict[str, Any]:
     }
 
 
+def sized(node: dict[str, Any]) -> bool:
+    left, top, right, bottom = node["bounds"]
+    return right > left and bottom > top
+
+
+def acts(node: dict[str, Any]) -> bool:
+    return sized(node) and (
+        node["clickable"]
+        or node["long_clickable"]
+        or node["checkable"]
+        or node["class"].endswith("EditText")
+    )
+
+
 def screen_json(nodes: Sequence[Node]) -> dict[str, Any]:
     return {
         "nodes": [node_json(node) for node in nodes],
