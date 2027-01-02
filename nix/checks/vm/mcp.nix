@@ -10,12 +10,17 @@ let
   testPackage = "puppetroid.testapp";
   token = "a-bearer-token-made-for-this-test";
   limitedToken = "another-bearer-token-made-for-this-test";
+  canary = "a-canary-token-of-a-client-of-this-test";
 
   emulator = callPackage ./emulator.nix { };
   together = callPackage ./together.nix { };
 
   leaseAdapter = writers.writePython3Bin "lease-adapter" { libraries = [ puppetroid-adapter ]; } (
     builtins.readFile ./helpers/lease-adapter.py
+  );
+
+  clientSocket = writers.writePython3Bin "client-socket" { } (
+    builtins.readFile ./helpers/client-socket.py
   );
 
   mcpClient = writers.writePython3Bin "mcp-client" {
@@ -63,6 +68,11 @@ let
             clients.first.tokenHash = "sha256:${builtins.hashString "sha256" limitedToken}";
           };
         };
+        clients.reader = {
+          device = "phone";
+          apps = [ testPackage ];
+          tokenHash = "sha256:${builtins.hashString "sha256" canary}";
+        };
         adapters.test = {
           device = "phone";
           user = "test-adapter";
@@ -79,8 +89,11 @@ let
       systemd.services.puppetroid-agent.wantedBy = lib.mkForce [ ];
       systemd.services.puppetroid-limited.wantedBy = lib.mkForce [ ];
 
+      environment.etc."puppetroid-test/token".text = canary;
+
       environment.systemPackages = [
         pkgs.android-tools
+        clientSocket
         leaseAdapter
         mcpClient
       ];
@@ -619,6 +632,114 @@ let
         assert not away["isError"] and unnamed(away).startswith(f"done. Screen NAME after it: {hidden}"), away
         assert not back["isError"] and 'button "보내기" [' in back["text"], back
         print(f"settings: {len(texts)} texts on the screen, none told")
+
+    with subtest("a client with one app reads it with its token, and gets nothing of another app in front"):
+        token = "/etc/puppetroid-test/token"
+
+        def client(*steps):
+            output = machine.succeed(f"runuser -u puppetroid-door -- client-socket {token} {shlex.quote(json.dumps(steps))}")
+            return show([json.loads(line) for line in output.splitlines()])
+
+        asked = f"client-socket {token} {shlex.quote(json.dumps([['screen.read', {}]]))}"
+        machine.fail(f"runuser -u test-adapter -- {asked}")
+        status, said_to_root = machine.execute(asked)
+        assert status != 0 or json.loads(said_to_root)["error"] == "closed", said_to_root
+        [first] = client(["screen.read", {}])
+        version = first["result"]["version"]
+        opened, read, touched, shell, _ = client(
+            ["app.start", {"package": "${testPackage}", "seen": version, "then": "read"}],
+            ["screen.read", {}],
+            ["input.tap", {"x": 1, "y": 1, "seen": version}],
+            ["device.shell", {"argv": ["id"]}],
+            ["screen.done", {}],
+        )
+        assert opened["result"]["outcome"] == "done", opened
+        assert read["result"]["package"] == "${testPackage}" and f"{ids}/send" in [n["res_id"] for n in read["result"]["nodes"]], read
+        assert "may use only ${testPackage}" in touched["error"], touched
+        assert shell["error"] == "client 'reader' has no right to device.shell", shell
+        machine.succeed(f"{adb} shell am start -W -a android.settings.SETTINGS")
+        machine.sleep(3)
+        front, texts = in_front()
+        assert front == settings and len(texts) > 5, (front, texts)
+        hidden, tapped, _ = client(
+            ["screen.read", {}],
+            ["input.tap", {"selector": {"text": texts[-1]}, "seen": read["result"]["version"]}],
+            ["screen.done", {}],
+        )
+        assert [a["result"]["reason"] for a in (hidden, tapped)] == ["outside_grant"] * 2, (hidden, tapped)
+        assert settings not in json.dumps([hidden, tapped]) and not [t for t in texts if t in json.dumps([hidden, tapped], ensure_ascii=False)], (hidden, tapped)
+        assert in_front() == (settings, texts), (texts, in_front())
+
+    with subtest("a tap that waits reaches the phone, and never after the client is revoked"):
+        declared = machine.succeed("cat /etc/puppetroid/config.json")
+
+        def downs():
+            dump = machine.succeed(f"{adb} shell dumpsys input")
+            assert "RecentQueue" in dump, dump
+            return {at for line in dump.splitlines() if "MotionEvent(" in line and "action=DOWN" in line for at in re.findall(r"eventTime=(\d+)", line)}
+
+        def leases():
+            return len([r for r in records() if r["kind"] == "lease" and r["event"] == "opened"])
+
+        def waiting_tap(name, meanwhile):
+            [hidden] = client(["screen.read", {}])
+            opened, read, _ = client(
+                ["app.start", {"package": "${testPackage}", "seen": hidden["result"]["version"], "then": "read"}],
+                ["screen.read", {}],
+                ["screen.done", {}],
+            )
+            before, held = downs(), leases()
+            lease = [["lease.open", {}], ["sleep", 12], ["lease.close", {}]]
+            machine.succeed(f"systemd-run --unit={name}-lease -p User=test-adapter lease-adapter test {shlex.quote(json.dumps(lease))}")
+            with machine.nested("waiting for the lease"):
+                retry(lambda _: leases() > held)
+            tap = [["input.tap", {"selector": {"res_id": f"{ids}/send"}, "seen": read["result"]["version"]}]]
+            machine.succeed(f"systemd-run --unit={name} -p User=puppetroid-door -p StandardOutput=file:/run/{name}.jsonl client-socket {token} {shlex.quote(json.dumps(tap))}")
+            machine.sleep(3)
+            machine.fail(f"ps -eww -o args | grep -F -f {token}")
+            assert machine.succeed("ps -eww -o args").count("client-socket") > 0
+            meanwhile()
+            [tapped] = answers(name, 1)
+            machine.wait_until_succeeds(f"! systemctl is-active {name}-lease", timeout=60)
+            machine.sleep(3)
+            return tapped, downs() - before
+
+        tapped, new = waiting_tap("allowed", lambda: None)
+        assert tapped.get("result") == {"outcome": "done"} and new, (tapped, new)
+        client(["screen.done", {}])
+
+        def revoke():
+            without = json.loads(declared)
+            without["clients"] = {}
+            machine.succeed(f"rm /etc/puppetroid/config.json && printf %s {shlex.quote(json.dumps(without))} > /etc/puppetroid/config.json")
+            machine.succeed("systemctl reload puppetroid")
+
+        tapped, new = waiting_tap("revoked", revoke)
+        assert tapped["error"] == "closed" and not new, (tapped, new)
+        [refused] = client(["screen.read", {}])
+        assert refused["reason"] == "unknown_token", refused
+        taps = [(r["peer"], r["result"]) for r in records() if r.get("op") == "input.tap" and r["peer"] == "client:reader"]
+        assert taps[-1] == ("client:reader", "cancelled"), taps
+
+    with subtest("10000 wrong tokens are a count in the audit, and the token of the client is nowhere"):
+        def size():
+            return int(machine.succeed("du -sb /var/lib/puppetroid/audit").split()[0])
+
+        def turned_away():
+            return sum(r["count"] for r in records() if r["kind"] == "refused")
+
+        with machine.nested("waiting for the count of the refusals before"):
+            retry(lambda _: turned_away() == 1)
+        before = size()
+        machine.succeed(f"runuser -u puppetroid-door -- client-socket {token} wrong 10000", timeout=300)
+        with machine.nested("waiting for the count"):
+            retry(lambda _: turned_away() == 10001)
+        grown = size() - before
+        assert grown < 100_000, grown
+        print(f"10000 wrong tokens added {grown} bytes to the audit")
+        machine.succeed(f"grep -qF -f {token} {token}")
+        machine.fail(f"grep -rqF -f {token} /var/lib/puppetroid")
+        machine.fail(f"journalctl -o export | grep -F -f {token}")
 
     hellos = 1
     ${audited}
