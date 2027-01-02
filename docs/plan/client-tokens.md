@@ -4,7 +4,8 @@ A client is a person or an agent that works on the phone itself: its screen, its
 declared state and its audit. Today the
 command line proves itself by its Unix user, and the MCP adapter asks for a token. At the
 end of this plan every client comes in over the network with a token, and the owner alone
-decides what the token may do. Nothing of this page is built.
+decides what the token may do. A ticked box below is built and
+proved.
 
 The chat service and the call service keep their own tokens and their own ports. Such a
 token reaches chats or calls and never the screen, and its operator takes it away in the
@@ -137,20 +138,20 @@ Builds: `puppetroid.clients`, the client socket, `hello` with a token, and the r
 audit names `client:<name>`. Its new rule `secret` records nothing of a token. Wrong tokens
 are counted in one record for each minute.
 
-- [ ] Unit, written first: one test for each no of the table of rights, for a missing, a
+- [x] Unit, written first: one test for each no of the table of rights, for a missing, a
       wrong and a revoked token, and for root without one.
-- [ ] Unit: a reload without the client closes its connections, and an op that waits never
+- [x] Unit: a reload without the client closes its connections, and an op that waits never
       reaches the phone. The same holds for a client that keeps its token and loses the
       right while its op waits.
-- [ ] Unit, with two phones under one owner: a token for one runs nothing on the other, and
+- [x] Unit, with two phones under one owner: a token for one runs nothing on the other, and
       reads no record and no picture of it.
-- [ ] Unit: the hold belongs to the client and its phone. Another writer still waits after
+- [x] Unit: the hold belongs to the client and its phone. Another writer still waits after
       the connection that read has closed. `done` and the end of the time let it go.
 - [ ] Live: on the emulator a client with one app reads it, and another app in front shows
       nothing. After a revocation the phone's input record shows no touch. A canary token is
       in no file of the audit, no journal line and no process list.
 - [ ] Live: 10000 wrong tokens add less than 100 kB to the audit.
-- [ ] Perf: the time of `hello`. More than 5 ms at the median fails.
+- [x] Perf: the time of `hello`. More than 5 ms at the median fails.
 
 ### 3. Screens in the owner
 

@@ -306,7 +306,8 @@ a server for the op. When they differ, it runs
 nothing and answers `failed` with the reason `stale` and the current
 `version`. Otherwise it runs the op, which moves the count, so the caller's
 next write needs a new read. Only an adapter with the whole screen or with a
-list of apps may send `seen`, and only outside a lease; the CLI gets
+list of apps may send `seen`, and only outside a lease. A client runs every phone op
+outside a lease, so each of its writes carries `seen`. The CLI gets
 `seen is for an adapter with the screen`, and a write with `seen` inside a
 lease gets `an op inside a lease takes no seen`. A write with neither a lease
 nor `seen` gets `this op needs lease.open first`, as before. The record of
@@ -318,7 +319,9 @@ An agent reads the screen, thinks, and then writes. When another party wrote in
 between, that write is `stale` and the agent has to look again. So a phone op outside a
 lease also keeps the screen for its adapter after the op. This is a hold. It belongs to
 the adapter on its device. The owner keeps it and not the adapter's process, so an
-adapter that hangs cannot keep the phone.
+adapter that hangs cannot keep the phone. [A client](owner.md#the-client-socket) has a
+hold as an adapter has, and what this section says of an adapter holds for it, except
+that no connection of a client keeps its hold or ends it.
 
 A hold begins with an op, a read too, when the adapter has none. The next ops of the
 adapter belong to the same hold. It ends when the first of these happens:
@@ -329,14 +332,16 @@ adapter belong to the same hold. It ends when the first of these happens:
 | The adapter sent `screen.done` | `done` |
 | `holdTimeout` seconds passed since it began, 300 unless the host sets another number. An op that runs then goes on to its end | `timeout` |
 | A lease of the CLI or of the same adapter opened | `lease` |
-| The last connection of the adapter closed | `gone` |
-| A reload took the adapter from the device, or left it neither the whole screen nor a list of apps | `unregistered` |
+| The last connection of the adapter closed. Not for a client | `gone` |
+| A reload took the adapter or the client from the device, or left it neither the whole screen nor a list of apps | `unregistered` |
 
 During a hold:
 
 - A reconcile run, a `device.shell`, and a lease, a phone op or a `notifications.act` of
   another adapter wait for its end.
-- The ops, the actions and the leases of the holder pass those who wait.
+- The ops, the actions and the leases of the holder pass those who wait. So does the
+  `device.shell` of a client that holds. Its `device.reconcile` waits for the end of its
+  own hold too, so it sends `screen.done` first.
 - A lease of the CLI does not wait for the hold, because a person asked for it. It waits
   only for the op that runs. When it wrote, the agent's next write is `stale`.
 - What takes no turn waits for nothing, as without a hold: replies, SMS, calls and
@@ -518,7 +523,7 @@ The owner keeps the picture in
 [the content of the audit](audit.md#the-content-of-an-op), as the adapter got it.
 For a later tap it keeps the ID, the
 version, the window in front, and the cut and the size of the picture, for the newest
-capture of each adapter.
+capture of each adapter and of each client.
 
 ### A tap at a point of a picture
 

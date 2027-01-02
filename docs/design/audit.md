@@ -18,7 +18,7 @@ Each record is one JSON object on one line:
 | `id` | Counts up by one for each record. When the owner starts, it continues from the last record in the newest file |
 | `time` | Seconds since the epoch, to the millisecond |
 | `prev` | `sha256:` and the SHA-256 of the line of the record before, without its newline. `null` in the first record |
-| `kind` | `op`, `maintenance`, `lease`, `hold`, `link`, `call`, `run`, `popup`, `pictures`, `outputs`, `server`, `adb`, `audio_link`, or `pairing` |
+| `kind` | `op`, `maintenance`, `lease`, `hold`, `link`, `call`, `run`, `popup`, `pictures`, `outputs`, `server`, `refused`, `adb`, `audio_link`, or `pairing` |
 
 A field that has no value is left out, except `call` in an `audio_link` record
 with `event` `audio`, which is null without a call. The other fields depend on
@@ -37,15 +37,16 @@ with `event` `audio`, which is null without a call. The other fields depend on
 | `pictures` | The pictures of [the content](#the-content-of-an-op) took more bytes than `puppetroid.audit.pictureBytes`, and the owner deleted the oldest | `event` (`deleted`), `count`, and `bytes` |
 | `outputs` | The same, for the outputs of `device.shell` and `puppetroid.audit.outputBytes` | The fields of `pictures` |
 | `server` | The owner begins to stop a warm uiautomator server, one that stayed after a phone op outside a lease, or any server when the owner itself stops. The record stands also when that stop fails | `device`, `event` (`stopped`), `why` (`idle` when its hold had ended and `serverIdle` had run out, `stopping` when the owner stops). The `adb` records of the stop name it as their `parent` |
+| `refused` | Requests came to [the client socket](owner.md#the-client-socket) on a connection without a client: with a missing or a wrong token, or before `hello`. One record counts those of a minute | `count`, and `first` and `last`, the times of the first and the last |
 | `adb` | An adb command that the owner ran ends, or a long-running one starts. Repeats of a command are counted on one record | `device`, `argv`, `status`, `ms`, `parent`, and `count`, `first`, `last` on a record of repeats |
 | `audio_link`, `pairing` | The audio link changes, and a pairing starts or ends | See [the audio link](audio-link.md#what-the-audit-holds) |
 
 The fields of an `op` record:
 
 - `peer` is `adapter:<name>` for an adapter's user, `cli:<uid>` for root, the
-  owner's user, or an operator, and `uid:<uid>` for a user whose adapter or
+  owner's user, or an operator, `client:<name>` for a client, and `uid:<uid>` for a user whose adapter or
   operator entry left the config while its connection was open.
-- `device` is the device of the peer's adapter. For a CLI peer it is the
+- `device` is the device of the peer's adapter, or of the client. For a CLI peer it is the
   request's `device` argument, as a keyed hash when the owner declares no such
   device, or the only device of the owner when an op that needs one names none.
   Any other request without the argument has none. An op inside
@@ -70,6 +71,7 @@ The fields of an `op` record:
   | Request | The value as given when it is 32 hex digits, and otherwise the keyed hash | The `request` of `call.dial` |
   | Digest | The value as given when it is `sha256:` and 64 hex digits, and otherwise the keyed hash | The `pcm` and the `file` of `call.recording` |
   | Count | The number of entries of a list, or of characters of a string | The `findings` of `health.report`, the `files` of `share.send`, and the `data` of `files.put` |
+  | Secret | Nothing. It is not in the content, the log or an error either | The `token` of `hello` |
   | Device | Nothing in `args`, because the record's `device` holds it | The `device` of `lease.open`, `device.observe`, `device.plan`, `device.reconcile`, and `device.shell` |
 
   A test fails when an op of the socket has no entry.
@@ -113,7 +115,8 @@ The fields of an `op` record:
 - `saw` is there for a write on the screen. It is the `id` of the record whose answer
   gave the caller the screen that it acted on: the picture that `at` names, or the
   `record` that the caller gave back as `saw`, or otherwise the last nodes or picture
-  that the connection got of the device. A `screen.wait` that found no node showed
+  that the connection got of the device. For a client it is the last that the client got, over any
+  of its connections. A `screen.wait` that found no node showed
   none. The MCP adapter gives `saw` with each write,
   because its clients share a connection, and gets the `record` beside each screen for it. A write without `saw` in its record acted on
   no screen that the connection got. The argument itself is in `args` as the caller
@@ -316,7 +319,9 @@ the key cannot hash a list of numbers to find one. With no
 that a hash matches only records since that start.
 
 The owner writes each record before it answers the request, so an answer that
-a caller saw always has its record. The adb commands run in threads, so the
+a caller saw always has its record. Only the requests that a `refused` record
+counts are answered before it, and an owner that is killed loses the count of the
+last minute. The adb commands run in threads, so the
 owner numbers and chains one record at a time. It writes the record to two
 places:
 
@@ -415,8 +420,10 @@ the owner's unit. Three ops let root and the operators check the files,
 search them and read [the content of an op](#the-content-of-an-op) through the owner, so the files and the key stay closed to
 everyone else. A group that could read them would let an operator read
 every record and the key itself, and hash numbers without a record of it.
-Through the owner, each check and each search is a record. Only a CLI peer
-gets an answer, and an adapter gets an error.
+Through the owner, each check and each search is a record. Only a CLI peer and
+a client with `audit` get an answer, and an adapter gets an error. A client finds
+and reads the records of its own phone alone, see
+[The client socket](owner.md#the-client-socket).
 
 [The reference of the owner's ops](../reference/owner.md) lists `audit.verify`,
 `audit.find` and `audit.content`: who may call each, its claim, its write turn, its arguments
