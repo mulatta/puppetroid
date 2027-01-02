@@ -320,7 +320,11 @@ class Token(Doored):
         self.users.connect_as("door")
         reader, writer = await asyncio.open_unix_connection(self.door)
         self.addCleanup(writer.close)
-        greeting: dict[str, Any] = {"id": 2, "op": "hello", "args": {"token": token("alice")}}
+        greeting: dict[str, Any] = {
+            "id": 2,
+            "op": "hello",
+            "args": {"token": token("alice")},
+        }
         greeting["args"]["protocol"] = 2
         for line, error in (
             (b"[" * 100000, "not a JSON object"),
