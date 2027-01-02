@@ -232,8 +232,8 @@ let
         until("the end of the audio", lambda: not phone("state")["sco"])
 
 
-    host.wait_for_unit("puppetroid-audio.service")
-    host.wait_for_unit("puppetroid-bluealsa.service")
+    host.wait_until_succeeds("systemctl is-active puppetroid-audio.service")
+    host.wait_until_succeeds("systemctl is-active puppetroid-bluealsa.service")
     host.wait_for_unit("tone.service")
     host.wait_for_file("/run/phone/ask.sock")
     reaches("unbonded")
@@ -874,7 +874,7 @@ let
             since = now()
             host.succeed("systemctl stop phone btvirt")
             until("a helper that waits", lambda: "waits for a bluetooth controller" in host.succeed("journalctl -u puppetroid-audio -o cat -n 3"))
-            host.wait_for_unit("puppetroid-bluealsa.service")
+            host.wait_until_succeeds("systemctl is-active puppetroid-bluealsa.service")
             time.sleep(1)
             return since
         def returns():
@@ -927,7 +927,7 @@ let
         host.succeed("sync")
         host.shutdown()
         host.start()
-        host.wait_for_unit("puppetroid-bluealsa.service")
+        host.wait_until_succeeds("systemctl is-active puppetroid-bluealsa.service")
         host.wait_for_unit("tone.service")
         host.wait_for_file("/run/phone/ask.sock")
         until("the bond", lambda: link()["bonded"])
