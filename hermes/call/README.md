@@ -37,8 +37,8 @@ up and the chat gets no result.
 With the vendor `openai`, the voice program checks your speech servers before it dials. It
 has the first words spoken and written down again by the models of `speech`. When that
 fails, the call is refused, nobody's phone rings, and the model reads whether it was
-hearing or speaking. A call that comes in is not checked. When a server fails then, the
-call breaks off and the chat is told.
+hearing or speaking. [A call that comes in](#a-call-that-comes-in) is checked in the same
+way while the phone rings.
 
 A second `call_place` during a call is refused, and the model reads why. In a group whose
 members share one session, the yes of any member places the call.
@@ -51,7 +51,9 @@ numbers may reach the phone is decided
 [on the phone's host](../../docs/guide/call-service.md), and the plugin has no list of its
 own.
 
-1. The voice program picks up and says `first`.
+1. The voice program checks the speech servers while the phone rings. Then it picks up and
+   says `first`. When a server does not work, the phone rings on, so that a person can take
+   the call, and the chat is told.
 2. The plugin opens a new session in `profile`, with the text `answer` as its instruction
    and `call_end` as its only tool. The talk goes on as in a call that a chat asked for,
    with the same limits.

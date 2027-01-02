@@ -10,7 +10,7 @@ from time import time
 from typing import Literal
 
 from puppetroid.call_client.line import Call, Line, NotHeld, Over, Ring
-from puppetroid_voice.brain import Vendors, cascading
+from puppetroid_voice.brain import Part, Vendors, cascading
 from puppetroid_voice.brief import Brief, Credential, parse
 from puppetroid_voice.conversation import Conversation
 from puppetroid_voice.feed import Feed
@@ -22,7 +22,7 @@ from puppetroid_voice.vigil import Patience
 from puppetroid_voice.work import Work
 
 KEPT_CALLS = 100
-SPEECH = {"stt": "hearing", "tts": "speaking"}
+SPEECH: dict[Part, str] = {"stt": "hearing", "tts": "speaking"}
 
 type Error = Literal[
     "invalid_request",
@@ -77,6 +77,7 @@ class Desk:
         self._took = took
         self._note = note or Note(None)
         self._rings: dict[str, Noted] = {}
+        self._told: set[str] = set()
         self._missed: list[Noted] = []
         self._keys: Mapping[str, Credential] = {}
         self._incoming: Brief | None = None
@@ -101,12 +102,27 @@ class Desk:
             self._group.create_task(self._follows_rings())
             async for ring in self._line.rings():
                 self._sees([ring])
-                while (brief := self._incoming_now()) is None or self._current:
-                    await self._news.wait()
-                if (noted := self._rings.get(ring.id)) is not None:
-                    began = noted.time
-                    call = Conversation(brief, self.feed.tell, "incoming", began=began)
-                    self._begins(call, ring.answer())
+                await self._answers(ring)
+
+    async def _answers(self, ring: Ring) -> None:
+        while True:
+            while (brief := self._answering()) is None:
+                await self._news.wait()
+            if (noted := self._rings.get(ring.id)) is None:
+                return
+            fault = await self._vendors.fault(brief)
+            if self._answering() is brief:
+                break
+        call = Conversation(
+            brief, self.feed.tell, "incoming", ring.number, began=noted.time
+        )
+        if fault is None:
+            self._begins(call, ring.answer())
+            return
+        self._keeps(call)
+        call.misses("not_answered", fault)
+        self._told.add(ring.id)
+        self._notes()
 
     async def _follows_rings(self) -> None:
         is_first = True
@@ -115,6 +131,7 @@ class Desk:
             there = {ring.id for ring in rings}
             over = [one for id, one in self._rings.items() if id not in there]
             self._rings = {id: self._rings[id] for id in there}
+            self._told &= there
             if is_first and over:
                 self._missed = over
                 self._group.create_task(self._tells_missed())
@@ -127,7 +144,8 @@ class Desk:
         self._notes()
 
     def _notes(self) -> None:
-        self._note.write([*self._missed, *self._rings.values()])
+        untold = [one for id, one in self._rings.items() if id not in self._told]
+        self._note.write([*self._missed, *untold])
 
     async def _tells_missed(self) -> None:
         while self._missed:
@@ -143,6 +161,9 @@ class Desk:
 
     def _incoming_now(self) -> Brief | None:
         return self._incoming if self._present else None
+
+    def _answering(self) -> Brief | None:
+        return None if self._current else self._incoming_now()
 
     def welcomes(self, keys: Mapping[str, Credential], incoming: object) -> None:
         self._refuses_a_second()

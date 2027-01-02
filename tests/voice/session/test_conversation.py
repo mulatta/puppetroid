@@ -236,12 +236,12 @@ class Turns(Scene):
         self.assertEqual((name, told["why"]), ("call", "agent_silent"))
         self.assertNotIn("turn", [name for name, _ in self.events])
 
-    async def test_a_call_that_was_never_held_is_not_told(self):
+    async def test_a_call_that_a_person_took_first_is_not_told(self):
         events: list[str] = []
         call = Conversation(
             BRIEF, lambda name, _: len(events.append(name) or "x"), "incoming"
         )
-        call.ends(Ended("remote"))
+        call.ends(Lost("answered"))
         self.assertEqual(events, [])
 
     async def test_a_turn_has_an_answer_only_after_it_was_asked(self):

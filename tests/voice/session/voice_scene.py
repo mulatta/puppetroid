@@ -1,5 +1,6 @@
 import asyncio
 import copy
+import json
 import logging
 import tempfile
 from pathlib import Path
@@ -14,6 +15,7 @@ from test_aside import Keeps
 from puppetroid_voice.agent import listening
 from puppetroid_voice.aside import aside
 from puppetroid_voice.desk import Desk
+from puppetroid_voice.note import NAME, Note
 
 SECRET = "the-key-of-a-vendor"
 KEYS = {"writer": f"{SECRET}-1", "reader": f"{SECRET}-2"}
@@ -76,11 +78,17 @@ class VoiceScene(Scene):
         await self.begin()
         self.made = Made()
         self.its_line = await self.line()
-        self.voice_desk = Desk(self.its_line, self.made.vendors)
+        note = Note(self.socket_path.parent)
+        self.voice_desk = Desk(self.its_line, self.made.vendors, note=note)
         self.is_served = asyncio.Event()
         self.serving = self.keep(self._serve())
         await self.is_served.wait()
         await self.until(lambda: self.its_line._exchange.known.listed >= 0)
+
+    def noted(self) -> list[str]:
+        path = self.socket_path.parent / NAME
+        rings = json.loads(path.read_text()) if path.exists() else []
+        return [one["id"] for one in rings]
 
     async def _serve(self) -> None:
         async with listening(self.voice_desk, self.socket_path):

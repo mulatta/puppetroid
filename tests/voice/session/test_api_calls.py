@@ -5,6 +5,7 @@ from array import array
 from unittest import mock
 
 from bench import NUMBER, RATE, STRANGER, TOKENS
+from between import Fate
 from fakevendors import CHARACTER_S, FakeTts
 from line_scene import Program
 from pipecat.utils.errors import ErrorCategory
@@ -670,6 +671,99 @@ class Dials(VoiceScene):
         status, shown = await self.small.dials(BRIEF, NUMBER)
         self.assertEqual((status, shown["id"]), (202, call))
         self.assertEqual(self.made.asked, [])
+
+
+class Rings(VoiceScene):
+    async def rings_during_the_check(self) -> asyncio.Event:
+        await self.connected(GREETS)
+        self.made.may_answer.clear()
+        self.shows("c7", "ringing")
+        await self.until(lambda: self.made.asked == ["Good evening."])
+        await asyncio.sleep(3)
+        self.assertEqual((self.asked_for, self.small.events), ([], []))
+        return self.made.may_answer
+
+    async def test_the_phone_rings_until_the_speech_servers_passed(self):
+        may_answer = await self.rings_during_the_check()
+        may_answer.set()
+        await self.is_on()
+        self.assertEqual(self.made.asked, ["Good evening.", "heard Good evening."])
+        self.assertEqual(self.asked_for, ["answer"])
+
+    async def test_a_caller_who_gives_up_during_the_check_is_told(self):
+        may_answer = await self.rings_during_the_check()
+        self.caller_hangs_up()
+        await self.until(lambda: self.noted() == [])
+        may_answer.set()
+        ended = await self.ended("hung_up")
+        self.assertEqual((ended["number"], ended["record"]), (NUMBER, []))
+        self.assertEqual(len(self.small.events), 1)
+
+    async def test_a_ring_is_left_to_a_person_when_a_speech_server_does_not_work(self):
+        await self.connected(GREETS)
+        for call, part in (("c7", "stt"), ("c8", "tts")):
+            self.made.broken = {part}
+            self.shows(call, "ringing")
+            await asyncio.sleep(10)
+            told = self.small.told("call")[-1]
+            self.assertEqual((told["state"], told["why"]), ("ended", "not_answered"))
+            self.assertEqual((told["detail"], told["number"]), (part, NUMBER))
+            self.assertEqual((told["direction"], told["record"]), ("incoming", []))
+            self.assertEqual(await self.small.ends(told["id"]), (200, told))
+            self.assertEqual(self.noted(), [])
+            self.caller_hangs_up(call)
+        self.assertEqual(len(self.small.events), 2)
+        self.assertEqual(self.asked_for, [])
+        self.made.broken = set()
+        self.shows("c9", "ringing")
+        await self.is_on()
+        self.assertEqual(self.asked_for, ["answer"])
+
+    async def test_a_ring_that_was_over_before_an_agent_came_is_not_checked(self):
+        await self.serves()
+        self.made.broken = {"tts"}
+        self.shows("c7", "ringing")
+        await self.until(lambda: self.noted() == ["c7"])
+        self.caller_hangs_up()
+        await self.until(lambda: self.noted() == [])
+        self.small = self.small_agent()
+        await self.small.connects()
+        await asyncio.sleep(3)
+        self.assertEqual((self.made.asked, self.small.events), ([], []))
+
+    async def test_two_rings_are_noted_while_nobody_answers(self):
+        await self.serves()
+        for call in ("c7", "c8"):
+            self.shows(call, "ringing")
+        await self.until(lambda: sorted(self.noted()) == ["c7", "c8"])
+
+    async def test_an_agent_that_left_during_the_check_answers_when_it_is_back(self):
+        may_answer = await self.rings_during_the_check()
+        await self.small.leaves()
+        await self.until(lambda: not self.voice_desk._present)
+        self.made.broken = {"tts"}
+        may_answer.set()
+        await asyncio.sleep(3)
+        self.assertEqual(self.asked_for, [])
+        self.assertEqual(self.voice_desk.feed.last, 0)
+        self.made.broken = set()
+        await self.small.connects()
+        await self.is_on()
+        self.assertEqual(self.asked_for, ["answer"])
+
+    async def test_a_dial_during_the_check_is_over_before_the_ring_is_answered(self):
+        may_answer = await self.rings_during_the_check()
+        self.made.may_answer = asyncio.Event()
+        self.made.may_answer.set()
+        self.front.give("dial", Fate(before=3))
+        status, dialed = await self.small.dials(BRIEF, NUMBER)
+        self.assertEqual(status, 202)
+        may_answer.set()
+        ended = await self.ended("not_placed")
+        self.assertEqual((ended["id"], ended["detail"]), (dialed["id"], "busy"))
+        await self.is_on()
+        states = [told["state"] for told in self.small.told("call")]
+        self.assertEqual(states, ["dialing", "ended", "ringing", "on"])
 
 
 class Alone(VoiceScene):

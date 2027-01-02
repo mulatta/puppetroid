@@ -32,6 +32,7 @@ type Why = Literal[
     "no_answer",
     "not_placed",
     "taken",
+    "not_answered",
     "missed",
     "quiet",
     "agent_silent",
@@ -267,7 +268,7 @@ class Conversation:
         self._settles_all()
         self._records("person", self._guess)
         self.state = "ended"
-        if self.seq:
+        if self.seq or self._why[0] == "hung_up":
             self._tells_state()
 
     def misses(self, why: Why, detail: str | None = None) -> None:

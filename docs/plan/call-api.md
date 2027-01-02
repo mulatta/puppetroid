@@ -68,7 +68,12 @@ the voice program and the model.
 
 - [ ] Live, on the phone with approval: the operator calls and leaves a message. The named
       chat gets the account once, and the chat's model starts no turn.
-- [ ] Live, in the same calls: how long the caller waits for the first answer of the model.
+- [ ] Live, in the same calls: how long the phone rings while the program checks the speech
+      servers, and how long the caller waits for the first answer of the model.
+- [ ] Live, on the phone with approval: the operator calls while a speech server is stopped.
+      The phone rings on, and the chat is told once.
+- [ ] Live, on the phone with approval: the voice program is stopped while the phone rings.
+      After its start, the chat is told of the missed call once.
 - [ ] Live, on the phone with approval: Hermes restarts during a call. The caller hears the
       goodbye, and the chat gets the account after the restart.
 
