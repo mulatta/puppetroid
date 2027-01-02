@@ -506,6 +506,25 @@ def shares(host: "Host", peer: "Peer") -> "Peer":
         peer.write({"type": "clear", "streams": [f"late{n}"]})
         assert shown_by_the_app(n).endswith(shown), shown_by_the_app(n)
     assert held_files() == ["large", "small"], held_files()
+
+    say("an app gets nothing of a withdrawn file, whether it opened the file or not")
+    for n, (kind, shown) in enumerate(
+        ((LATE_OPENS, "FileNotFoundException"), (LATE_READS, "IOException")), 7
+    ):
+        put(peer, f"g{n}", f"late{n}", picture)
+        assert share(peer, f"i{n}", kind, f"late{n}")["outcome"] == "executed"
+        time.sleep(1)
+        withdrawn = peer.ask(f"w{n}", type="withdraw")
+        assert withdrawn["type"] == "withdrawn", withdrawn
+        assert f"late{n}" in withdrawn["streams"], withdrawn
+        assert shown_by_the_app(n).endswith(shown), shown_by_the_app(n)
+        assert fetched(f"late{n}") == 0, SENT
+    assert share(peer, "h9", SHORTCUT, "late8")["reason"] == "lost"
+    assert peer.ask("w9", type="withdraw")["streams"] == []
+    assert held_files() == [], held_files()
+    for stream, data in (("large", picture), ("small", b"hi!")):
+        put(peer, f"again-{stream}", stream, data)
+
     peer.write({"type": "clear", "streams": ["large", "small", "none"]})
     time.sleep(1)
     assert held_files() == [], held_files()
@@ -1099,7 +1118,7 @@ def carrier(**values: int | bool) -> None:
 
 
 def is_answer(message: dict) -> bool:
-    return message["type"] in ("rows", "sent", "part", "stored")
+    return message["type"] in ("rows", "sent", "part", "stored", "withdrawn")
 
 
 def is_test_post(message: dict) -> bool:
