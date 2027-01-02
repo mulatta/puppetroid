@@ -27,7 +27,9 @@ that program hears and speaks on the call. The plugin imports nothing of puppetr
    written a word yet, the next turn repeats what the person said before.
 6. The model hangs up with `call_end`. The words that it wrote before are still spoken,
    and then the text `goodbye`.
-7. The chat's session gets the text `result`, and the model tells the outcome.
+7. The chat's session gets the text `result`, and the model tells the outcome. The text holds
+   the words of the other person, and the chat's model reads them with all the tools that it
+   has in that chat. A `profile` of its own for calls does not change that.
 
 A call ends after 300 seconds, or when nobody is heard for 30 seconds. When the
 connection to the voice program or to the gateway breaks, the plugin hangs up and the
