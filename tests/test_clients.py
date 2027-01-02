@@ -316,6 +316,28 @@ class Token(Doored):
         [record] = self.recorded.records()[before:]
         self.assertEqual((record["kind"], record["count"]), ("refused", 22))
 
+    async def test_a_malformed_line_is_answered_and_ends_no_connection(self):
+        self.users.connect_as("door")
+        reader, writer = await asyncio.open_unix_connection(self.door)
+        self.addCleanup(writer.close)
+        greeting = {"id": 2, "op": "hello", "args": {"token": token("alice")}}
+        greeting["args"]["protocol"] = 2
+        for line, error in (
+            (b"[" * 100000, "not a JSON object"),
+            (b'{"a":' * 35000 + b"1" + b"}" * 35000, "the request is nested too deep"),
+            (b'{"op": ["hello"]}', "op is not a string"),
+        ):
+            with self.subTest(error=error):
+                writer.write(line + b"\n")
+                answer = await asyncio.wait_for(reader.readline(), 2)
+                self.assertEqual(
+                    json.loads(answer), {"id": None, "ok": False, "error": error}
+                )
+        refused = self.recorded.audit.refused
+        self.assertEqual(None if refused is None else refused.count, 3)
+        writer.write(json.dumps(greeting).encode() + b"\n")
+        self.assertTrue(json.loads(await reader.readline())["ok"])
+
 
 class Rights(Doored):
     async def test_a_client_without_the_right_reaches_no_phone(self):

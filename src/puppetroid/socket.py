@@ -1489,6 +1489,16 @@ async def _talk(
         log(f"{connection.peer_name()} lost its audio connection: {lost}")
 
 
+def _fault(request: Message) -> str | None:
+    try:
+        encode(request)
+    except UnicodeEncodeError:
+        return "a string is not valid Unicode"
+    except RecursionError:
+        return "the request is nested too deep"
+    return None if isinstance(request.get("op", ""), str) else "op is not a string"
+
+
 async def _serve(
     owner: "Owner",
     connected: type[Connection],
@@ -1503,20 +1513,17 @@ async def _serve(
         while line := await reader.readline():
             try:
                 request = json.loads(line)
-            except ValueError:
+            except (ValueError, RecursionError):
                 request = None
             if not isinstance(request, dict):
                 connection.spawn(connection.refuse(None, "not a JSON object"))
                 continue
-            try:
-                encode(request)
-            except UnicodeEncodeError:
+            fault = _fault(request)
+            if fault is not None:
                 id = request.get("id")
-                refused = connection.refuse(
-                    id if isinstance(id, int) else None,
-                    "a string is not valid Unicode",
+                connection.spawn(
+                    connection.refuse(id if isinstance(id, int) else None, fault)
                 )
-                connection.spawn(refused)
                 continue
             handling = connection.spawn(connection.handle(request))
             if request.get("op") == "call.audio":

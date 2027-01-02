@@ -510,8 +510,9 @@ class End(OnePhone):
         waiting = await self.adapter()
         self.start(waiting, "lease.open")
         await asyncio.sleep(0.05)
-        waiting.writer.write(b"[" * 200000 + b"\n")
-        await asyncio.sleep(0.2)
+        with mock.patch("puppetroid.socket._fault", side_effect=RuntimeError):
+            waiting.writer.write(b"{}\n")
+            await asyncio.sleep(0.2)
         await holder.call("lease.close")
         self.owner.request_all("interval")
         await asyncio.wait_for(self.owner.settle(), 5)
