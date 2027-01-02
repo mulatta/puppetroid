@@ -15,12 +15,33 @@ class Role(StrEnum):
     CALLS = "calls"
     SCREEN = "screen"
     CLI = "cli"
+    CLIENT_APPS = "client.apps"
+    CLIENT_TOUCH = "client.touch"
+    CLIENT_CAPTURE = "client.capture"
+    CLIENT_SHELL = "client.shell"
+    CLIENT_CONFIGURE = "client.configure"
+    CLIENT_AUDIT = "client.audit"
 
 
 class Channel(StrEnum):
     NOTIFICATIONS = "notifications"
     SMS = "sms"
     CALLS = "calls"
+
+
+class Power(StrEnum):
+    TAKE = "take"
+    SHELL = "shell"
+    CONFIGURE = "configure"
+    AUDIT = "audit"
+    SERVICES = "services"
+
+
+OPENED = {
+    Power.SHELL: Role.CLIENT_SHELL,
+    Power.CONFIGURE: Role.CLIENT_CONFIGURE,
+    Power.AUDIT: Role.CLIENT_AUDIT,
+}
 
 
 @dataclass(frozen=True)
@@ -79,7 +100,16 @@ class Adapter:
     screen: Screen = None
 
 
-type Who = Cli | Unnamed | Unregistered | Adapter
+@dataclass(frozen=True)
+class Client:
+    name: str
+    device: str
+    screen: Whole | Apps | None = None
+    read_only: bool = False
+    powers: frozenset[Power] = frozenset()
+
+
+type Who = Cli | Client | Unnamed | Unregistered | Adapter
 
 
 @dataclass(frozen=True)
@@ -225,6 +255,8 @@ def decide(
     peers = rules.peers.get(op, frozenset())
     if not _roles(who) & peers:
         return Refused(_error(who, op, peers))
+    if isinstance(who, Client) and args.get("device") not in (None, who.device):
+        return Refused(f"client {who.name!r} works on {who.device} only")
     if Role.SCREEN in peers:
         limited = _on_screen(who, op, args, state.macro)
         if isinstance(limited, Refused):
@@ -261,6 +293,15 @@ def _roles(who: Who) -> frozenset[Role]:
         case Adapter(channels=channels, screen=screen):
             roles = frozenset({Role.ADAPTER, *(Role(channel) for channel in channels)})
             return roles if screen is None else roles | {Role.SCREEN}
+        case Client(screen=screen, read_only=read_only, powers=powers):
+            roles = {OPENED[power] for power in powers & OPENED.keys()}
+            if screen is not None:
+                roles.add(Role.CLIENT_APPS)
+                if not read_only:
+                    roles.add(Role.CLIENT_TOUCH)
+                if screen.capture:
+                    roles.add(Role.CLIENT_CAPTURE)
+            return frozenset(roles)
 
 
 def _error(who: Who, op: str, peers: frozenset[Role]) -> str:
@@ -272,6 +313,10 @@ def _error(who: Who, op: str, peers: frozenset[Role]) -> str:
                 if role in peers:
                     return f"adapter {name!r} requires no {role}"
             return f"{op} is for the CLI only"
+        case Client(name):
+            if Role.HELLO in peers:
+                return "hello was already said"
+            return f"client {name!r} has no right to {op}"
         case Cli(hello) | Unregistered(hello) if hello is not None:
             return f"adapter {hello!r} is no longer registered to this user"
     if Role.HELLO in peers:
@@ -299,11 +344,12 @@ def _on_screen(
             return Refused(
                 f"adapter {name!r} may capture no app, because the host allows it none"
             )
-        case Adapter(name, screen=Apps() as apps):
+        case Adapter(name, screen=Apps() as apps) | Client(name, screen=Apps() as apps):
+            kind = "adapter" if isinstance(who, Adapter) else "client"
             listed = ", ".join(sorted(apps.packages))
             beyond = f"may use only {listed}, and this {op} asks for more"
             return _obeyed(
-                LISTED, apps, op, args, Refused(f"adapter {name!r} {beyond}")
+                LISTED, apps, op, args, Refused(f"{kind} {name!r} {beyond}")
             )
         case _:
             return Allowed()
