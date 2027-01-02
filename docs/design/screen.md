@@ -305,13 +305,14 @@ comes, the owner compares `seen` with the count, and again after it started
 a server for the op. When they differ, it runs
 nothing and answers `failed` with the reason `stale` and the current
 `version`. Otherwise it runs the op, which moves the count, so the caller's
-next write needs a new read. Only an adapter with the whole screen or with a
-list of apps may send `seen`, and only outside a lease. A client runs every phone op
-outside a lease, so each of its writes carries `seen`. The CLI gets
+next write needs a new read. Only an adapter or a client with the whole screen or
+with a list of apps may send `seen`, and only outside a lease. The CLI gets
 `seen is for an adapter with the screen`, and a write with `seen` inside a
-lease gets `an op inside a lease takes no seen`. A write with neither a lease
-nor `seen` gets `this op needs lease.open first`, as before. The record of
-the op keeps `seen` as given.
+lease gets `an op inside a lease takes no seen`. An adapter that writes with neither
+a lease nor `seen` gets `this op needs lease.open first`. A client has no lease, so
+each of its writes carries `seen`, and one without it gets
+`a client writes with seen, the version of a read`. The record of the op keeps
+`seen` as given.
 
 ## The hold of an agent
 
