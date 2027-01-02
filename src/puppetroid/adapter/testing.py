@@ -10,7 +10,7 @@ from typing import Self
 
 from ..contract import OWNER, RULES
 from . import MAX_LINE
-from .access import Grants, Macro, State, Unnamed, decide, resource_id
+from .access import Grants, Macro, State, Unnamed, decide
 from .access import Refused as Denied
 from .nodes import (
     Bounds,
@@ -56,6 +56,7 @@ from .request import (
     selector,
 )
 from .rights import read_rights
+from .screen import resource_id
 
 DEVICE = "phone"
 LAUNCHER = "com.android.launcher"

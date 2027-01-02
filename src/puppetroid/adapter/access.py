@@ -138,10 +138,6 @@ class Refused:
     kept: str | None = field(default=None, compare=False)
 
 
-def resource_id(app: str, name: str) -> str:
-    return f"{app}:id/{name}"
-
-
 type Rule[T] = Callable[[T, str, Any], bool]
 type Table[T] = Mapping[str, Mapping[str, Rule[T]]]
 

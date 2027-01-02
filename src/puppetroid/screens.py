@@ -6,10 +6,11 @@ from collections import OrderedDict, defaultdict
 from collections.abc import Mapping
 from dataclasses import dataclass, field, replace
 
-from .adapter.nodes import Node, acts
+from .adapter.nodes import Node
 from .adapter.request import Message, RequestError, arg
 from .adapter.selector import FIELDS, parse_selector
 from .audit import Witness
+from .lines import acts
 from .picture import Kept, Taken
 
 SCREENS = 64
