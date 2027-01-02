@@ -338,4 +338,4 @@ class Follow(WatchCase):
         service = self.canned({"/v1/messages": answer})
         self.configure(talk=self.chat_service(service.url))
         self.ends(self.watch(), 1)
-        self.assertIn("not as a chat service", self.said())
+        self.assertIn("not as a service of this kind", self.said())

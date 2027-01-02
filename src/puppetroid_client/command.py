@@ -29,7 +29,8 @@ def new_parser(prog: str, description: str, *about: str) -> argparse.ArgumentPar
 class Command:
     name: str
     help: str
-    run: Callable[[Api, argparse.Namespace], Exit]
+    run: Callable[[Api, argparse.Namespace], int]
     arguments: Callable[[argparse.ArgumentParser], None]
     about: tuple[str, ...] = ()
     failure: Exit = Exit.FAILED
+    lines: bool = True

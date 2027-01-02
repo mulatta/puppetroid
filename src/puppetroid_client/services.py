@@ -1,7 +1,9 @@
 import json
 import os
 import re
+import stat
 import subprocess
+from collections.abc import Container
 from dataclasses import dataclass
 from pathlib import Path
 from typing import TypeGuard
@@ -13,12 +15,13 @@ KINDS = ("chat", "screen", "calls")
 SERVICES = "services"
 PLACE = "~/.config/puppetroid/services.json"
 EXAMPLE = (
-    '{"services": {"NAME": {"kind": "chat", "url": "http://HOST:PORT",'
+    '{"services": {"NAME": {"kind": "screen", "url": "http://HOST:PORT",'
     ' "token": {"file": "/PATH"}}}}'
 )
 NAME = re.compile("[a-z][a-z0-9-]*")
 TOKEN = re.compile("[\x21-\x7e]+")
 COMMAND_S = 120
+OTHERS_READ = stat.S_IRGRP | stat.S_IROTH
 
 
 class ConfigError(Exception):
@@ -61,7 +64,13 @@ def services_path() -> Path:
     return base / "puppetroid" / "services.json"
 
 
-def load_services(path: Path) -> dict[str, Service]:
+def state_path() -> Path:
+    state = os.environ.get("XDG_STATE_HOME", "")
+    base = Path(state) if os.path.isabs(state) else Path.home() / ".local" / "state"
+    return base / "puppetroid"
+
+
+def load_services(path: Path, commands: Container[str] = ()) -> dict[str, Service]:
     try:
         raw = json.loads(path.read_text(encoding="utf-8"))
     except FileNotFoundError:
@@ -76,6 +85,13 @@ def load_services(path: Path) -> dict[str, Service]:
     if not isinstance(entries, dict):
         raise ConfigError(f"{path}: {SERVICES} is not an object")
     try:
+        for name in entries:
+            if not NAME.fullmatch(name) or name == SERVICES or name in commands:
+                raise ConfigError(
+                    f"{name!r} cannot name a service. A name has lower-case letters,"
+                    " digits and hyphens, starts with a letter, and is no command of"
+                    " puppetroid"
+                )
         return {name: _service(name, entry) for name, entry in entries.items()}
     except ConfigError as e:
         raise ConfigError(f"{path}: {e}") from None
@@ -85,11 +101,18 @@ def read_token(source: TokenSource) -> str:
     match source:
         case TokenFile(path):
             try:
-                given = path.read_bytes()
+                with path.open("rb") as file:
+                    mode = os.fstat(file.fileno()).st_mode
+                    given = file.read()
             except OSError as e:
                 raise Failure(
                     f"cannot read the token file {path}: {e.strerror}"
                 ) from None
+            if stat.S_ISREG(mode) and mode & OTHERS_READ:
+                raise Failure(
+                    f"others can read the token file {path}. Run chmod 600 on it, and"
+                    " ask for a new token if somebody else uses this machine"
+                )
         case TokenCommand(argv):
             given = _output(argv)
     token = given.decode(errors="replace").strip()
@@ -129,11 +152,6 @@ def _output(argv: tuple[str, ...]) -> bytes:
 
 
 def _service(name: str, entry: object) -> Service:
-    if not NAME.fullmatch(name) or name == SERVICES:
-        raise ConfigError(
-            f"{name!r} cannot name a service. A name has lower-case letters, digits"
-            f" and hyphens, starts with a letter, and is not {SERVICES}"
-        )
     if not isinstance(entry, dict) or entry.keys() != {"kind", "url", "token"}:
         raise ConfigError(f"{name} is not an object with only kind, url and token")
     if entry["kind"] not in KINDS:

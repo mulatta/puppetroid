@@ -106,7 +106,7 @@ class Configuration(ClientCase):
 
     def test_service_that_was_not_checked_has_a_problem(self):
         entry = self.chat_service(URL)
-        self.configure(phone=entry | {"kind": "calls"}, view=entry | {"kind": "screen"})
+        self.configure(phone=entry | {"kind": "calls"}, view=entry | {"kind": "calls"})
         out, _ = self.run_client("services", "--json", code=1)
         for found in map(json.loads, out.splitlines()):
             self.assertEqual((found["ok"], found["health"]), (None, None))
@@ -151,6 +151,7 @@ class Reached(ServedCase):
         port = free_port()
         another = self.home / "another"
         another.write_text("another-token")
+        another.chmod(0o600)
         self.configure(
             talk=self.chat_service(self.service.url),
             command=self.chat_service(
@@ -253,4 +254,4 @@ class Origin(ClientCase):
                     self.configure(talk=self.chat_service(other.url))
                     out, err = self.run_client("talk", "chats", *words, code=1)
                     self.assertEqual(out, "")
-                    self.assertIn("not as a chat service", err)
+                    self.assertIn("not as a service of this kind", err)

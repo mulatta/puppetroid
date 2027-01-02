@@ -19,6 +19,10 @@ let
       requires = [ "setuptools>=77" ];
       build-backend = "setuptools.build_meta";
     };
+    tool.setuptools.packages.find = {
+      where = [ "src" ];
+      include = [ "puppetroid_client" ];
+    };
   };
 in
 python3Packages.buildPythonApplication {
@@ -30,6 +34,10 @@ python3Packages.buildPythonApplication {
     root = ../../.;
     fileset = lib.fileset.unions [
       ../../LICENSE
+      ../../src/puppetroid/adapter/screen.py
+      ../../src/puppetroid/drawing.py
+      ../../src/puppetroid/lines.py
+      ../../src/puppetroid/printed.py
       ../../src/puppetroid_client
     ];
   };
@@ -43,7 +51,7 @@ python3Packages.buildPythonApplication {
   pythonImportsCheck = [ "puppetroid_client.cli" ];
 
   meta = {
-    description = "Client for the services of puppetroid that needs only a token";
+    description = "Command line for a phone and its chats that needs only a token";
     mainProgram = "puppetroid";
     license = lib.licenses.agpl3Plus;
   };
