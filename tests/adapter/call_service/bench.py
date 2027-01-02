@@ -481,8 +481,8 @@ class Service(Linked):
                     await told.wait()
                     raise
 
-        async def serves(owner: Any, reader: Any, writer: Any) -> None:
-            await serve(owner, Late(reader), writer)
+        async def serves(owner: Any, connected: Any, reader: Any, writer: Any) -> None:
+            await serve(owner, connected, Late(reader), writer)
 
         self.enterContext(mock.patch.object(owner_socket, "_serve", serves))
 

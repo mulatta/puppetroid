@@ -1558,5 +1558,7 @@ async def listen(
 ) -> asyncio.Server:
     path.unlink(missing_ok=True)
     return await asyncio.start_unix_server(
-        partial(_serve, owner, connected), path, limit=MAX_LINE
+        lambda reader, writer: _serve(owner, connected, reader, writer),
+        path,
+        limit=MAX_LINE,
     )
