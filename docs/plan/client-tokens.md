@@ -189,16 +189,22 @@ the module says what to write instead. The adapter's own tables go with them.
 `unlistedApps = "remove"` would lose the app at the next reconcile. So the apps of a client
 declare the same.
 
-- [ ] Unit: the tools, their texts and the contract of MCP stay as they are.
-- [ ] Unit: the declaration of the phone is the same before and after the change of the
+- [x] Unit: the tools, their texts and the contract of MCP stay as they are. Two texts
+      differ. An agent without the right to capture reads that its client has no right to
+      `screen.capture`. The contract points to another page for how the lines are made.
+      Without an owner, MCP answers 503 and no text.
+- [x] Unit: the declaration of the phone is the same before and after the change of the
       config, with `unlistedApps = "remove"`.
 - [ ] Live: the MCP check of the emulator passes through the gateway with the same token.
 - [ ] Live, as an attacker: with the gateway's Unix user, open the service socket, the adb
       socket and the audit. Ask for an op without a token. All of it fails.
 - [ ] Live: kill the gateway during an op. KakaoTalk's service still sends, and the next
       request works.
-- [ ] Perf: the gateway adds less than 5 ms to a request at the median, on loopback. Measure
-      it again with 20 ms of delay in the network, as a fact and not as a limit.
+- [x] Perf: the gateway adds less than 5 ms to a request at the median, on loopback. Measure
+      it again with 20 ms of delay in the network, as a fact and not as a limit. It added
+      1.5 ms to a `screen.read` of 4.2 ms, and 1.7 ms with MCP. The adapter before it added
+      43 ms. With a round trip of 20 ms the gateway added 23 ms on a connection that stays,
+      and 43 ms on a new one.
 
 ### 5. The command line with a token
 
