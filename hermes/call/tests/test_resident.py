@@ -1,8 +1,10 @@
 import asyncio
+import threading
 import time
 import unittest
 from unittest.mock import patch
 
+from call.resident import Resident
 from fakehermes import Adapter
 from support import PhoneCase, soon
 
@@ -51,22 +53,20 @@ class Note(PhoneCase):
         self.assertIsNone(self.voice._stream)
         await self.starts()
 
-    async def test_a_write_that_started_before_the_stop_does_not_undo_the_last_one(
-        self,
-    ):
-        kept, slow = self.state.set, asyncio.Event()
+    async def test_a_write_that_waits_at_the_stop_does_not_undo_the_last_one(self):
+        saves, waited = Resident._saves, threading.Event()
 
-        def late(key, value):
-            if not slow.is_set():
-                slow.set()
+        def late(resident, turn, noted):
+            if not waited.is_set():
+                waited.set()
                 time.sleep(0.3)
-            kept(key, value)
+            saves(resident, turn, noted)
 
-        with patch.object(self.state, "set", side_effect=late):
+        with patch.object(Resident, "_saves", late):
             await self.voice.goes_unanswered("missed")
             await self.message()
             await self.stops()
-        await asyncio.sleep(0.5)
+            await asyncio.sleep(0.5)
         self.assertEqual(self.state.get("incoming")["calls"], {})
         await self.starts()
         await self.voice.is_heard()
