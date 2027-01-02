@@ -95,11 +95,28 @@ the reason, and no session of Hermes starts.
 - When the gateway dies in the moment after the chat took a message, the message can come
   a second time. The text is the same then, with the same time.
 
+### Who called
+
+The model of a chat reads the last 50 calls with the tool `call_list`: the number, the time,
+whether the call is still on, and why it ended. Calls that the agent did not answer are in
+it. The words of a caller are not. They stand only in the message about the call.
+
+The tool is in a toolset of its own, `puppetroid-call-list`, and no platform has it until
+you name it. Whoever may write to the agent on that platform can then ask for the numbers:
+
+- Name it in `platform_toolsets` of the profile that has `incoming`, as in
+  [the example](#answering-calls). Another profile has no such tool.
+- A list in `platform_toolsets` replaces what the platform had. `hermes-cli` in the list
+  keeps Hermes' usual tools.
+- The session of a call never gets the tool.
+
 ### When a program stops
 
 The plugin notes each call in `plugin-data` under the home of the profile, readable by the
 user of Hermes alone. The note holds the number and the words of a call until the chat has
-the account.
+the account. After that it holds the number, the time and the end of the last 50 calls. The
+voice program keeps a note of its own, with the number and the time of a call that rings,
+until the plugin heard of the call.
 
 | What stops | What happens to the call |
 | --- | --- |
@@ -150,6 +167,7 @@ refused like a setting that cannot be used.
 | `purpose` | | About its argument `purpose` |
 | `first` | | About its argument `first`, the first words |
 | `call_end` | | About the tool `call_end` |
+| `call_list` | | About the tool `call_list` |
 | `brief` | `{number}`, `{purpose}`, `{first}` | The instruction of the call's session |
 | `heard` | `{heard}` | After an interruption, with the words that the other person heard |
 | `said` | `{said}` | In a new session that goes on with a call, an earlier answer |
@@ -231,11 +249,14 @@ The setting `incoming` holds these fields. Another field is refused.
   It needs no entry under `platforms`, and nobody can write to it.
 
 This is the whole configuration of a gateway that answers calls and tells a KakaoTalk chat.
+Leave out `platform_toolsets` when the chats need not [see who called](#who-called).
 In the `config.yaml` of the profile that holds the chats:
 
 ```yaml
 gateway:
   multiplex_profiles: true
+platform_toolsets:
+  puppetroid-kakaotalk: [hermes-cli, puppetroid-call-list]
 plugins:
   enabled: [puppetroid-kakaotalk, puppetroid-call]
   entries:

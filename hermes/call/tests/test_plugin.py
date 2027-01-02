@@ -148,7 +148,8 @@ class Plugin(unittest.IsolatedAsyncioTestCase):
             (phone, []),
         ):
             chat = self.registered(entry["settings"])
-            self.assertEqual(sorted(chat.tools), sorted(MANIFEST["provides_tools"]))
+            self.assertLessEqual(chat.tools.keys(), set(MANIFEST["provides_tools"]))
+            self.assertEqual("call_list" in chat.tools, platforms != [])
             self.assertEqual(list(chat.hooks), MANIFEST["provides_hooks"])
             self.assertEqual(list(chat.platforms), platforms)
         self.assertTrue(placing["allow_gateway_injection"])

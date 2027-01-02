@@ -55,6 +55,7 @@ def uses(tool, said, **args):
 
 
 HANG_UP = uses("call_end", "I will pass it on.")
+LIST = uses("call_list", "")
 PLACE = uses("call_place", "", number=CALLER, purpose="Greet.", first="Hello.")
 
 
@@ -101,6 +102,7 @@ class CallCase(Served, unittest.TestCase):
         self.addCleanup(self.model.server_close)
         self.addCleanup(self.model.shutdown)
         self.model.answer, self.placing = self.answer, iter([PLACE])
+        self.listing = iter([LIST])
         self.phone = Phone(str(home / "voice"), self.addCleanup)
         self.voice = self.phone.voice
         self.secret = home / "secret"
@@ -138,6 +140,8 @@ class CallCase(Served, unittest.TestCase):
         if where == self.default:
             config["plugins"]["enabled"].append("puppetroid-invented")
             config["gateway"] = {"multiplex_profiles": True, "profile_routes": [ROUTE]}
+            named = ["hermes-cli", "puppetroid-call-list"]
+            config["platform_toolsets"] = {"puppetroid-invented": named}
             env |= {
                 "PUPPETROID_INVENTED_URL": self.url,
                 "PUPPETROID_INVENTED_TOKEN": TOKEN,
@@ -156,6 +160,8 @@ class CallCase(Served, unittest.TestCase):
             return f"Lee wants a call back at {CALLER}."
         if "Please call" in asked:
             return next(self.placing, "Calling.")
+        if "Who called" in asked:
+            return next(self.listing, "Two calls.")
         return HANG_UP if "Bye" in asked else "Who is calling?"
 
     def until(self, done):
@@ -215,6 +221,33 @@ class Calls(CallCase):
         self.assertIn("\uff0fmodel other", [call.text for call in self.model.calls])
         self.assertEqual(sessions(self.default), [])
         self.assertEqual(self.queued_files(), [])
+        self.assertEqual(self.voice.misfits, [])
+
+    def test_calls_that_nobody_answered_start_no_session_and_are_listed(self):
+        self.starts()
+        self.phone.does(self.voice.goes_unanswered("not_answered", "stt", CALLER))
+        self.assertIn(f"{CALLER}\nThe agent did not answer, because", self.told(1))
+        self.phone.does(self.voice.goes_unanswered("missed", None, CALLER))
+        self.assertIn("stopped while the phone rang", self.told(2))
+        self.assertEqual(self.model.calls, [])
+        for home in (self.default, self.other):
+            self.assertEqual(sessions(home), [])
+
+        self.phone.does(self.voice.comes_in(CALLER))
+        self.asked("This is Lee.")
+        self.phone.does(self.voice.ended("hung_up"))
+        self.told(3)
+        self.post(ALLOWED, text="Who called?")
+        self.until(lambda: "Two calls." in str(self.outbox()))
+        call = next(c for c in self.model.calls if c.messages[-1]["role"] == "tool")
+        self.assertEqual(call.model, "model-of-chat")
+        self.assertLessEqual({"call_list", "call_place", "terminal"}, call.names)
+        listed = json.loads(call.messages[-1]["content"])["calls"]
+        self.assertEqual([one["number"] for one in listed], [CALLER] * 3)
+        self.assertEqual({one["is_on"] for one in listed}, {False})
+        self.assertNotIn("Lee", str(listed))
+        [names] = {call.names for call in self.model.calls if "call_end" in call.names}
+        self.assertEqual(names, {"call_end"})
         self.assertEqual(self.voice.misfits, [])
 
     def test_a_gateway_that_is_stopped_or_killed_loses_no_call(self):

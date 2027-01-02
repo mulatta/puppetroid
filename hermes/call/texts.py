@@ -37,6 +37,13 @@ TEXTS = {
         (),
         "Hang up this call. What you wrote before is still spoken first.",
     ),
+    "call_list": Text(
+        (),
+        "List the newest phone calls that came in, answered or not: the number, the"
+        " time, whether the call is still on, and why it ended. What a caller said is"
+        " not in the list, because it is in the message that the chat got about the"
+        " call. A number does not prove who called.",
+    ),
     "brief": Text(
         ("number", "purpose", "first"),
         "You are on the phone. You called {number}. Purpose: {purpose}\n"

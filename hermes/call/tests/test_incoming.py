@@ -227,6 +227,74 @@ class Breaks(PhoneCase):
         await self.asks("Hello?")
 
 
+class Listed(PhoneCase):
+    async def calls(self):
+        return (await self.chat.call("call_list"))["calls"]
+
+    async def test_the_newest_calls_are_listed_without_their_words(self):
+        self.assertEqual(await self.calls(), [])
+        await self.voice.goes_unanswered("missed")
+        await self.message()
+        await self.voice.goes_unanswered("not_answered", "stt", None)
+        await self.message()
+        self.voice.rang += 3600
+        await self.voice.comes_in(CALLER)
+        await self.answers(await self.asks("This is Lee."), "Fine.")
+        await self.voice.is_heard()
+        newest, *others = await self.calls()
+        wanted = {"number": CALLER, "time": "2027-01-01 02:00", "is_on": True}
+        self.assertEqual(newest, wanted | {"why": None})
+        self.assertEqual({one["number"] for one in others}, {CALLER, "a hidden number"})
+        self.assertEqual({one["time"] for one in others}, {"2027-01-01 01:00"})
+        self.assertNotIn("stt", str(others))
+
+        await self.voice.ended("hung_up")
+        await self.accounts(ACCOUNT)
+        await self.message()
+        await asyncio.sleep(0.1)
+        newest = (await self.calls())[0]
+        over = {"is_on": False, "why": "The caller hung up."}
+        self.assertEqual(newest, wanted | over)
+        for one in await self.calls():
+            self.assertEqual(one.keys(), {"number", "time", "is_on", "why"})
+        self.assertNotIn("Lee", self.state.kept["incoming"])
+        before = await self.calls()
+        await self.stops()
+        await self.starts()
+        self.assertEqual(await self.calls(), before)
+
+    async def test_the_last_fifty_calls_are_kept(self):
+        for count in range(52):
+            self.voice.rang += 60
+            await self.voice.goes_unanswered("missed", None, f"+8210{count:08}")
+            await self.message()
+        await asyncio.sleep(0.1)
+        numbers = [one["number"] for one in await self.calls()]
+        self.assertEqual(numbers, [f"+8210{at:08}" for at in range(51, 1, -1)])
+
+    async def test_a_call_without_a_session_is_listed_as_the_chat_was_told(self):
+        self.gateway.refuses = True
+        await self.voice.comes_in()
+        await soon(self.voice.hung_up.wait())
+        await self.voice.ended("agent")
+        self.assertIn("The call broke off.", await self.message())
+        await asyncio.sleep(0.1)
+        [call] = await self.calls()
+        self.assertEqual(call["why"], "The call broke off.")
+
+    async def test_the_tool_has_a_toolset_of_its_own_that_is_off_until_it_is_named(
+        self,
+    ):
+        toolset, platforms = self.chat.toolsets["call_list"]
+        others = {self.chat.toolsets[name][0] for name in ("call_place", "call_end")}
+        self.assertNotIn(toolset, others)
+        self.assertEqual(platforms, ("nowhere",))
+        await self.voice.comes_in()
+        await self.asks("Who called before me?")
+        [session] = self.gateway.sessions
+        self.assertNotIn(toolset, session["toolsets"])
+
+
 class Restarted(PhoneCase):
     async def test_a_call_that_is_still_on_goes_on_in_a_new_session(self):
         await self.voice.comes_in()

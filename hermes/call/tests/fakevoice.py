@@ -14,6 +14,7 @@ class Voice:
         self.misfits, self.run = [], "run-1"
         self.keys = self.dialed = self.incoming = None
         self.refusal, self.tells_time = None, True
+        self.rang = RANG
         self.agents = 0
         self._told = []
         self._news = asyncio.Event()
@@ -131,7 +132,7 @@ class Voice:
             "number": self.dialed["number"] if is_outgoing else self._number,
             "caller": None if is_outgoing else "stranger",
             "client_key": self.dialed["client_key"] if is_outgoing else None,
-            "time": RANG,
+            "time": self.rang,
             "why": why,
             "detail": detail,
             "record": list(self._record),
