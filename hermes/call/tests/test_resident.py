@@ -1,4 +1,5 @@
 import asyncio
+import time
 import unittest
 from unittest.mock import patch
 
@@ -35,6 +36,41 @@ class Note(PhoneCase):
         with patch.object(self.state, "set", side_effect=OSError("invented")):
             for _ in range(2):
                 await self.is_answered_and_told()
+
+    async def test_a_note_that_cannot_be_written_at_the_stop_still_lets_the_line_go(
+        self,
+    ):
+        with (
+            patch.object(self.state, "set", side_effect=OSError("invented")),
+            self.assertLogs("call", "ERROR") as logs,
+        ):
+            await self.voice.goes_unanswered("missed")
+            await self.message()
+            await self.stops()
+        self.assertIn("at the stop", logs.output[-1])
+        self.assertIsNone(self.voice._stream)
+        await self.starts()
+
+    async def test_a_write_that_started_before_the_stop_does_not_undo_the_last_one(
+        self,
+    ):
+        kept, slow = self.state.set, asyncio.Event()
+
+        def late(key, value):
+            if not slow.is_set():
+                slow.set()
+                time.sleep(0.3)
+            kept(key, value)
+
+        with patch.object(self.state, "set", side_effect=late):
+            await self.voice.goes_unanswered("missed")
+            await self.message()
+            await self.stops()
+        await asyncio.sleep(0.5)
+        self.assertEqual(self.state.get("incoming")["calls"], {})
+        await self.starts()
+        await self.voice.is_heard()
+        await self.nothing_more()
 
     async def test_a_call_that_ended_does_not_hold_the_place_of_the_note_back(self):
         self.owner.failures = ["invented"] * 9

@@ -69,6 +69,7 @@ class Resident:
         self._noted: dict[str, Any] = {}
         self._news = asyncio.Event()
         self._writing = threading.Lock()
+        self._notes_taken = self._notes_kept = 0
 
     async def run(self) -> None:
         noted = await self._reads()
@@ -100,7 +101,12 @@ class Resident:
                         self._begins(self._answers(id, kept))
                 await self.line.stay()
         finally:
-            self._saves()
+            try:
+                self._saves(*self._takes_note())
+            except Exception as failure:  # noqa: BLE001
+                log.error(
+                    "cannot note the calls at the stop: %s", type(failure).__name__
+                )
             self.line.leaves("the gateway stopped")
 
     def _comes_in(self, told: dict[str, Any]) -> Feed:
@@ -232,19 +238,24 @@ class Resident:
             await self._news.wait()
             self._news.clear()
             try:
-                await asyncio.to_thread(self._saves)
+                await asyncio.to_thread(self._saves, *self._takes_note())
             except Exception as failure:  # noqa: BLE001
                 if (why := type(failure).__name__) != logged:
                     log.error("cannot note the calls for a restart: %s", why)
                 logged = why
 
-    def _saves(self) -> None:
+    def _takes_note(self) -> tuple[int, dict[str, Any]]:
+        self._notes_taken += 1
+        return self._notes_taken, self._note()
+
+    def _saves(self, turn: int, noted: dict[str, Any]) -> None:
         with self._writing:
-            noted = self._note()
+            if turn < self._notes_kept:
+                return
             if all(noted[part] == self._noted[part] for part in ("calls", "over")):
                 return
             self._state.set(NOTE, noted)
-            self._noted = noted
+            self._noted, self._notes_kept = noted, turn
 
     def _note(self) -> dict[str, Any]:
         place = self.line.place
