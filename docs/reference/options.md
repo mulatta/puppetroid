@@ -2027,7 +2027,9 @@ false
 
 
 
-Whether the client may run the commands of a service, such as ` chats allow `\. Nothing uses this right yet\.
+Whether the client may run the commands of a service, such as ` chats allow `\. It reaches each service that the module runs for its phone, and
+no setting of ` puppetroid.operators ` is needed\. See
+[The commands of a service](\.\./design/owner\.md\#the-commands-of-a-service)\.
 
 
 

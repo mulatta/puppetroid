@@ -198,6 +198,7 @@ in
   imports = [
     ./access-point.nix
     ./adapters/cli.nix
+    ./adapters/commands.nix
     ./audio-link.nix
     ./adapters/calls.nix
     ./adapters/chat.nix
