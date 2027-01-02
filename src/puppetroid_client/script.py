@@ -30,10 +30,10 @@ class Chain:
         self.screen: str | None = None
 
     def __call__(self, op: str, **args: Any) -> Body:
+        if self.screen is None and op != "screen.read":
+            self._ask("screen.read", {})
         if op not in WRITES:
             return self._ask(op, args)
-        if self.screen is None:
-            self._ask("screen.read", {})
         result = self._write(op, args)
         for _ in range(POPUPS):
             if "popup" not in result:

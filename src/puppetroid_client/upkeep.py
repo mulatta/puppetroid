@@ -4,10 +4,10 @@ import sys
 from typing import Any
 
 from .drawing import drawing
-from .failure import Exit, Failure, WrongUse
+from .failure import Exit, Failure, Unsure, WrongUse
 from .http import Api, Body
 from .output import note
-from .phone import Phone
+from .phone import Phone, Refused
 from .printed import applied, planned, rights
 from .typed import piped, secret
 
@@ -52,7 +52,13 @@ def shell(api: Api, args: argparse.Namespace) -> int:
 
 
 def admin(api: Api, args: argparse.Namespace) -> int:
-    return _ran(Phone(api).ask("service.run", service=args.service, argv=args.passed))
+    try:
+        ran = Phone(api).ask("service.run", service=args.service, argv=args.passed)
+    except Refused as e:
+        if e.reason == "unknown":
+            raise Unsure(str(e)) from None
+        raise
+    return _ran(ran)
 
 
 def audit(api: Api, args: argparse.Namespace) -> int:

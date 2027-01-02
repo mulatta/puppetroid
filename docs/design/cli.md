@@ -84,7 +84,7 @@ something else wrote to the phone since, the owner runs nothing, and the command
 
 - **In a terminal**, a command takes the last screen that this terminal printed. The client
   keeps the name only when its standard output is the terminal. So `puppetroid read | grep x`
-  and a read inside a shell script never replace the screen that the person looks at.
+  never replaces the screen that the person looks at.
   Another terminal has its own last screen. The name is in
   `$XDG_STATE_HOME/puppetroid/terminals`, by default under `~/.local/state`, in a file for
   the first process of the terminal. The file holds the time when that process began, so a later terminal
@@ -124,12 +124,14 @@ EOF
   write answers the name of the state that it left, and the next write names it. When another
   party, another script of the same token or a person in a terminal wrote in between, the
   next write fails with `stale`. `d.nodes()` shows the script the new screen, and it can go on from there.
-  The library reads once by itself when a script writes before it read.
+  The library reads once by itself before the first function, so a change after that
+  is noticed too.
 - While the script goes on, [the hold](screen.md#the-hold-of-an-agent) of the client keeps
   other parties waiting. Two functions may be `holdIdle` seconds apart, and the whole hold lasts `holdTimeout`
   seconds. The client ends the hold when the script ends. When the client dies, or its network goes away, the
   hold ends by its time.
-- Two scripts of one token share that hold, so the one does not wait for the other. Give two scripts
+- Two scripts of one token share that hold, so the one does not wait for the other, and the
+  end of one ends the hold for both. Give two scripts
   that both write a token each.
 - When the owner closed a [known popup](screen.md#known-popups) in place of a write, the library sends the
   write again.

@@ -11,7 +11,7 @@ from test_clients import BACK, CONFIG
 from test_popups import NOTICE, RULE
 
 from puppetroid.audit import Held
-from puppetroid_client.device import Device
+from puppetroid_client.device import Device, Failed
 from puppetroid_client.phone import Phone
 from puppetroid_client.script import Chain
 
@@ -167,6 +167,18 @@ class Between(Running):
             if r["op"] in ("input.tap", "screen.read")
         ]
         self.assertEqual(names[-1], ("client:agent", "screen.read"))
+
+    async def test_a_write_after_a_look_notices_what_another_wrote_in_between(self):
+        def look() -> Device:
+            d = Device(Chain(self.phone_of("alice")))
+            d(text="Milk").get_text()
+            return d
+
+        d = await asyncio.to_thread(look)
+        await self.other_writes()
+        with self.assertRaises(Failed) as failed:
+            await asyncio.to_thread(d(text="Milk").click)
+        self.assertEqual(failed.exception.reason, "stale")
 
     async def test_two_scripts_at_once_stay_apart_in_the_audit(self):
         await asyncio.gather(*(self.reads(f"# {n}") for n in range(2)))

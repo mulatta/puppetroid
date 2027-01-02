@@ -274,9 +274,17 @@ class Admin(Line):
         self, reader: asyncio.StreamReader, writer: asyncio.StreamWriter
     ) -> None:
         self.given.append(json.loads(await reader.readline()))
+        if self.given[-1] == ["lost"]:
+            writer.close()
+            return
         said = {"status": 4, "stdout": "3\tZo\u00eb\n", "stderr": "careful\n"}
         writer.write(json.dumps(said).encode())
         writer.close()
+
+    async def test_a_service_that_gave_no_answer_leaves_it_unknown(self):
+        code, out, err = await self.line("admin", "test", "lost")
+        self.assertEqual((code, out), (3, ""))
+        self.assertIn("look before you repeat", err)
 
     async def test_a_command_of_a_service_passes_as_it_was_typed(self):
         for words in (
