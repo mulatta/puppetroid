@@ -131,7 +131,6 @@ FOLDED = 3600
 FOLD_CHECK = 60
 LIST_WAIT = 10
 RETRY = 1
-STOP_WAIT = 10
 TAKE_IDLE = 300
 TAKE_WAIT = 10
 SELECTORS = ("model:", "product:", "device:", "usb:")
@@ -568,6 +567,8 @@ class Owner:
         for turn in self.turns.values():
             for single in turn.singles():
                 single.answer.set_exception(Stopping("the owner is stopping"))
+            if turn.action is not None:
+                turn.action.stop(Stopping("the owner is stopping"))
         left = [
             name
             for name, turn in self.turns.items()
@@ -578,15 +579,13 @@ class Owner:
 
     async def _leave(self, name: str) -> None:
         turn = self.turns[name]
-        with contextlib.suppress(TimeoutError):
-            async with asyncio.timeout(STOP_WAIT) as wait, turn.running:
-                lease = turn.user
-                free = contextlib.nullcontext()
-                async with lease.ops if isinstance(lease, Lease) else free:
-                    wait.reschedule(None)
-                    declared = name in self.connected
-                    if turn.serving or (declared and turn.unconfirmed):
-                        await self._stop_warm(name, "stopping")
+        async with turn.running:
+            lease = turn.user
+            free = contextlib.nullcontext()
+            async with lease.ops if isinstance(lease, Lease) else free:
+                declared = name in self.connected
+                if turn.started or (declared and turn.unconfirmed):
+                    await self._stop_warm(name, "stopping")
 
     def longest_leases(self, holder: Peer) -> dict[str, int]:
         return (

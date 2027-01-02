@@ -983,26 +983,16 @@ class OwnerStopping(OnePhone):
                 await self.logged("start", "tap")
                 if closes:
                     await adapter.call("lease.close")
-                await self.stop_and_release()
-                self.assertTrue((await tap)["ok"])
+                await asyncio.wait_for(self.owner.stop(), 2)
+                self.assertEqual((await tap)["error"], "the owner is stopping")
                 self.assertEqual(self.phone.log[2:], ["tap ended", "stop"])
 
-    async def test_an_op_that_gets_no_answer_holds_it_up_no_longer_than_that(self):
-        self.enterContext(mock.patch.object(owner_module, "STOP_WAIT", 0.2))
-        adapter = await self.leased()
-        self.phone.hold("tap")
-        self.start(adapter, "test.call", method="tap", timeout=5)
-        await self.logged("start", "tap")
-        await asyncio.wait_for(self.owner.stop(), 2)
-        self.assertEqual(self.phone.log, ["start", "tap"])
-
     async def test_it_waits_for_a_stop_of_the_server_that_began(self):
-        self.enterContext(mock.patch.object(owner_module, "STOP_WAIT", 0.1))
         adapter = await self.leased()
         await adapter.call("test.call", method="tap", timeout=5)
         self.phone.hold("stop")
         stopping = asyncio.create_task(self.owner.stop())
-        await asyncio.sleep(0.4)
+        await asyncio.sleep(0.1)
         self.assertFalse(stopping.done())
         self.phone.release()
         await stopping
