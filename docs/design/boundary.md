@@ -33,8 +33,9 @@ These rules have consequences that the rest of the design follows.
   an adapter and the HTTP request of a client are sent once, and the caller
   may ask again, because an end names one call and can end no other.
 - Screen control uses the uiautomator server. It runs from the first screen op
-  of a lease to the end of the lease, during a screen op outside a lease and
-  for `serverIdle` seconds after it, and while the owner pairs the phone. An
+  of a lease to the end of the lease, from a screen op outside a lease to the
+  end of [the hold](screen.md#the-hold-of-an-agent) and for at least
+  `serverIdle` seconds after the op, and while the owner pairs the phone. An
   accessibility service in an app would outlive the host's control and is
   visible to other apps by name, so the design does not use one.
 

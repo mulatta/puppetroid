@@ -248,7 +248,7 @@ class DeviceTurn:
 
     def cool(self) -> bool:
         self.set_idle(None)
-        if self.state is not State.IDLE or self._next() or not self.serving:
+        if self.state is not State.IDLE or not self.serving:
             return False
         self.state = State.SINGLE
         return True

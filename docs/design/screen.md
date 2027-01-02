@@ -114,13 +114,14 @@ that answers a tap. The server learns of a toast only from the
 accessibility event that Android sends when the toast shows, and keeps the
 text of the last one while it runs. A lease keeps the server from its first
 phone op to its end. So inside a lease `screen.toast` reads a toast back
-after the write of the same lease that showed it. An op outside a lease
-starts a server that has seen no toast, and `screen.toast` answers null there
-unless a toast shows during that one op. With `serverIdle` above 0 the op may
-find a server that an earlier op left running, and then it can read a toast
-from the time of that op. It gives the last
-toast, not a new one, so a script that wants the toast of one tap reads
-before and after it.
+after the write of the same lease that showed it. [The hold of an
+agent](#the-hold-of-an-agent) keeps the server in the same way, so an op
+outside a lease reads back a toast from the time of an earlier op of its hold.
+The first op of a hold starts a server that has seen no toast. With
+`serverIdle` above 0 it may find a server that an earlier op of any party left
+running, and then it can read a toast from the time of that op. `screen.toast`
+gives the last toast, not a new one, so a script that wants the toast of one tap
+reads before and after it.
 
 `screen.wait` replaces a fixed sleep after a write. The owner asks the server
 every half second whether a node matches and answers once, so no event stream
@@ -269,12 +270,13 @@ An agent thinks for seconds between two tool calls. A lease held across that tim
 hold every other writer of the device with it until its timeout, also when the agent had
 nothing more to do. So an adapter whose `requires` sets `screen` may run a phone op
 without a lease. The owner takes the write turn for that one op, in the same queue as a
-lease, starts the uiautomator server, runs the op, answers, and stops the server before
-the next party gets the turn. The op also begins [the hold of its
-adapter](#the-hold-of-an-agent), which keeps other parties out until the next op. With
-the device option `serverIdle`, the owner leaves the server running for that many
-seconds instead, and the next op outside a lease, of any party, uses it and skips the
-start. See [the uiautomator server](#the-uiautomator-server).
+lease, starts the uiautomator server unless one runs, runs the op and answers. The op
+also begins [the hold of its adapter](#the-hold-of-an-agent), which keeps other parties
+out until the next op. The server stays for as long as the hold lasts, so the next op of
+the hold skips the start. The owner stops it when the hold ends, before the next party
+gets the turn. With the device option `serverIdle`, the server stays for at least that
+many seconds after the op, also when the hold ends earlier. The next op outside a lease,
+of any party, then uses it. See [the uiautomator server](#the-uiautomator-server).
 
 Each device counts the writes that ran on it. The count moves by one for each
 write op of a lease (`app.start`, `screen.scroll` and the `input.*` ops), each reconcile run,
@@ -337,7 +339,9 @@ During a hold:
   only for the op that runs. When it wrote, the agent's next write is `stale`.
 - What takes no turn waits for nothing, as without a hold: replies, SMS, calls and
   the files that an adapter puts on the phone.
-- A warm server stops after `serverIdle` seconds, as without a hold.
+- The uiautomator server that an op started stays, whatever `serverIdle` says. Android
+  keeps the accessibility services of the phone unbound for that time, see [the
+  uiautomator server](#the-uiautomator-server).
 
 When a hold ends, whoever waited goes before the ops that the holder had asked for
 meanwhile. An op that comes later waits behind them as any party does, and begins a new
@@ -775,26 +779,27 @@ The APK is not installed. The shell user runs it from a file:
 CLASSPATH=/data/local/tmp/puppetroid-uiautomator.apk exec app_process / puppetroid.uiautomator.Main <name>
 ```
 
-The server runs while a party holds the write turn, and for `serverIdle`
-seconds after a phone op outside a lease. The first phone op of a lease
-starts it, and the end of the lease always stops it. A reconcile run that
-[pairs an audio link](audio-link.md#pairing) starts one and stops it. A
+The first phone op of a lease starts the server, and the end of the lease
+always stops it. A reconcile run that [pairs an audio
+link](audio-link.md#pairing) starts one and stops it. A
 [phone op outside a lease](#a-phone-op-outside-a-lease) starts it unless one
-runs, and with `serverIdle` at 0, the default, stops it before it gives the
-turn back.
+runs. A server whose last call was answered then stays, warm, until [the
+hold](#the-hold-of-an-agent) has ended and `serverIdle` seconds have passed
+since the op. `serverIdle` is 0 by default, so the end of the hold stops the
+server. With `holdIdle` at 0 too, a hold ends with its op, and so does the
+server.
 
-With `serverIdle` above 0, a server whose last call was answered stays after
-the op, warm, and the owner starts a timer of that many seconds. Any party
-that takes the turn cancels the timer. The next op outside a lease uses the
-warm server and starts the timer again when it ends. A lease does not use
-it: its first op stops it and starts a new one, and when the lease runs no
+With `serverIdle` above 0 the owner starts a timer of that many seconds after
+the op. Any party that takes the turn cancels the timer. The next op outside a
+lease uses the warm server and starts the timer again when it ends. A lease
+does not use it: its first op stops it and starts a new one, and when the lease runs no
 op, its end stops it, so no toast or state from before the lease reaches the
 lease. A reconcile run, `device.shell` and the return to `idleScreen` stop it
 first, as they stop any server that may run. A server whose last call got no
 answer, or half of one, may still run that call, so the owner stops it before
-it gives the turn back, whatever `serverIdle` says. When the timer ends while
-nobody holds the turn, the owner takes the turn, stops the server, and
-records a `server` record. An owner that stops stops a warm server too.
+it gives the turn back, also during a hold. To stop a warm server, the owner
+takes the turn and writes a `server` record. Whoever waited for the end of the
+hold gets the turn after that. An owner that stops stops a warm server too.
 
 A start goes this way:
 
@@ -816,7 +821,14 @@ has three effects. They were checked on one Android 14 phone:
 - A second client of the same kind cannot attach. `uiautomator dump` from the
   shell is killed while the server runs.
 - Android unbinds every accessibility service on the phone while the server is
-  attached, and binds them again when it stops.
+  attached, and binds them again when it stops. So while an agent works, they
+  stay unbound for the whole hold and not for each op. With `serverIdle` at 0
+  that lasts at most `holdTimeout` seconds at a stretch, and longer in two
+  cases. An op that runs when this time is over goes on to its end. A lease
+  that ends the hold stops the server only at its own first op, or at its end
+  when it runs none. After the stop, the next op unbinds the services again.
+  With `serverIdle` above 0 there is no longest time, because each op that
+  finds the server warm keeps it.
 - Notification listeners stay bound, so the companion keeps receiving
   notifications during a lease.
 

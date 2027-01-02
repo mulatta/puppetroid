@@ -44,9 +44,9 @@ These methods of the server on the phone stay unused:
 
 - [ ] Measure, on the real phone: `screen.capture` of a map app, its size and its time,
       and whether its text is legible.
-- [ ] Measure, on the real phone: an agent's step over MCP with `serverIdle` set.
-      Without it, a start of the server, a tap, the wait and the read added up to
-      about 4 s, and the start was 1.2 to 1.3 s of that.
+- [ ] Measure, on the real phone: an agent's second step over MCP in a hold. When
+      each step started the server, the start, a tap, the wait and the read added up
+      to about 4 s, and the start was 1.2 to 1.3 s of that.
 - [ ] Measure, on the real phone: a tap by selector on a screen at rest. When the
       owner still read the whole window for each tap, it took 0.63 s, and a tap
       by point 0.17 s. The search on the phone that replaced the read made no

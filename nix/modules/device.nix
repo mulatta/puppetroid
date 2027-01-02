@@ -470,10 +470,13 @@ let
         [uiautomator server](../design/screen.md#the-uiautomator-server)
         keeps running after a
         [phone op outside a lease](../design/screen.md#a-phone-op-outside-a-lease),
-        so that the next such op of any party skips the start. A lease, a
-        reconcile run, and `device.shell` stop it first. 0 stops it after
-        each op, as for a phone whose accessibility services must stay
-        bound, because Android unbinds them while the server runs. It
+        so that the next such op of any party skips the start. The server
+        also stays until
+        [the hold of an agent](../design/screen.md#the-hold-of-an-agent)
+        ends, and with 0 it stops then. A lease, a reconcile run, and
+        `device.shell` stop it first. Android unbinds the accessibility
+        services of the phone while the server runs. To have them bound
+        again after each op, set this option and {option}`holdIdle` to 0. It
         belongs to the device, because one server serves every party, so an
         adapter that sets it in `requires` fails evaluation and parsing.
       '';

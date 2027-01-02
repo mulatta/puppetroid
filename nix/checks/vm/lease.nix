@@ -597,6 +597,7 @@ let
         declared = machine.succeed("cat /etc/puppetroid/config.json")
         warm = json.loads(declared)
         warm["devices"]["phone"]["serverIdle"] = 5
+        before = json.loads(ledger(machine)[-1])["id"]
         configure(json.dumps(warm))
         adapter(["screen.read", {}], ["screen.read", {}])
         [first] = processes()
@@ -613,7 +614,7 @@ let
             lambda _: not processes() and machine.succeed(f"{adb} forward --list").strip() == "",
             timeout=dt.timedelta(seconds=60),
         )
-        [stopped] = [r for r in map(json.loads, ledger(machine)) if r["kind"] == "server"]
+        [stopped] = [r for r in map(json.loads, ledger(machine)) if r["kind"] == "server" and r["id"] > before]
         assert (stopped["event"], stopped["why"]) == ("stopped", "idle") and stopped["time"] - read["time"] >= 4.5, (read, stopped)
         assert not touched()
         configure(declared)

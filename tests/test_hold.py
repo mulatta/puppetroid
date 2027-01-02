@@ -7,6 +7,7 @@ from typing import Any
 
 from fakecompanion import Adapter
 from fakescreen import DUMP
+from test_lease import PLUGGED
 from test_seen import DECLARED, TAP, Seen
 
 IN_USE = {
@@ -105,25 +106,18 @@ class Hold(Holding):
         self.assertFalse(self.ran())
         await self.until(self.ran)
 
-    async def test_an_op_that_waits_for_the_stop_of_a_warm_server_keeps_it(self):
-        self.declare(holdIdle=1, serverIdle=0)
-        agent = await self.agent()
+    async def test_an_op_that_waits_for_the_stop_of_an_abandoned_call_keeps_it(self):
+        self.declare(holdIdle=1)
+        agent, seen = await self.reading()
+        self.phone.fails.add("click")
         self.phone.hold("stop")
-        read = self.start(agent, "screen.read")
-        self.assertTrue((await read)["ok"])
+        tapped = await agent.call("input.tap", **TAP, seen=seen)
+        self.assertEqual(tapped["outcome"], "unknown")
         self.run_asked()
         again = self.start(agent, "screen.read")
         await asyncio.sleep(1.2)
         self.phone.release()
         self.assertTrue((await again)["ok"])
-        self.assertFalse(self.ran())
-
-    async def test_a_warm_server_stops_in_a_hold_that_a_run_waits_for(self):
-        self.declare(serverIdle=1)
-        await self.reading()
-        self.run_asked()
-        await self.until(lambda: "stop" in self.phone.log)
-        await asyncio.sleep(0.1)
         self.assertFalse(self.ran())
 
     async def test_it_ends_after_its_longest_time_although_its_ops_go_on(self):
@@ -275,6 +269,146 @@ class Hold(Holding):
             [why for _, _, event, why in self.holds() if event == "ended"],
             ["timeout", "gone"],
         )
+
+
+class Server(Holding):
+    def starts_and_stops(self) -> list[str]:
+        return [step for step in self.phone.log if step in ("start", "stop")]
+
+    def stops(self) -> list[tuple[Any, ...]]:
+        return [
+            (record["device"], record["event"], record["why"])
+            for record in self.recorded.records("server")
+        ]
+
+    async def test_the_ops_of_a_hold_share_one_start(self):
+        agent = await self.agent()
+        seen = await self.version(agent)
+        await agent.call("input.tap", **TAP, seen=seen)
+        await self.version(agent)
+        await self.owner.settle()
+        self.assertEqual(self.starts_and_stops(), ["start"])
+
+    async def test_each_end_of_a_hold_but_a_lease_stops_it_at_once(self):
+        adapters = dict(ADAPTERS)
+        del adapters["agent"]
+
+        async def waits(agent: Adapter) -> None:
+            pass
+
+        async def done(agent: Adapter) -> None:
+            await agent.call("screen.done")
+
+        async def unregistered(agent: Adapter) -> None:
+            self.write({"adapters": adapters})
+
+        ends = {
+            "done": (done, {}),
+            "idle": (waits, {"holdIdle": 1}),
+            "timeout": (waits, {"holdTimeout": 1}),
+            "gone": (Adapter.close, {}),
+            "unregistered": (unregistered, {}),
+        }
+        for why, (end, device) in ends.items():
+            with self.subTest(why=why):
+                self.declare(**device)
+                agent, _ = await self.reading()
+                self.assertEqual(self.starts_and_stops(), [])
+                before = len(self.stops())
+                await end(agent)
+                await self.until(lambda: self.starts_and_stops() == ["stop"])
+                await self.owner.settle()
+                self.assertEqual(self.holds()[-1][2:], ("ended", why))
+                self.assertEqual(self.stops()[before:], [("phone", "stopped", "idle")])
+                await agent.close()
+
+    async def test_a_lease_that_ends_a_hold_stops_it_before_its_first_op(self):
+        await self.reading()
+        alice = await self.operator()
+        await alice.call("lease.open")
+        await alice.call("input.key", key="back")
+        self.assertEqual(self.holds()[-1][2:], ("ended", "lease"))
+        self.assertEqual(self.starts_and_stops(), ["stop", "start"])
+
+    async def test_a_lease_that_ends_a_hold_and_runs_no_op_stops_it_at_its_end(self):
+        await self.reading()
+        alice = await self.operator()
+        await alice.call("lease.open")
+        await alice.call("lease.close")
+        await self.owner.settle()
+        self.assertEqual(self.starts_and_stops(), ["stop"])
+
+    async def test_it_is_gone_before_the_next_party_writes(self):
+        self.owner.shell = lambda name, argv, stdin: (
+            self.phone.write("shell") or subprocess.CompletedProcess(argv, 0, "", "")
+        )
+
+        async def shell() -> None:
+            await (await self.operator()).call("device.shell", argv=["true"])
+
+        async def read() -> None:
+            await self.version(await self.adapter())
+
+        async def run() -> None:
+            self.run_asked()
+            await self.until(self.ran)
+
+        parties = {
+            run: ["stop", "reconcile"],
+            shell: ["stop", "shell"],
+            read: ["stop", "start", DUMP],
+        }
+        for party, steps in parties.items():
+            with self.subTest(party=party.__name__):
+                agent, _ = await self.reading()
+                asks = asyncio.create_task(party())
+                await self.waits(asks)
+                await agent.call("screen.done")
+                await asks
+                self.assertEqual(self.phone.log[: len(steps)], steps)
+                await (await self.adapter()).call("screen.done")
+                await self.owner.settle()
+
+    async def test_an_op_that_outlasts_the_hold_ends_before_the_stop(self):
+        self.declare(holdTimeout=1)
+        agent, seen = await self.reading()
+        self.phone.hold("click")
+        tap = self.start(agent, "input.tap", **TAP, seen=seen)
+        await self.until(lambda: len(self.holds()) == 2)
+        self.assertEqual(self.starts_and_stops(), [])
+        self.phone.release()
+        self.assertTrue((await tap)["ok"])
+        await self.owner.settle()
+        self.assertEqual(self.phone.log[-2:], ["click ended", "stop"])
+
+    async def test_it_stays_in_a_hold_past_its_idle_time_and_stops_with_the_hold(self):
+        self.declare(serverIdle=1)
+        agent, _ = await self.reading()
+        await asyncio.sleep(1.2)
+        self.assertEqual(self.starts_and_stops(), [])
+        await agent.call("screen.done")
+        await self.owner.settle()
+        self.assertEqual(self.starts_and_stops(), ["stop"])
+
+    async def test_it_stays_after_a_hold_for_the_rest_of_its_idle_time(self):
+        self.declare(serverIdle=1)
+        agent, _ = await self.reading()
+        await agent.call("screen.done")
+        await self.version(await self.adapter())
+        self.assertEqual(self.starts_and_stops(), [])
+
+    async def test_an_owner_that_stops_in_a_hold_stops_it(self):
+        await self.reading()
+        await self.owner.stop()
+        self.assertEqual(self.starts_and_stops(), ["stop"])
+        self.assertEqual(self.stops(), [("phone", "stopped", "stopping")])
+
+    async def test_a_phone_that_was_away_in_a_hold_gets_a_new_one(self):
+        agent, _ = await self.reading()
+        self.owner.on_devices({})
+        self.owner.on_devices(PLUGGED)
+        await self.version(agent)
+        self.assertEqual(self.phone.log, ["stop", "start", DUMP])
 
 
 class InUse(Holding):

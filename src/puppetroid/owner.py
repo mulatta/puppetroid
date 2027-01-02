@@ -557,6 +557,8 @@ class Owner:
             return
         turn.end_hold()
         self._hold_ended(name, hold, why)
+        if turn.idle is None:
+            self._cool(name)
         self._advance(name)
 
     def _hold_ended(self, name: str, hold: Hold, why: HoldEnd) -> None:
@@ -795,9 +797,11 @@ class Owner:
     async def _rest(self, name: str) -> None:
         turn = self.turns[name]
         idle = self.server_idle.get(name, 0)
-        if idle and turn.serving and not self.stopping:
-            loop = asyncio.get_running_loop()
-            turn.set_idle(loop.call_later(idle, self._cool, name))
+        stays = idle > 0 or turn.hold is not None
+        if stays and turn.serving and not self.stopping:
+            if idle:
+                loop = asyncio.get_running_loop()
+                turn.set_idle(loop.call_later(idle, self._cool, name))
             return
         try:
             await self._confirm_stop(name)
@@ -906,7 +910,9 @@ class Owner:
             turn.server_stopped(connection)
 
     def _cool(self, name: str) -> None:
-        if not self.stopping and self.turns[name].cool():
+        turn = self.turns[name]
+        turn.set_idle(None)
+        if not self.stopping and turn.hold is None and turn.cool():
             self._spawn(self._in_turn(name, self._stop_warm(name, "idle")))
 
     async def _stop_warm(self, name: str, why: Literal["idle", "stopping"]) -> None:

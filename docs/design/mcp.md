@@ -40,8 +40,7 @@ lands on what lies under it. A selector that no longer matches fails with
 [checks the windows of the phone](screen.md#a-tap-at-a-point-of-a-picture) right before
 the touch.
 No tool reaches `device.shell`, and the owner refuses that op to every
-adapter. No tool reads a toast. The server that a tool call starts has seen
-none, see [Phone ops](screen.md#phone-ops).
+adapter. No tool reads a toast, see [Phone ops](screen.md#phone-ops).
 
 Each write tool, `click`, `long_click`, `set_text`, `scroll`, `swipe`, `press`
 and `app_start`, sends `then` `read`, and its answer is `done`, or `in view` or
@@ -51,11 +50,13 @@ app that the agent may not use, see [below](#the-apps-of-an-agent). The whole sc
 changing:` and the lines of `nodes`. A write that failed shows its reason and then the
 whole screen. The tools have no way to turn the read off. An agent reads
 after each write anyway, and the read inside the write saves it a tool
-call, a model turn and a start of the server. Its price is the quiet second
-at the end of each write, on a screen at rest too. In the `mcp` check, a `click`
-that shows the screen after it took 2.3 s at the median. The three calls `click`,
-`wait_idle` and `nodes` took 3.5 to 3.7 s, and `click` and `nodes` without the
-wait 1.8 to 1.9 s. With `serverIdle` at 10, a `click` took 1.4 s.
+call and a model turn. Its price is the quiet second
+at the end of each write, on a screen at rest too. When each call started the
+server on the phone, a `click` that shows the screen after it took 2.3 s at the
+median in the `mcp` check. The three calls `click`, `wait_idle` and `nodes` took 3.5
+to 3.7 s, and `click` and `nodes` without the wait 1.8 to 1.9 s. With a server that
+stayed from an earlier call, as it does in [a hold](screen.md#the-hold-of-an-agent),
+a `click` took 1.4 s.
 
 Every answer that shows a screen names it with five letters: `nodes` opens
 with `Screen gvkqt:`, and a write answers `done. Screen mzhwp after it, at
