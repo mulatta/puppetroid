@@ -77,6 +77,7 @@ testers.runNixOSTest {
               };
               agent = {
                 apps = [ ];
+                configure = true;
                 shell = true;
               };
             };
@@ -226,7 +227,7 @@ testers.runNixOSTest {
     with subtest("a phone that sleeps or shows the keyguard starts nothing and stays as it is"):
         shell("input keyevent SLEEP")
         adapter("sharer", opened, put("a.png", 10), [*share("friend-7", "a.png"), {"outcome": "failed", "reason": "asleep"}])
-        assert "mWakefulness=Asleep" in shell("dumpsys power")
+        machine.wait_until_succeeds(f"{adb} shell dumpsys power | grep -q mWakefulness=Asleep", timeout=10)
         shell("input keyevent WAKEUP; locksettings set-pin 1234; input keyevent SLEEP")
         machine.sleep(6)
         shell("input keyevent WAKEUP")
@@ -273,8 +274,10 @@ testers.runNixOSTest {
         linked(since)
         adapter("sharer", ["device.wait_ready", {}])
         holding("companion-restarts")
+        since = cursor()
         shell("su 0 sh -c 'kill -9 $(pidof puppetroid.companion)'")
         gone()
+        linked(since)
 
     with subtest("the audit tells of each share and names no conversation, no file and no byte"):
         records = [json.loads(line) for line in ledger(machine)]
@@ -341,7 +344,7 @@ testers.runNixOSTest {
         assert max(seconds) < 1, seconds
 
     with subtest("nothing that a shell command of another client left on the phone goes on"):
-        taps = "(while :; do input tap 160 300; sleep 0.2; done) < /dev/null > /dev/null 2>&1 &"
+        taps = "sh -c 'while :; do input tap 160 300; sleep 0.2; done' < /dev/null > /dev/null 2>&1 &"
         assert client("agent", "device.shell", {"argv": ["sh", "-c", taps]})["result"]["status"] == 0
         machine.sleep(3)
         assert min(touch_ages()) < 1500, touch_ages()
@@ -366,7 +369,7 @@ testers.runNixOSTest {
         shell("pm uninstall --user 0 ${testPackage}")
         starts = "cat /var/lib/puppetroid/audit/metadata-*.jsonl | grep -c '\"kind\":\"run\",\"device\":\"phone\",\"event\":\"start\"'"
         before = int(machine.succeed(starts))
-        machine.succeed("systemd-run --unit=asked puppetroid apply phone")
+        machine.succeed(f"systemd-run --unit=asked -p User=puppetroid-gateway client-socket /etc/puppetroid-test/agent {shlex.quote(json.dumps([['device.reconcile', {}]]))}")
         machine.succeed(f"until [ $({starts}) -gt {before} ]; do sleep 0.1; done", timeout=30)
         taken = client("person", "device.take", {})
         print(f"take of a run: {json.dumps(taken)}")

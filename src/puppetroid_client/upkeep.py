@@ -39,6 +39,24 @@ def access(api: Api, args: argparse.Namespace) -> int:
     return Exit.DONE
 
 
+def take(api: Api, args: argparse.Namespace) -> int:
+    result = Phone(api).ask("device.take")
+    cut = result["cut"]
+    print(f"the phone is yours{'' if cut is None else f', and {cut} was cut off'}")
+    print(f"it goes back after {result['left']} s without an action, or with give-back")
+    if not result["stopped"]:
+        note(
+            "the owner cannot know whether the old action stopped on the phone, so read"
+            " the screen first"
+        )
+    return Exit.DONE
+
+
+def give_back(api: Api, args: argparse.Namespace) -> int:
+    Phone(api).ask("device.give_back")
+    return Exit.DONE
+
+
 def shell(api: Api, args: argparse.Namespace) -> int:
     given = piped("the input") if args.input or not args.passed else None
     if not args.passed and given is None:
