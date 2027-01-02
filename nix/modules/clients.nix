@@ -111,7 +111,7 @@ in
       The persons and agents that work on a phone with a token, by name. The
       owner holds each to its rights, see
       [The client socket](../design/owner.md#the-client-socket). Only the
-      user `puppetroid-door` can open that socket, and no service runs as
+      user `puppetroid-gateway` can open that socket, and no service runs as
       that user yet. A name matches `[a-z][a-z0-9-]{0,31}`, or evaluation
       fails.
     '';
@@ -136,10 +136,10 @@ in
         ) cfg.clients
       );
 
-    users.users.puppetroid-door = {
+    users.users.puppetroid-gateway = {
       isSystemUser = true;
-      group = "puppetroid-door";
+      group = "puppetroid-gateway";
     };
-    users.groups.puppetroid-door = { };
+    users.groups.puppetroid-gateway = { };
   };
 }

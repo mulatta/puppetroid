@@ -318,8 +318,8 @@ host names it in [`puppetroid.clients`](../reference/options.md) with its phone,
 the hash of its token and its rights. Clients send the same ops as adapters, in
 the same lines, over a socket of their own, `/run/puppetroid/client.sock`.
 
-Only the user `puppetroid-door` can open this socket. The owner closes a
-connection of any other user, root included. The door is the planned service
+Only the user `puppetroid-gateway` can open this socket. The owner closes a
+connection of any other user, root included. The gateway is the planned service
 that takes the requests of the clients from the network. See
 [the plan](../plan/client-tokens.md). The user is no adapter and no operator, so
 `owner.sock` refuses it.
@@ -327,7 +327,7 @@ that takes the requests of the clients from the network. See
 A connection belongs to one client, after `hello` with `token` and `protocol`.
 Before that the owner answers no other op. It compares the hash of the token
 with each hash of the config in constant time. A token that no client has gets
-an error with the `reason` `unknown_token`. The door is to open a connection for
+an error with the `reason` `unknown_token`. The gateway is to open a connection for
 each request, so the owner keeps nothing of a client on its connection. The
 client's [hold](screen.md#the-hold-of-an-agent) and [the screens that it
 got](#the-screens-of-a-client) stay when the connection closes.

@@ -13,7 +13,7 @@ config of that service.
 
 ## What the operator decided
 
-- The owner checks the token and the rights. A separate program, the door, opens the port
+- The owner checks the token and the rights. A separate program, the gateway, opens the port
   and decides nothing.
 - A security key for the strong rights comes after this plan.
 - A token does not end by itself. Taking it out of the config ends it at once.
@@ -23,15 +23,15 @@ config of that service.
 ## The structure
 
 ```text
-command line, MCP agent ──address + token──▶ door ──client socket──▶ owner ──adb──▶ phone
+command line, MCP agent ──address + token──▶ gateway ──client socket──▶ owner ──adb──▶ phone
 KakaoTalk, SMS, calls ─────────────────────────────service socket──▶ owner
 Hermes ──chat token──▶ chat service
 ```
 
 | Part | Checks | Keeps |
 | --- | --- | --- |
-| Door, `puppetroid door` | The size and the form of a request. It refuses a request with an `Origin` | Nothing. It opens one connection to the owner for each request |
-| Client socket, new | The token, in `hello`. Only the door's Unix user can open it | |
+| Gateway, `puppetroid gateway` | The size and the form of a request. It refuses a request with an `Origin` | Nothing. It opens one connection to the owner for each request |
+| Client socket, new | The token, in `hello`. Only the gateway's Unix user can open it | |
 | Service socket, `owner.sock` | The Unix user, as today. Protocol 2 stays, so no adapter is rebuilt | |
 | Owner | The token, the right, the turn and the screen, in this order | The hashes and the rights, the last screens of each client, the turn, the audit |
 | Client's machine | | The address and where the token is, in `services.json`, which `puppetroid-client` reads today for the chats |
@@ -93,7 +93,7 @@ person. `Cli` goes away in the last step.
 
 | Question | Result | Decision |
 | --- | --- | --- |
-| Does one connection to the owner for each request cost too much? | 0.29 ms for each request against 0.10 ms with a connection that stays, median of 500 on loopback with a stand-in for the owner | The door keeps no connection |
+| Does one connection to the owner for each request cost too much? | 0.29 ms for each request against 0.10 ms with a connection that stays, median of 500 on loopback with a stand-in for the owner | The gateway keeps no connection |
 | Can the command line work without a lease? | On the emulator a read takes 0.12 s in a lease and 0.66 to 0.72 s outside one, because the owner starts the server on the phone for each op | The server has to stay for as long as a client keeps the screen. That is step 1 |
 
 ## The steps
@@ -105,7 +105,7 @@ Each step is one pull request. They land in this order.
 | 1. Keep the server during a hold | nothing | `owner.py`, `turn.py` |
 | 2. Clients and their rights | nothing | `config.py`, `peer.py`, `access.py`, `socket.py`, `audit.py`, the module, the contract |
 | 3. Screens in the owner | 2 | `socket.py`, a new `screens.py`, `mcp.py`, `spec/shown_screen.qnt` |
-| 4. The door, and MCP through it | 1, 3 | a new `door.py`, `mcp.py`, the module |
+| 4. The gateway, and MCP through it | 1, 3 | a new `gateway.py`, `mcp.py`, the module |
 | 5. The command line with a token | 4 | `src/puppetroid_client`, `script.py`, `cli.py` |
 | 6. Remove the old way in | 5 | `peer.py`, `hosts.py`, `cli.py`, `adapters/cli.nix`, `spec/write_turn.qnt` |
 | 7. Take the phone | 2, 3 | `turn.py`, `owner.py`, `spec/write_turn.qnt` |
@@ -179,9 +179,9 @@ unnoticed.
       different screens of 1000 nodes for each client, the owner grew by 51 MB, and the
       tables hold 12 MB of it.
 
-### 4. The door, and MCP through it
+### 4. The gateway, and MCP through it
 
-Builds: `puppetroid door` with `/mcp` and one path for the ops, as a service with a Unix
+Builds: `puppetroid gateway` with `/mcp` and one path for the ops, as a service with a Unix
 user of its own. `adapters.<name>.screenMcp` and `adapter-mcp` go away in the same step, and
 the module says what to write instead. The adapter's own tables go with them.
 
@@ -192,12 +192,12 @@ declare the same.
 - [ ] Unit: the tools, their texts and the contract of MCP stay as they are.
 - [ ] Unit: the declaration of the phone is the same before and after the change of the
       config, with `unlistedApps = "remove"`.
-- [ ] Live: the MCP check of the emulator passes through the door with the same token.
-- [ ] Live, as an attacker: with the door's Unix user, open the service socket, the adb
+- [ ] Live: the MCP check of the emulator passes through the gateway with the same token.
+- [ ] Live, as an attacker: with the gateway's Unix user, open the service socket, the adb
       socket and the audit. Ask for an op without a token. All of it fails.
-- [ ] Live: kill the door during an op. KakaoTalk's service still sends, and the next
+- [ ] Live: kill the gateway during an op. KakaoTalk's service still sends, and the next
       request works.
-- [ ] Perf: the door adds less than 5 ms to a request at the median, on loopback. Measure
+- [ ] Perf: the gateway adds less than 5 ms to a request at the median, on loopback. Measure
       it again with 20 ms of delay in the network, as a fact and not as a limit.
 
 ### 5. The command line with a token
@@ -261,7 +261,7 @@ that the old action has stopped. When it cannot know, it says so, and the taker 
 - A network without a VPN. HTTPS comes with the planned page in the browser.
 - A client that reads the audit sees passwords that somebody wrote into a command.
 - Two owners at once. `--direct` takes no lock that an owner would respect.
-- An attacker in the door. They get the tokens that pass while they are in it.
+- An attacker in the gateway. They get the tokens that pass while they are in it.
 
 Two sentences of the design change with this plan. [The screen](../design/screen.md#decisions)
 says that no HTTP API serves the screen, and [the overview](../design/overview.md) says that

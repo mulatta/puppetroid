@@ -190,7 +190,7 @@ let
       }
     ) cfg.adapters;
     inherit (cfg) operators;
-    door = "puppetroid-door";
+    gateway = "puppetroid-gateway";
     clients = lib.mapAttrs (
       _: c:
       c
@@ -402,7 +402,7 @@ in
                   {option}`calls.enable` the module declares it, and otherwise
                   the host does. The module adds it to the group
                   `puppetroid-adapters`, whose members may open the owner's
-                  socket. It is not `root`, `puppetroid` or `puppetroid-door`, and two adapters do
+                  socket. It is not `root`, `puppetroid` or `puppetroid-gateway`, and two adapters do
                   not share one, or evaluation fails.
                 '';
               };
@@ -604,8 +604,8 @@ in
     }) cfg.clients
     ++ [
       {
-        assertion = !lib.elem "puppetroid-door" cfg.operators;
-        message = "puppetroid.operators: puppetroid-door is the user of the door, and the door is no operator.";
+        assertion = !lib.elem "puppetroid-gateway" cfg.operators;
+        message = "puppetroid.operators: puppetroid-gateway is the user of the gateway, and the gateway is no operator.";
       }
     ]
     ++ lib.mapAttrsToList (name: a: {
@@ -613,7 +613,7 @@ in
         !lib.elem a.user [
           "root"
           "puppetroid"
-          "puppetroid-door"
+          "puppetroid-gateway"
         ];
       message = "puppetroid.adapters.${name}.user: an adapter runs as a user of its own, not as ${a.user}.";
     }) cfg.adapters
@@ -756,7 +756,7 @@ in
         Group = "puppetroid";
         SupplementaryGroups = [
           adaptersGroup
-          "puppetroid-door"
+          "puppetroid-gateway"
         ];
         RuntimeDirectory = "puppetroid";
         RuntimeDirectoryMode = "0751";

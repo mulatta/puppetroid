@@ -43,7 +43,7 @@ class Peers:
     own: int
     adapters: Mapping[int, str]
     operators: frozenset[int] = frozenset()
-    door: int | None = None
+    gateway: int | None = None
 
     def identify(self, uid: int) -> Peer | None:
         if uid in (ROOT, self.own) or uid in self.operators:
@@ -61,7 +61,7 @@ def resolve(
     own: int,
     uid_of: Lookup = uid_of,
     operators: Iterable[str] = (),
-    door: str | None = None,
+    gateway: str | None = None,
 ) -> Peers:
     known: dict[int, str] = {}
     for name, adapter in sorted(adapters.items()):
@@ -94,10 +94,12 @@ def resolve(
                 "and an adapter's user is no operator"
             )
         people.add(uid)
-    return Peers(own, known, frozenset(people), _door(door, own, known, people, uid_of))
+    return Peers(
+        own, known, frozenset(people), _gateway(gateway, own, known, people, uid_of)
+    )
 
 
-def _door(
+def _gateway(
     user: str | None,
     own: int,
     adapters: Mapping[int, str],
@@ -109,10 +111,10 @@ def _door(
     try:
         uid = uid_of(user)
     except KeyError:
-        raise ConfigError(f"door: this host has no user {user!r}") from None
+        raise ConfigError(f"gateway: this host has no user {user!r}") from None
     if uid in (ROOT, own) or uid in adapters or uid in operators:
         raise ConfigError(
-            f"door: {user!r} is root, the owner, an operator or an adapter's user, "
-            "and the door runs as a user of its own"
+            f"gateway: {user!r} is root, the owner, an operator or an adapter's user, "
+            "and the gateway runs as a user of its own"
         )
     return uid

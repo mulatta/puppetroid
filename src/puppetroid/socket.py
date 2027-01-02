@@ -815,7 +815,7 @@ class ClientConnection(Connection):
             self.writer.close()
 
     def welcome(self) -> bool:
-        return self.uid == self.owner.peers.door
+        return self.uid == self.owner.peers.gateway
 
     def left(self) -> None:
         self.owner.client_connections.discard(self)

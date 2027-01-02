@@ -1827,7 +1827,7 @@ fixed user, because the owner looks it up by name\. With
 ` calls.enable ` the module declares it, and otherwise
 the host does\. The module adds it to the group
 ` puppetroid-adapters `, whose members may open the owner’s
-socket\. It is not ` root `, ` puppetroid ` or ` puppetroid-door `, and two adapters do
+socket\. It is not ` root `, ` puppetroid ` or ` puppetroid-gateway `, and two adapters do
 not share one, or evaluation fails\.
 
 
@@ -2037,7 +2037,7 @@ integer of at least 10000000
 The persons and agents that work on a phone with a token, by name\. The
 owner holds each to its rights, see
 [The client socket](\.\./design/owner\.md\#the-client-socket)\. Only the
-user ` puppetroid-door ` can open that socket, and no service runs as
+user ` puppetroid-gateway ` can open that socket, and no service runs as
 that user yet\. A name matches ` [a-z][a-z0-9-]{0,31} `, or evaluation
 fails\.
 

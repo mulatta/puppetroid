@@ -411,9 +411,9 @@ class Service(Linked):
             keep_s=self.keep_s,
             clock=lambda: self.today,
         )
-        self.door = contextlib.AsyncExitStack()
-        self.addAsyncCleanup(self.door.aclose)
-        port = await self.door.enter_async_context(
+        self.gateway = contextlib.AsyncExitStack()
+        self.addAsyncCleanup(self.gateway.aclose)
+        port = await self.gateway.enter_async_context(
             listening(Api(self.desk, CLIENTS), ("127.0.0.1", 0))
         )
         self.url = f"http://127.0.0.1:{port}"
@@ -434,7 +434,7 @@ class Service(Linked):
 
     async def starts_again(self) -> None:
         await self.stop()
-        await self.door.aclose()
+        await self.gateway.aclose()
         self.logs.clear()
         await self.listen()
         self.serve()

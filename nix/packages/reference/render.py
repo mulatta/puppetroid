@@ -54,7 +54,7 @@ VERSIONS = {
 }
 PEERS = {
     "hello": (
-        "a connection from an adapter's user on `owner.sock`, or from the door's user"
+        "a connection from an adapter's user on `owner.sock`, or from the gateway's user"
         " on `client.sock`, before its `hello`"
     ),
     "adapter": "an adapter after its `hello`",

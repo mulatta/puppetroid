@@ -637,7 +637,7 @@ let
         token = "/etc/puppetroid-test/token"
 
         def client(*steps):
-            output = machine.succeed(f"runuser -u puppetroid-door -- client-socket {token} {shlex.quote(json.dumps(steps))}")
+            output = machine.succeed(f"runuser -u puppetroid-gateway -- client-socket {token} {shlex.quote(json.dumps(steps))}")
             return show([json.loads(line) for line in output.splitlines()])
 
         asked = f"client-socket {token} {shlex.quote(json.dumps([['screen.read', {}]]))}"
@@ -719,7 +719,7 @@ let
             with machine.nested("waiting for the lease"):
                 retry(lambda _: leases() > held)
             tap = [["input.tap", {"selector": {"res_id": f"{ids}/send"}, "screen": read["result"]["name"]}]]
-            machine.succeed(f"systemd-run --unit={name} -p User=puppetroid-door -p StandardOutput=file:/run/{name}.jsonl client-socket {token} {shlex.quote(json.dumps(tap))}")
+            machine.succeed(f"systemd-run --unit={name} -p User=puppetroid-gateway -p StandardOutput=file:/run/{name}.jsonl client-socket {token} {shlex.quote(json.dumps(tap))}")
             machine.sleep(3)
             machine.fail(f"ps -eww -o args | grep -F -f {token}")
             assert machine.succeed("ps -eww -o args").count("client-socket") > 0
@@ -756,7 +756,7 @@ let
         with machine.nested("waiting for the count of the refusals before"):
             retry(lambda _: turned_away() == 1)
         before = size()
-        machine.succeed(f"runuser -u puppetroid-door -- client-socket {token} wrong 10000", timeout=300)
+        machine.succeed(f"runuser -u puppetroid-gateway -- client-socket {token} wrong 10000", timeout=300)
         with machine.nested("waiting for the count"):
             retry(lambda _: turned_away() == 10001)
         grown = size() - before

@@ -1237,13 +1237,13 @@ assert expect "an MCP adapter that may capture an app it may not use"
   [
     "puppetroid.adapters.agent.screenMcp.capture: com.example.map is not in screenMcp.apps, so the agent may not use it. Add it there, or remove it here."
   ];
-assert expect "what the owner reads of the clients, and the door"
+assert expect "what the owner reads of the clients, and the gateway"
   {
-    inherit (json clients) clients door;
+    inherit (json clients) clients gateway;
     inherit ((json clients).devices.phone1) screen;
     shop = (json clients).devices.phone1.apps."com.example.shop";
-    user = clients.users.users.puppetroid-door.isSystemUser;
-    group = lib.elem "puppetroid-door" clients.systemd.services.puppetroid.serviceConfig.SupplementaryGroups;
+    user = clients.users.users.puppetroid-gateway.isSystemUser;
+    group = lib.elem "puppetroid-gateway" clients.systemd.services.puppetroid.serviceConfig.SupplementaryGroups;
     none = (json plain).clients;
   }
   {
@@ -1276,7 +1276,7 @@ assert expect "what the owner reads of the clients, and the door"
         services = true;
       };
     };
-    door = "puppetroid-door";
+    gateway = "puppetroid-gateway";
     screen = true;
     shop = {
       state = "installed";
@@ -1348,17 +1348,17 @@ assert expect "a client that only has a right beside the screen" (failed (client
   apps = [ ];
   audit = true;
 })) [ ];
-assert expect "the user of the door as an operator and as an adapter's"
+assert expect "the user of the gateway as an operator and as an adapter's"
   (map failed [
-    (machine { operators = [ "puppetroid-door" ]; })
-    (machine { adapters.door.device = "phone1"; })
+    (machine { operators = [ "puppetroid-gateway" ]; })
+    (machine { adapters.gateway.device = "phone1"; })
   ])
   [
     [
-      "puppetroid.operators: puppetroid-door is the user of the door, and the door is no operator."
+      "puppetroid.operators: puppetroid-gateway is the user of the gateway, and the gateway is no operator."
     ]
     [
-      "puppetroid.adapters.door.user: an adapter runs as a user of its own, not as puppetroid-door."
+      "puppetroid.adapters.gateway.user: an adapter runs as a user of its own, not as puppetroid-gateway."
     ]
   ];
 assert expect "an MCP adapter that names no list of packages to capture" (map fails [

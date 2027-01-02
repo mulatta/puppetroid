@@ -17,7 +17,7 @@ def config(**clients: dict[str, Any]) -> dict[str, Any]:
     return {
         "version": 1,
         "devices": {"phone": {}, "tablet": {}},
-        "door": "door",
+        "gateway": "gateway",
         "clients": {
             name: {"tokenHash": hashed(name), "device": "phone", "apps": []} | client
             for name, client in clients.items()
@@ -62,11 +62,11 @@ class Clients(unittest.TestCase):
             },
         )
         self.assertEqual(parsed.tokens["agent"], hashlib.sha256(b"agent").digest())
-        self.assertEqual(parsed.door, "door")
+        self.assertEqual(parsed.gateway, "gateway")
 
     def test_a_config_without_clients_has_none(self):
         bare = parse_config({"version": 1})
-        self.assertEqual((bare.clients, bare.tokens, bare.door), ({}, {}, None))
+        self.assertEqual((bare.clients, bare.tokens, bare.gateway), ({}, {}, None))
 
     def test_refuses_a_client_that_it_cannot_hold_to_its_rights(self):
         unset = config(agent={})
