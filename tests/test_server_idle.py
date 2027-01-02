@@ -172,6 +172,23 @@ class ServerIdle(Seen):
         await self.owner.stop()
         self.assertEqual(self.phone.log, [])
 
+    async def test_it_leaves_a_phone_alone_that_was_away_after_its_declaration_went(
+        self,
+    ):
+        await self.warmed(0)
+        alice = await self.operator()
+        await alice.call("lease.open")
+        await alice.call("screen.read")
+        self.config.write_text(
+            json.dumps({"version": 1, "devices": {}, "operators": ["alice"]})
+        )
+        self.assertTrue(self.owner.load(), self.owner.config_error)
+        self.owner.on_devices({})
+        self.owner.on_devices(PLUGGED)
+        self.phone.log.clear()
+        await self.owner.stop()
+        self.assertEqual(self.phone.log, [])
+
 
 if __name__ == "__main__":
     unittest.main()

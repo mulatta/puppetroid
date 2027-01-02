@@ -991,12 +991,15 @@ class Owner:
     def on_devices(self, states: dict[str, str]) -> None:
         ready = {serial for serial, state in states.items() if state == "device"}
         first = self.ready is None
-        new = ready - (self.ready or set())
+        last = self.ready or set()
+        new, gone = ready - last, last - ready
         self.ready = ready
         before = self.connected
         names = self._match_phones()
+        for name, turn in self.turns.items():
+            if credential.serial(name) in gone:
+                turn.disconnected()
         for name in before - self.connected:
-            self.turns[name].disconnected()
             if name in self.companions:
                 self.companions[name].disconnected()
         unmanaged = len(new - names.keys())
